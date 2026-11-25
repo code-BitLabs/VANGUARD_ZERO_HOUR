@@ -402,7 +402,7 @@ describe('Architecture Fitness Gates (Rules A, A2, B, C, E, F)', () => {
       if (forbiddenPattern.test(rel)) {
         dumpViolations.push(`File ${rel} is inside a forbidden generic dumping ground directory`);
       }
-      if (rel.endsWith('Shared.ts') && rel !== 'src/world/MapBuilderShared.ts') {
+      if (rel.endsWith('Shared.ts')) {
         dumpViolations.push(`File ${rel} violates anti-dumping naming (*Shared.ts prohibited; use domain-specific naming)`);
       }
     }

@@ -8,12 +8,12 @@ import { CollisionWorld } from '@/src/physics/CollisionWorld';
 import { COLLISION_LAYER } from '@/src/physics/SpatialHash';
 import { MapId } from '@/src/schemas/common.schema';
 import { ElevatedNavSurfaceDescriptor, NavPortalInput } from '@/src/navigation/NavContracts';
-import { createDestructibleCollider, DestructionSystem } from './DestructionSystem';
-import { globalStructureReconciliation } from './StructureReconciliationRegistry';
-import { mergeStaticChunkGeometry } from './StaticChunkGeometryMerger';
-import { VerticalWorldContext } from './VerticalStructuresBuilder';
-import { getMissionVisualProfile } from './VisualBible';
-import { WorldChunkManager } from './WorldChunkManager';
+import { createDestructibleCollider, DestructionSystem } from '@/src/world/DestructionSystem';
+import { globalStructureReconciliation } from '@/src/world/StructureReconciliationRegistry';
+import { mergeStaticChunkGeometry } from '@/src/world/StaticChunkGeometryMerger';
+import { VerticalWorldContext } from '@/src/world/VerticalStructuresBuilder';
+import { getMissionVisualProfile } from '@/src/world/VisualBible';
+import { WorldChunkManager } from '@/src/world/WorldChunkManager';
 import {
   buildCompositeBridge,
   buildConcreteBarrier,
@@ -26,68 +26,14 @@ import {
   buildMedArmorStation,
   buildVehicleServiceBay,
   buildWoodenSupplyStack,
-} from './builders/WorldPropsAndLandmarks';
+} from '@/src/world/builders/WorldPropsAndLandmarks';
+import type {
+  BuiltWorldData,
+  MapPopulationContext,
+  WorldShellState,
+} from '@/src/world/contracts/WorldBuildOutput';
 
-export interface BuiltWorldData {
-  coverNodes: THREE.Vector3[];
-  roadWaypoints: THREE.Vector3[];
-  supplyCrates: Array<{
-    id: string;
-    kind?: SustainmentStationKind;
-    maxCharges?: number;
-    position: THREE.Vector3;
-    used: boolean;
-    mesh: THREE.Group;
-    statusLightMesh?: THREE.Mesh | null;
-  }>;
-  animatedProps: Array<{ update: (elapsed: number) => void }>;
-  extractionBeacon: THREE.Group | null;
-  elevatedSurfaces: ElevatedNavSurfaceDescriptor[];
-  navPortals: NavPortalInput[];
-  cargoLifts: CargoLiftDefinition[];
-  groundMesh?: THREE.Mesh;
-  roadMesh?: THREE.Mesh | null;
-  colliderMeshes?: Map<string, THREE.Mesh>;
-}
-
-export interface MapPopulationContext {
-  readonly mapId: MapId;
-  readonly missionId: number;
-  readonly scene: THREE.Scene;
-  readonly assetManager: AssetManager;
-  readonly resourceManager: ResourceManager;
-  readonly collisionWorld: CollisionWorld;
-  readonly chunkManager: WorldChunkManager;
-  readonly destructionSystem: DestructionSystem;
-  readonly scope: ResourceScope;
-  readonly verticalCtx: VerticalWorldContext;
-  readonly heightFn: (x: number, z: number) => number;
-  readonly animatedProps: BuiltWorldData['animatedProps'];
-  readonly navPortals: NavPortalInput[];
-  placeEnterableBuilding: (
-    id: string,
-    x: number,
-    z: number,
-    w: number,
-    h: number,
-    d: number,
-    style: 'city' | 'bunker' | 'warehouse',
-    damagedTop?: boolean,
-    accessibleRoof?: boolean
-  ) => number;
-  placeSupplyCrateAt: (
-    id: string,
-    kx: number,
-    ky: number,
-    kz: number,
-    kind?: SustainmentStationKind,
-    maxCharges?: number
-  ) => void;
-}
-
-export type MapPopulator = (ctx: MapPopulationContext) => void;
-
-function findPrimaryMesh(obj: THREE.Object3D): THREE.Mesh | null {
+export function findPrimaryMesh(obj: THREE.Object3D): THREE.Mesh | null {
   let found: THREE.Mesh | null = null;
   obj.traverse((child) => {
     if (!found && child instanceof THREE.Mesh && !(child instanceof THREE.InstancedMesh)) {
@@ -95,20 +41,6 @@ function findPrimaryMesh(obj: THREE.Object3D): THREE.Mesh | null {
     }
   });
   return found;
-}
-
-export interface WorldShellState {
-  ctx: MapPopulationContext;
-  coverNodes: THREE.Vector3[];
-  roadWaypoints: THREE.Vector3[];
-  supplyCrates: BuiltWorldData['supplyCrates'];
-  animatedProps: BuiltWorldData['animatedProps'];
-  elevatedSurfaces: ElevatedNavSurfaceDescriptor[];
-  navPortals: NavPortalInput[];
-  cargoLifts: CargoLiftDefinition[];
-  groundMesh: THREE.Mesh;
-  roadMesh: THREE.Mesh | null;
-  colliderMeshes: Map<string, THREE.Mesh>;
 }
 
 export function createWorldShell(
@@ -168,7 +100,6 @@ export function createWorldShell(
     colliderMeshes,
   };
 
-  // Terrain height function per map (keeps central roads flat & playable, edges rolling)
   const heightFn = (x: number, z: number): number => {
     const roadDist = Math.abs(x);
     if (mapId === 'desert_base') {
@@ -182,7 +113,6 @@ export function createWorldShell(
       );
     }
     if (mapId === 'jungle_zone') {
-      // River channel between z = 10 and z = 22
       if (z > 10 && z < 22 && Math.abs(x) > 8 && Math.abs(x + 28) > 6 && Math.abs(x - 28) > 6) {
         return -0.7;
       }
@@ -192,7 +122,6 @@ export function createWorldShell(
   };
   collisionWorld.setTerrainHeightFn(heightFn);
 
-  // Extended terrain mesh (320m x 320m at 128x128 subdivision for 2.5m ground fidelity matching physics heightFn)
   const groundGeo = new THREE.PlaneGeometry(320, 320, 128, 128);
   groundGeo.rotateX(-Math.PI / 2);
   const posAttr = groundGeo.attributes.position;
@@ -688,7 +617,6 @@ export function populateCommonWorldAndFinalize(shell: WorldShellState): BuiltWor
     placeSupplyCrateAt,
   } = ctx;
 
-  // Tactical Cover Barriers & Cover Nodes (shared across all maps) with oriented OBB collision
   const coverPositions: Array<[number, number, number]> = [
     [-8, 36, 0],
     [9, 28, 0.2],
@@ -948,7 +876,6 @@ export function populateCommonWorldAndFinalize(shell: WorldShellState): BuiltWor
     });
   }
 
-  // Merge static non-destructible, non-animated geometry per chunk/material and register chunk-level BVHs
   mergeStaticChunkGeometry(chunkManager, resourceManager, scope, collisionWorld, colliderMeshes);
 
   globalStructureReconciliation.verifyMissionReconciliation(

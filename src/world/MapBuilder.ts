@@ -4,19 +4,21 @@ import { ResourceManager } from '@/src/core/ResourceManager';
 import { CollisionWorld } from '@/src/physics/CollisionWorld';
 import { MapId } from '@/src/schemas/common.schema';
 import { DestructionSystem } from './DestructionSystem';
-import {
+import type {
   BuiltWorldData,
-  createWorldShell,
   MapPopulator,
+} from './contracts/WorldBuildOutput';
+import {
+  createWorldShell,
   populateCommonWorldAndFinalize,
-} from './MapBuilderShared';
+} from './pipeline/MapAssemblyPipeline';
 import { WorldChunkManager } from './WorldChunkManager';
 import { populateCityDistrict } from './maps/mapCityDistrict';
 import { populateDesertBase } from './maps/mapDesertBase';
 import { populateIndustrialComplex } from './maps/mapIndustrialComplex';
 import { populateJungleZone } from './maps/mapJungleZone';
 
-export type { BuiltWorldData } from './MapBuilderShared';
+export type { BuiltWorldData } from './contracts/WorldBuildOutput';
 
 function getStaticMapPopulator(mapId: MapId): MapPopulator {
   switch (mapId) {

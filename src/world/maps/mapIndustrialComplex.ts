@@ -8,7 +8,7 @@ import {
   buildMultiStopCargoLift,
 } from '../VerticalStructuresBuilder';
 import { buildFuelTank, buildMovingGantry } from '../builders/WorldPropsAndLandmarks';
-import type { MapPopulationContext } from '../MapBuilderShared';
+import type { MapPopulationContext } from '../contracts/WorldBuildOutput';
 
 export function populateIndustrialComplex(ctx: MapPopulationContext): void {
   const {

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { createDestructibleCollider } from '../DestructionSystem';
 import { buildBuildingRooftopAccess, buildMultiStopCargoLift } from '../VerticalStructuresBuilder';
 import { buildRadarRelay, buildSearchlightTower } from '../builders/WorldPropsAndLandmarks';
-import type { MapPopulationContext } from '../MapBuilderShared';
+import type { MapPopulationContext } from '../contracts/WorldBuildOutput';
 
 export function populateCityDistrict(ctx: MapPopulationContext): void {
   const {

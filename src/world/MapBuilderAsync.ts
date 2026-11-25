@@ -1,11 +1,13 @@
 import { MapId } from '@/src/schemas/common.schema';
-import {
+import type {
   BuiltWorldData,
-  createWorldShell,
   MapPopulator,
-  populateCommonWorldAndFinalize,
   WorldShellState,
-} from './MapBuilderShared';
+} from './contracts/WorldBuildOutput';
+import {
+  createWorldShell,
+  populateCommonWorldAndFinalize,
+} from './pipeline/MapAssemblyPipeline';
 
 export type { BuiltWorldData, MapPopulator, WorldShellState };
 export { createWorldShell, populateCommonWorldAndFinalize };

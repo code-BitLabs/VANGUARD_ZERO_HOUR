@@ -1001,6 +1001,11 @@ export class EnemyManager implements IResettable {
           } else {
             u.meshRoot.visible = false;
           }
+          this.enemyById.delete(u.id);
+          this.enemies[i] = this.enemies[this.enemies.length - 1];
+          this.enemies.pop();
+          i--;
+          continue;
         }
         continue;
       }

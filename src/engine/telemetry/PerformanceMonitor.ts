@@ -31,8 +31,15 @@ export class PerformanceMonitor {
   private accumSec = 0;
   private frameCount = 0;
   private smoothedFrameMs = 16.6;
-  private frameHistory: number[] = [];
-  private fpsHistory: number[] = [];
+  private readonly frameHistory = new Float32Array(180);
+  private frameHistoryCount = 0;
+  private frameHistoryIndex = 0;
+  private readonly _frameSortScratch = new Float32Array(180);
+
+  private readonly fpsHistory = new Float32Array(60);
+  private fpsHistoryCount = 0;
+  private fpsHistoryIndex = 0;
+
   private minFps = 60;
   private maxFps = 60;
   private spikeCount = 0;
@@ -83,8 +90,12 @@ export class PerformanceMonitor {
     this.accumSec = 0;
     this.frameCount = 0;
     this.smoothedFrameMs = 16.6;
-    this.frameHistory = [];
-    this.fpsHistory = [];
+    this.frameHistory.fill(0);
+    this.frameHistoryCount = 0;
+    this.frameHistoryIndex = 0;
+    this.fpsHistory.fill(0);
+    this.fpsHistoryCount = 0;
+    this.fpsHistoryIndex = 0;
     this.minFps = 60;
     this.maxFps = 60;
     this.spikeCount = 0;
@@ -140,9 +151,10 @@ export class PerformanceMonitor {
   ): void {
     this.missionElapsedSec += dtSec;
     this.smoothedFrameMs = this.smoothedFrameMs * 0.9 + frameMs * 0.1;
-    this.frameHistory.push(frameMs);
-    if (this.frameHistory.length > 180) {
-      this.frameHistory.shift();
+    this.frameHistory[this.frameHistoryIndex] = frameMs;
+    this.frameHistoryIndex = (this.frameHistoryIndex + 1) % 180;
+    if (this.frameHistoryCount < 180) {
+      this.frameHistoryCount++;
     }
 
     // Ignore initial 1.5s mission-load / WebGL shader warmup frames
@@ -169,19 +181,32 @@ export class PerformanceMonitor {
       this.accumSec = 0;
       this.frameCount = 0;
 
-      this.fpsHistory.push(fps);
-      if (this.fpsHistory.length > 60) {
-        this.fpsHistory.shift();
+      this.fpsHistory[this.fpsHistoryIndex] = fps;
+      this.fpsHistoryIndex = (this.fpsHistoryIndex + 1) % 60;
+      if (this.fpsHistoryCount < 60) {
+        this.fpsHistoryCount++;
       }
       if (fps < this.minFps) this.minFps = fps;
       if (fps > this.maxFps) this.maxFps = fps;
-      const avgFps = Math.round(
-        this.fpsHistory.reduce((acc, v) => acc + v, 0) / Math.max(1, this.fpsHistory.length)
-      );
 
-      const sorted = [...this.frameHistory].sort((a, b) => a - b);
-      const n = sorted.length;
-      const avgFrameMs = n > 0 ? sorted.reduce((a, b) => a + b, 0) / n : this.smoothedFrameMs;
+      let fpsSum = 0;
+      for (let i = 0; i < this.fpsHistoryCount; i++) {
+        fpsSum += this.fpsHistory[i];
+      }
+      const avgFps = Math.round(fpsSum / Math.max(1, this.fpsHistoryCount));
+
+      const n = this.frameHistoryCount;
+      for (let i = 0; i < n; i++) {
+        this._frameSortScratch[i] = this.frameHistory[i];
+      }
+      const sorted = this._frameSortScratch.subarray(0, n);
+      sorted.sort();
+
+      let frameSum = 0;
+      for (let i = 0; i < n; i++) {
+        frameSum += sorted[i];
+      }
+      const avgFrameMs = n > 0 ? frameSum / n : this.smoothedFrameMs;
       const p50FrameMs = n > 0 ? sorted[Math.min(n - 1, Math.floor(n * 0.5))] : this.smoothedFrameMs;
       const p95FrameMs = n > 0 ? sorted[Math.min(n - 1, Math.floor(n * 0.95))] : this.smoothedFrameMs;
       const p99FrameMs = n > 0 ? sorted[Math.min(n - 1, Math.floor(n * 0.99))] : this.smoothedFrameMs;

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { createDestructibleCollider } from '../DestructionSystem';
 import { buildBuildingRooftopAccess, buildWalkableWatchtower } from '../VerticalStructuresBuilder';
 import { buildFuelTank } from '../builders/WorldPropsAndLandmarks';
-import type { MapPopulationContext } from '../MapBuilderShared';
+import type { MapPopulationContext } from '../contracts/WorldBuildOutput';
 
 export function populateDesertBase(ctx: MapPopulationContext): void {
   const {

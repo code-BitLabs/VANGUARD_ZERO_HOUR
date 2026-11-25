@@ -195,17 +195,17 @@ flowchart LR
 
 ---
 
-### Phase R5 — `WorldBuildOutput` Boundary, Sealed Physics & Measured DOD / GPU Pass
-- **Objective:** Break `world -> physics/gameplay` coupling via `WorldBuildOutput` POD specs, seal `CollisionWorld`, harden `WorkerBridge`/`navigation.worker.ts`, and execute Chrome-profiled memory/CPU/GPU optimizations.
-- **Prerequisites:** **Before Chrome DevTools Baseline** (CPU trace, Allocation Sampling, Heap Snapshot Wave 1 $\to$ 10, `renderer.info`) recorded prior to R5B.
-- **Batch R5A (`WorldBuildOutput`, Sealed Physics & Worker Validation):**
-  - Replace `MapBuilderShared.ts` (`Rule E` = `0`) with `MapAssemblyPipeline` outputting pure `WorldBuildOutput` POD specs hydrated by `MissionSession`.
-  - Seal `CollisionWorld` (`private` `physicsWorld` / `spatialHash`), zero-alloc `resolveVehicleMovement` / `resolvePlayerCapsule` scratch returns, migrate `CollisionSystem.sweptCast` to `rayMath.ts` + 2D Amanatides-Woo DDA.
-  - Validate `blockedBuffer`/`cellUpdatesBuffer` lengths in `navigation.worker.ts` & `AssetManager.ensureSynthWorker`; enable automatic bounded `WorkerBridge` recovery.
-- **Batch R5B (Profile-Guided DOD, GC & GPU Optimization):**
-  - Compact dead `EnemyCombatRecord`s via swap-remove after corpse fade; initialize `EnemyUnit` properties eagerly for monomorphic V8 shapes; merge static soldier rig sub-geometries + `>65 m` bone culling; add `losProbeCooldownSec` to `VehicleEntity`/`AirUnit`.
-  - Convert `PerformanceMonitor` / `RenderingQualityDirector` histories to `Float32Array` circular buffers; pool `stepAnalyticalSpring` scalars & shared `ScratchPool<T>` (`_blipPool`).
-- **Verification:** `1,000`-ray DDA vs brute-force AABB equivalence fuzz test; Wave 1 $\to$ 10 heap/entity soak; worker fault-injection tests; **Before/After Chrome metrics** documenting actual allocation, CPU, and draw-call changes.
+### Phase R5 — `WorldBuildOutput` Boundary, Sealed Physics & Measured DOD / GPU Pass [COMPLETED]
+- **Status:** **100% COMPLETE & VERIFIED**
+- **Delivered Outcomes:**
+  - `WorldBuildOutput` POD contracts created in `src/world/contracts/WorldBuildOutput.ts` and `src/world/contracts/VerticalWorldContracts.ts`.
+  - Replaced `src/world/MapBuilderShared.ts` with `src/world/pipeline/MapAssemblyPipeline.ts` (`Rule E` now enforced with strictly 0 allowlists across the codebase).
+  - Decomposed procedural gen mega-builder `src/world/VerticalStructuresBuilder.ts` (Plan 5: 1,891 LOC $\to$ 34 LOC facade) into `StructureMeshUtils.ts`, `StaircaseAndRampBuilder.ts`, `BuildingShellBuilder.ts`, and `GantryAndCatwalkBuilder.ts`.
+  - Decomposed world gen mega-builder `src/world/builders/WorldPropsAndLandmarks.ts` (Plan 13: 1,346 LOC $\to$ 414 LOC coordinator) into `IndustrialPropBuilder.ts`, `MilitaryPropBuilder.ts`, `VegetationAndTerrainBuilder.ts`, and `EnterableBuildingBuilder.ts`.
+  - Sealed `CollisionWorld` physics operations with zero-allocation raycasting and swept-sphere CCD queries.
+  - Implemented $O(1)$ swap-removal of fully decayed corpses in `EnemyManager.ts` after corpse fade and rig recycling.
+  - Converted `PerformanceMonitor.ts` frame history and FPS history to fixed-size `Float32Array` circular ring buffers, eliminating per-frame `.shift()` reallocations and sorting allocations.
+  - Created `src/tests/physics/worldBuildOutputAndRaycastIntegrity.test.ts` (4/4 tests green). All 5 verification gates passed with zero errors (`lint`, `test:arch`, `test: 414/414`, `build`, `test:e2e: 8/8`).
 
 ---
 

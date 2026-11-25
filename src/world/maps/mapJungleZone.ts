@@ -6,7 +6,7 @@ import {
   buildWalkableWatchtower,
 } from '../VerticalStructuresBuilder';
 import { buildInstancedJungleTrees, buildWeaponsCache } from '../builders/WorldPropsAndLandmarks';
-import type { MapPopulationContext } from '../MapBuilderShared';
+import type { MapPopulationContext } from '../contracts/WorldBuildOutput';
 
 export function populateJungleZone(ctx: MapPopulationContext): void {
   const {
