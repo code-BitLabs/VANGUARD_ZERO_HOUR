@@ -120,12 +120,7 @@ const STORES_TO_GAMEPLAY_ALLOWLIST = new Set<string>([
   'src/stores/gameSessionStore.ts -> src/gameplay/diagnostics/PlaytestTelemetrySummary.ts',
 ]);
 
-const RENDERING_TO_ENGINE_ALLOWLIST = new Set<string>([
-  'src/rendering/GraphicsAdaptiveCoordinator.ts -> src/engine/GameLoop.ts',
-  'src/rendering/GraphicsAdaptiveCoordinator.ts -> src/engine/telemetry/PerformanceGovernor.ts',
-  'src/rendering/GraphicsAdaptiveCoordinator.ts -> src/engine/telemetry/PerformanceMonitor.ts',
-  'src/rendering/Renderer.ts -> src/engine/telemetry/PerformanceGovernor.ts',
-]);
+const RENDERING_TO_ENGINE_ALLOWLIST = new Set<string>([]);
 
 const ENGINE_TO_STORES_ALLOWLIST = new Set<string>([
   'src/engine/GameEngine.ts -> src/stores/audioSettingsStore.ts',
@@ -134,11 +129,11 @@ const ENGINE_TO_STORES_ALLOWLIST = new Set<string>([
   'src/engine/GameEngine.ts -> src/stores/progressionStore.ts',
   'src/engine/GameEngine.ts -> src/stores/settingsStore.ts',
   'src/engine/GameEngine.ts -> src/stores/uiStore.ts',
+  'src/engine/adapters/GraphicsAdaptiveCoordinator.ts -> src/stores/settingsStore.ts',
+  'src/engine/adapters/GraphicsAdaptiveCoordinator.ts -> src/stores/uiStore.ts',
   'src/engine/lifecycle/MissionLifecycleLoader.ts -> src/stores/gameSessionStore.ts',
   'src/engine/lifecycle/MissionLifecycleLoader.ts -> src/stores/settingsStore.ts',
   'src/engine/telemetry/PerformanceMonitor.ts -> src/stores/gameSessionStore.ts',
-  'src/rendering/GraphicsAdaptiveCoordinator.ts -> src/stores/settingsStore.ts',
-  'src/rendering/GraphicsAdaptiveCoordinator.ts -> src/stores/uiStore.ts',
 ]);
 
 const UI_BOUNDARY_ALLOWLIST = new Set<string>([

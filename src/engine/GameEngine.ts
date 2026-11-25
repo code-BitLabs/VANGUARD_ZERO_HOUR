@@ -98,7 +98,9 @@ import { DebugTelemetryPublisher } from '@/src/engine/adapters/DebugTelemetryPub
 import { createLifecycleActor, engineLifecycleMachine } from '@/src/engine/lifecycle/EngineLifecycle';
 import { GameLoop } from './GameLoop';
 import type { GpuCapabilityReport } from '@/src/rendering/GpuCapabilityDetector';
-import { GraphicsAdaptiveCoordinator } from '@/src/rendering/GraphicsAdaptiveCoordinator';
+import { GraphicsAdaptiveCoordinator } from '@/src/engine/adapters/GraphicsAdaptiveCoordinator';
+import { AudioPresenter } from '@/src/engine/adapters/AudioPresenter';
+import { WorldScenePresenter } from '@/src/rendering/WorldScenePresenter';
 import { HudSnapshotPublisher } from '@/src/engine/adapters/HudSnapshotPublisher';
 import { InputManager } from '@/src/engine/input/InputManager';
 import { MissionLifecycleLoader } from '@/src/engine/lifecycle/MissionLifecycleLoader';
@@ -283,6 +285,8 @@ export class GameEngine implements GameCommandPort {
 
   private readonly graphicsCoordinator: GraphicsAdaptiveCoordinator;
   private readonly telemetryPublisher: DebugTelemetryPublisher;
+  private readonly worldScenePresenter: WorldScenePresenter;
+  private readonly audioPresenter: AudioPresenter;
   private readonly missionLoader: MissionLifecycleLoader;
   private readonly session = new MissionSession();
   private readonly world: SimulationWorld;
@@ -429,6 +433,9 @@ export class GameEngine implements GameCommandPort {
         vfx: this.vfx,
       }
     );
+    this.worldScenePresenter = new WorldScenePresenter(this.renderer.viewModelScene);
+    this.audioPresenter = new AudioPresenter(this.audio);
+    this.world.weapons.setViewPresenter(this.worldScenePresenter.weaponPresenter);
     this.collisionWorld = this.world.collisionWorld;
     this.destruction = this.world.destruction;
     this.ballistics = this.world.ballistics;
@@ -1246,7 +1253,7 @@ export class GameEngine implements GameCommandPort {
     this.downedTimerSec = 0;
     this.lastDuckedSubtitle = null;
     this.lastDuckedAlert = null;
-    gameSessionStore.getState().setDownedState(null);
+    this.hudPublisher.publishDownedState(null, 0, true);
 
     const completedObjectives = mission.objectives.filter((o) => completedSet.has(o.id));
     const incompleteObjectives = mission.objectives.filter((o) => !completedSet.has(o.id));
@@ -1799,7 +1806,7 @@ export class GameEngine implements GameCommandPort {
       this.activeMission = null;
       this.downedActive = false;
       this.downedTimerSec = 0;
-      gameSessionStore.getState().setDownedState(null);
+      this.hudPublisher.publishDownedState(null, 0, true);
     });
   }
 
@@ -1977,7 +1984,7 @@ export class GameEngine implements GameCommandPort {
     this.downedActive = false;
     this.downedTimerSec = 0;
     this.renderer.camera.rotation.z = 0;
-    gameSessionStore.getState().setDownedState(null);
+    this.hudPublisher.publishDownedState(null, 0, true);
     this.coordinator.setSoloConstraints(this.soloDirector.getEngagementConstraints());
     this.audio.play2D('ui_click', 5, 0.55);
     this.missionDirector?.showAlert(
@@ -2405,7 +2412,7 @@ export class GameEngine implements GameCommandPort {
     // Drain presentation cues into UI, audio, and session store
     this.world.cueBuffer.drainUi((cue) => {
       if (cue.kind === 'hit_feedback') {
-        gameSessionStore.getState().triggerHit(
+        this.hudPublisher.queueHitFeedback(
           cue.isHeadshot ?? false,
           cue.isKill ?? false,
           cue.damage ?? 0,
@@ -2419,6 +2426,7 @@ export class GameEngine implements GameCommandPort {
         this.missionDirector?.showSubtitle(cue.text, cue.durationSec ?? 3.5);
       }
     });
+    this.hudPublisher.flushHitFeedback();
 
     // Extraction Beacon check for Mission 5
     if (this.activeMission.extractionPoint && this.player.alive) {
@@ -2468,19 +2476,22 @@ export class GameEngine implements GameCommandPort {
       );
       this.renderer.camera.rotation.z = downedProgress * 0.22;
 
-      gameSessionStore.getState().setDownedState({
-        active: true,
-        remainingSec: Number(this.downedTimerSec.toFixed(1)),
-        fatalSource: this.telemetry.getFatalDamageAttribution(),
-        lastHits: this.telemetry.getLastFiveDamageEvents(),
-        canRestartCheckpoint:
-          !this.activeModifierEffects.disableCheckpoints &&
-          this.activeCheckpointSnapshot !== null,
-        canUseSoloTraumaRevive,
-      });
+      this.hudPublisher.publishDownedState(
+        {
+          active: true,
+          remainingSec: Number(this.downedTimerSec.toFixed(1)),
+          fatalSource: this.telemetry.getFatalDamageAttribution(),
+          lastHits: this.telemetry.getLastFiveDamageEvents(),
+          canRestartCheckpoint:
+            !this.activeModifierEffects.disableCheckpoints &&
+            this.activeCheckpointSnapshot !== null,
+          canUseSoloTraumaRevive,
+        },
+        dt
+      );
 
       if (this.downedTimerSec <= 0) {
-        gameSessionStore.getState().setDownedState(null);
+        this.hudPublisher.publishDownedState(null, 0, true);
         this.completeMission(false);
         return;
       }
@@ -2525,6 +2536,7 @@ export class GameEngine implements GameCommandPort {
 
   private onUpdateVfx = (dt: number): void => {
     if (uiStore.getState().screen !== 'playing') return;
+    this.worldScenePresenter.drainPresentationVfx(this.world.cueBuffer, this.vfx);
     this.vfx.update(dt, this.renderer.camera.position);
     this.battlefieldVfx.update(dt, this.renderer.camera.position);
     this.surfaceDecals.update(dt, this.renderer.camera.position);
@@ -2539,6 +2551,7 @@ export class GameEngine implements GameCommandPort {
 
   private onUpdateAudio = (): void => {
     if (uiStore.getState().screen !== 'playing') return;
+    this.audioPresenter.drainPresentationAudio(this.world.cueBuffer);
     this.renderer.camera.getWorldDirection(this._audioDir);
     this.audio.updateListener(
       this.renderer.camera.position.x,
@@ -2741,7 +2754,7 @@ export class GameEngine implements GameCommandPort {
     if (!this.activeMission || !this.missionDirector) return;
     this.downedActive = false;
     this.downedTimerSec = 0;
-    gameSessionStore.getState().setDownedState(null);
+    this.hudPublisher.publishDownedState(null, 0, true);
     this.input.exitPointerLock();
     this.input.clearAllInputs();
     this.loop.setPaused(true);

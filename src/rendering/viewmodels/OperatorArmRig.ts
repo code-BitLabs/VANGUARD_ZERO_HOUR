@@ -1,19 +1,6 @@
 import * as THREE from 'three';
-
-export type HandGripPoseId =
-  | 'pistol_grip_trigger'
-  | 'rifle_grip_trigger'
-  | 'foregrip_cradle'
-  | 'foregrip_c_clamp'
-  | 'foregrip_vertical'
-  | 'vertical_grip_wrap'
-  | 'pistol_two_hand_cup'
-  | 'shotgun_pump_grip'
-  | 'mag_pinch_grab'
-  | 'charging_bolt_hook'
-  | 'knife_reverse_grip'
-  | 'launcher_shoulder_brace'
-  | 'launcher_shoulder_cradle';
+import type { HandGripPoseId } from '@/src/gameplay/contracts/WeaponViewContracts';
+export type { HandGripPoseId };
 
 export interface FingerChainNodes {
   proximal: THREE.Group;

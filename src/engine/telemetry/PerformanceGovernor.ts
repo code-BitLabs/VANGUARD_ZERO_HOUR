@@ -1,17 +1,7 @@
 import { QualityTier } from '@/src/schemas/common.schema';
-import { DrawDistanceSetting, GraphicsSettings, SubQualityLevel } from '@/src/schemas/settings.schema';
+import { DrawDistanceSetting, GovernorProfile, GraphicsSettings, SubQualityLevel } from '@/src/schemas/settings.schema';
 
-export interface GovernorProfile {
-  tier: QualityTier;
-  renderScale: number;
-  shadowMapSize: number;
-  shadowDistance: number;
-  particleBudgetRatio: number;
-  bloomEnabled: boolean;
-  drawDistance: number;
-  aiMidIntervalSec: number;
-  lodBias: number;
-}
+export type { GovernorProfile };
 
 const PROFILES: Record<QualityTier, GovernorProfile> = {
   low: {

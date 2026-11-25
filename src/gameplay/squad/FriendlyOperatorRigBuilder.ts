@@ -7,6 +7,8 @@ import {
 import { SQUAD_ARCHETYPE_FLYWEIGHTS } from '@/src/data/squadRoster';
 import { OperatorCustomization, SquadRoleId } from '@/src/schemas/campaign.schema';
 
+import { ScopedVisualPalette } from '@/src/world/rigs/ScopedVisualPalette';
+
 export interface FriendlyOperatorRig {
   root: THREE.Group;
   bodyGroup: THREE.Group;
@@ -35,23 +37,12 @@ export interface SquadCommandBeacon {
  * Flyweight PBR geometry & material cache registered strictly inside a mission ResourceScope.
  * Guarantees zero geometry/material leaks across repeated mission load/unload cycles.
  */
-export class FriendlySquadVisualPalette {
-  private readonly sharedGeometries = new Map<string, THREE.BufferGeometry>();
-  private readonly sharedMaterials = new Map<string, THREE.Material>();
-
+export class FriendlySquadVisualPalette extends ScopedVisualPalette {
   constructor(
-    private readonly resourceManager: ResourceManager,
-    private readonly scope: ResourceScope
-  ) {}
-
-  getOrCreateGeometry(key: string, factory: () => THREE.BufferGeometry): THREE.BufferGeometry {
-    let geo = this.sharedGeometries.get(key);
-    if (!geo) {
-      geo = factory();
-      this.resourceManager.registerGeometry(geo, this.scope);
-      this.sharedGeometries.set(key, geo);
-    }
-    return geo;
+    resourceManager: ResourceManager,
+    scope: ResourceScope
+  ) {
+    super(resourceManager, scope, 'friendly_squad');
   }
 
   getOrCreateStandardMaterial(
@@ -60,17 +51,13 @@ export class FriendlySquadVisualPalette {
     roughness = 0.68,
     metalness = 0.22
   ): THREE.MeshStandardMaterial {
-    let mat = this.sharedMaterials.get(key) as THREE.MeshStandardMaterial | undefined;
-    if (!mat) {
-      mat = new THREE.MeshStandardMaterial({
+    return this.getOrCreateMaterial(key, () => {
+      return new THREE.MeshStandardMaterial({
         color: colorHex,
         roughness,
         metalness,
       });
-      this.resourceManager.registerMaterial(mat, this.scope);
-      this.sharedMaterials.set(key, mat);
-    }
-    return mat;
+    });
   }
 
   createUniqueBasicMaterial(colorHex: number, opacity = 0.8): THREE.MeshBasicMaterial {

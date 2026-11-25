@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { AudioManager } from '@/src/audio/AudioManager';
+import { getOrCreateSharedCharredMaterial } from '@/src/core/materials/materialUtils';
 import type { IResettable } from '@/src/core/contracts/IResettable';
 import { ResourceManager, ResourceScope } from '@/src/core/ResourceManager';
 import { VFXPool } from '@/src/effects/VFXPool';
@@ -139,7 +140,6 @@ export class VehicleManager implements IResettable {
     normalZ: 0,
     collider: null,
   };
-  private charredMaterial: THREE.MeshStandardMaterial | null = null;
   private prewarmProbeMesh: THREE.Mesh | null = null;
   private readonly _hitscanPool: Array<{
     target: HitscanTarget;
@@ -175,14 +175,7 @@ export class VehicleManager implements IResettable {
   }
 
   private ensureCharredMaterial(): THREE.MeshStandardMaterial {
-    if (!this.charredMaterial) {
-      this.charredMaterial = new THREE.MeshStandardMaterial({
-        color: 0x1f2428,
-        roughness: 0.85,
-        metalness: 0.3,
-      });
-    }
-    return this.charredMaterial;
+    return getOrCreateSharedCharredMaterial();
   }
 
   public prewarm(): THREE.MeshStandardMaterial {
@@ -1437,7 +1430,5 @@ export class VehicleManager implements IResettable {
   dispose(): void {
     this.removePrewarmProbe();
     this.clear();
-    this.charredMaterial?.dispose();
-    this.charredMaterial = null;
   }
 }

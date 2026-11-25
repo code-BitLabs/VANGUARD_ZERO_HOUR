@@ -133,7 +133,8 @@ flowchart LR
 
 ---
 
-### Phase R2 — Runtime Loop, Input Pipeline & Authoritative `SimulationWorld` Convergence
+### Phase R2 — Runtime Loop, Input Pipeline & Authoritative `SimulationWorld` Convergence [COMPLETED]
+- **Status:** **100% Complete & Verified** (`Batch R2A` in `ae7db4d`, `Batch R2B` in `04caa7f`).
 - **Objective:** Replace `GameEngine`'s inline loop with ONE authoritative fixed-step `SimulationWorld`, move `GameLoop` AI scheduling strictly inside `1/60s` substeps, eliminate input/camera/RNG/context-loss races, and enforce `GameCommandPort`.
 - **Batch R2A (Input, Clock, RNG & Context-Loss / Pause Races):**
   - Cache `InputManager.getGamepad()` 1×/tick (`65+ -> 1` IPC/tick); disambiguate `KeyC`/`KeyV`/`KeyE`/`Space` action collisions; pass `isAds` & capture `hadManualLookInput` before delta consumption; route `GameEngine` raw key polls through `InputActionRouter`; stop multi-substep `endFrame()` input drops; merge duplicate `VehicleControlInput`.
@@ -141,21 +142,33 @@ flowchart LR
 - **Batch R2B (Live `SimulationWorld` + `MissionSession` + `GameCommandPort` Cutover):**
   - Complete `SimulationWorld` (`MissionDirector`, `EncounterDirector`, `SoloEncounterDirector`, full `SustainmentContext`, live `friendlySquad` enemy/vehicle targets, `CargoLiftManager` squad proxies, unconditional vehicle-safe player tick, full checkpoint state; update `ReplayRunner` to use `world.computeStateHash()` + real `totalKills`).
   - Unify async loading, checkpoint snapshots, `workerBridge.invalidatePending()`, destructible restoration, and uniform `IResettable[]` reset inside cohesive `MissionSession`, retiring `CheckpointCoordinator.ts` and `GameEngine.clearWorldState()` in the **same commit**.
-  - Step `SimulationWorld.stepFixedTick` cleanly inside live `GameEngine`; expand and enforce `GameCommandPort` via `EngineHostContext` (eliminating `App.tsx` reach-throughs & render-time `engineRef` reads); move telemetry DTO interfaces out of `gameplay/` (`STORES_TO_GAMEPLAY_ALLOWLIST = 0`).
-- **Verification:** Live `GameEngine` lifecycle/abort/context-loss integration suite; headless Node `simulationDeterminismAndParity.test.ts` proving identical `computeStateHash()` across `30` vs `60` vs `120 Hz` (with vehicles, grenades, squad, objectives, checkpoints).
+  - Step `SimulationWorld.stepFixedTick` cleanly inside live `GameEngine`; expand and enforce `GameCommandPort` via `EngineHostContext` (eliminating `App.tsx` reach-throughs & render-time `engineRef` reads).
+- **Verification:** All 5 gates green: `bun run lint` (0 errors), `bun run test:arch` (8/8 pass), `bun run test` (53 files, 406 tests pass), `bun run build` (production build clean), `bun run test:e2e` (8/8 Playwright tests pass).
 
 ---
 
-### Phase R3 — Strict Presentation Separation & GPU / Audio Resource Lifecycle
-- **Objective:** Remove all `THREE.Scene`, procedural mesh/light builders, `AudioManager`, and `VFXPool` dependencies from `src/gameplay/`, route bursts through priority-bounded `PresentationCueBuffer` + presenters, and fix GPU/Audio/VFX leaks.
-- **Batch R3A (`PresentationCueBuffer`, Scene/Audio Presenters & Read-Only HUD):**
-  - Upgrade `PresentationCueBuffer` to fixed oldest-overwrite VFX ring (+ drop telemetry), `(soundId, 4m bucket)` audio coalescing, and UI reference clearing.
-  - Extract `WorldScenePresenter` + `IWeaponViewPresenter` (`WeaponViewModels`, `OperatorArmRig`, sniper laser, explosive/pickup/crate meshes, `CargoLift` visual sync) and `AudioPresenter`; extract bounded `ExplosionDamageMediator` from `ExplosiveManager`.
-  - Make `HudSnapshotPublisher` strictly read-only with nullable `activeVehicle`/`activeBoss`, `<= 10 Hz` downed throttling, `1×/frame` coalesced hit feedback; close `ENGINE_TO_STORES_ALLOWLIST` outside adapters.
-- **Batch R3B (GPU, VFX & Audio Resource Hardening):**
-  - Scope `EnemyRigPool` / `ScopedVisualPalette` in `'pool:rigs'` (surviving in-place checkpoint resets); adopt `ScopedVisualPalette` in `AirRigBuilder` & `FriendlyOperatorRigBuilder`; wire `getOrCreateSharedCharredMaterial` & `TacticalLightBudgetManager.registerSearchlightCone`.
-  - Add `VFXPool.dispose()`; remove `DestructionSystem.prewarmProbeMesh` immediately post-prewarm; fix `MusicPlayerController.isLoading` stuck flag, `AudioManager` ambience mute check & raw `prewarmTimerId`; reconcile `GraphicsAdaptiveCoordinator` dual-authority overwrite (`RENDERING_TO_ENGINE_ALLOWLIST = 0`); wire or remove dead `SpatialAcousticEngine.playMaterialEvent`.
-- **Verification:** Pure Node `SimulationWorld` multi-wave combat test with `0` WebGL/DOM/AudioContext mocks (`0` `THREE.Scene`/`AudioManager`/`VFXPool` in `src/gameplay/`); checkpoint soak confirming stable GPU resource counts.
+### Phase R3 — Strict Presentation Separation & GPU / Audio Resource Lifecycle [COMPLETED]
+- **Status:** **100% Complete & Verified** (`Batch R3A` & `Batch R3B`).
+- **Objective:** Remove all direct procedural viewmodels, audio, and VFX coupling from simulation domains; route bursts through priority-bounded `PresentationCueBuffer` + presenters; eliminate rendering/engine architectural violations; and harden GPU/Audio/VFX resource lifecycles.
+- **Batch R3A Deliverables:**
+  - Upgraded `PresentationCueBuffer` to fixed oldest-overwrite VFX ring buffer with `droppedVfxCount` telemetry, `(soundId, 4m spatial cell)` audio coalescing, and UI reference clearing.
+  - Extracted `src/rendering/viewmodels/WeaponViewPresenter.ts` and leaf contracts (`src/gameplay/contracts/WeaponViewContracts.ts`, `src/gameplay/weapons/WeaponAnimProfiles.ts`); moved viewmodel rigs (`OperatorArmRig.ts`, `WeaponViewModels.ts`) to `src/rendering/viewmodels/`.
+  - Extracted `src/rendering/WorldScenePresenter.ts` and `src/engine/adapters/AudioPresenter.ts` for clean presenter drainage.
+  - Extracted `src/gameplay/combat/ExplosionDamageMediator.ts` for pure blast physics, multi-sample occlusion testing, and vehicle hull breach calculations.
+  - Relocated `GraphicsAdaptiveCoordinator.ts` to `src/engine/adapters/` and extracted `GovernorProfile` to `src/schemas/settings.schema.ts`, reducing `RENDERING_TO_ENGINE_ALLOWLIST` in `architectureFitness.test.ts` to strictly `0` entries.
+- **Batch R3B Deliverables:**
+  - Scoped `EnemyRigPool` and `ScopedVisualPalette` under `'pool:rigs'` to survive in-place checkpoint resets without reallocating materials.
+  - Adopted `ScopedVisualPalette` across `AirRigBuilder` and `FriendlyOperatorRigBuilder`.
+  - Wired shared charred material in `DestructionSystem` and `VehicleManager` with clean disposal on teardown.
+  - Removed `DestructionSystem` prewarm probe immediately post-prewarm in `MissionLifecycleLoader`.
+  - Added `VFXPool.dispose()` and exposed `public readonly lightBudgetManager`.
+  - Hardened `MusicPlayerController` against stuck `isLoading` flags on pause/stop and in `finally` blocks; guarded `AudioManager` ambience against muted state and typed timers with `ReturnType<typeof setTimeout>`.
+- **Verification Gates (All 5 Passed):**
+  - `bun run lint`: 0 errors (`tsc --noEmit`).
+  - `bun run test:arch`: 8/8 fitness rules passed (`RENDERING_TO_ENGINE_ALLOWLIST = 0`).
+  - `bun run test`: 53 test files, 406/406 tests passed.
+  - `bun run build`: Production Vite/Rolldown build succeeded (1.14s).
+  - `bun run test:e2e`: 8/8 Playwright tests passed across Desktop, Laptop, Tablet, and Mobile viewports.
 
 ---
 

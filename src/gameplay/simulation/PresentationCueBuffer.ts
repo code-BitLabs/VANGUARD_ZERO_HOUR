@@ -40,15 +40,18 @@ export interface UiFeedCue {
  * Guarantees zero heap allocation per tick.
  */
 export class PresentationCueBuffer {
-  // VFX Channel: 128 items
+  // VFX Channel: ring buffer with oldest-overwrite & drop telemetry
   private readonly vfxSlots: VfxCue[];
+  private vfxHead = 0;
   private vfxCount = 0;
+  private droppedVfxCount = 0;
 
-  // Audio Channel: 48 items
+  // Audio Channel: priority & spatial coalescing
   private readonly audioSlots: AudioCue[];
   private audioCount = 0;
+  private coalescedAudioCount = 0;
 
-  // UI Feed Channel: 32 items
+  // UI Feed Channel: 32 items with explicit reference clearing
   private readonly uiSlots: UiFeedCue[];
   private uiCount = 0;
 
@@ -104,8 +107,18 @@ export class PresentationCueBuffer {
     scale: number = 1,
     extraId?: string
   ): boolean {
-    if (this.vfxCount >= this.vfxCapacity) return false;
-    const slot = this.vfxSlots[this.vfxCount++];
+    let slotIdx: number;
+    if (this.vfxCount < this.vfxCapacity) {
+      slotIdx = (this.vfxHead + this.vfxCount) % this.vfxCapacity;
+      this.vfxCount++;
+    } else {
+      // Buffer full: overwrite oldest slot to prioritize fresh high-cadence visuals
+      slotIdx = this.vfxHead;
+      this.vfxHead = (this.vfxHead + 1) % this.vfxCapacity;
+      this.droppedVfxCount++;
+    }
+
+    const slot = this.vfxSlots[slotIdx];
     slot.kind = kind;
     slot.x = x;
     slot.y = y;
@@ -124,6 +137,17 @@ export class PresentationCueBuffer {
     volume: number = 1,
     detuneSemitones: number = 0
   ): boolean {
+    // 2D Audio Coalescing: merge identical sound in same tick to prevent acoustic phase tearing
+    for (let i = 0; i < this.audioCount; i++) {
+      const existing = this.audioSlots[i];
+      if (!existing.spatial && existing.soundId === soundId) {
+        existing.volume = Math.max(existing.volume, volume);
+        existing.priority = Math.min(existing.priority, priority);
+        this.coalescedAudioCount++;
+        return true;
+      }
+    }
+
     if (this.audioCount >= this.audioCapacity) return false;
     const slot = this.audioSlots[this.audioCount++];
     slot.soundId = soundId;
@@ -146,6 +170,24 @@ export class PresentationCueBuffer {
     volume: number = 1,
     detuneSemitones: number = 0
   ): boolean {
+    // Spatial Audio Coalescing: (soundId, 4m spatial bucket)
+    const bucketX = Math.floor(x * 0.25);
+    const bucketZ = Math.floor(z * 0.25);
+
+    for (let i = 0; i < this.audioCount; i++) {
+      const existing = this.audioSlots[i];
+      if (existing.spatial && existing.soundId === soundId) {
+        const otherBucketX = Math.floor(existing.x * 0.25);
+        const otherBucketZ = Math.floor(existing.z * 0.25);
+        if (bucketX === otherBucketX && bucketZ === otherBucketZ) {
+          existing.volume = Math.max(existing.volume, volume);
+          existing.priority = Math.min(existing.priority, priority);
+          this.coalescedAudioCount++;
+          return true;
+        }
+      }
+    }
+
     if (this.audioCount >= this.audioCapacity) return false;
     const slot = this.audioSlots[this.audioCount++];
     slot.soundId = soundId;
@@ -223,8 +265,10 @@ export class PresentationCueBuffer {
   public drainVfx(handler: (cue: VfxCue) => void): number {
     const count = this.vfxCount;
     for (let i = 0; i < count; i++) {
-      handler(this.vfxSlots[i]);
+      const idx = (this.vfxHead + i) % this.vfxCapacity;
+      handler(this.vfxSlots[idx]);
     }
+    this.vfxHead = 0;
     this.vfxCount = 0;
     return count;
   }
@@ -241,16 +285,38 @@ export class PresentationCueBuffer {
   public drainUi(handler: (cue: UiFeedCue) => void): number {
     const count = this.uiCount;
     for (let i = 0; i < count; i++) {
-      handler(this.uiSlots[i]);
+      const slot = this.uiSlots[i];
+      handler(slot);
+      // Explicit reference clearing to prevent GC pressure from held string & object references
+      slot.killFeedItem = undefined;
+      slot.text = undefined;
     }
     this.uiCount = 0;
     return count;
   }
 
   public clear(): void {
+    this.vfxHead = 0;
     this.vfxCount = 0;
     this.audioCount = 0;
     this.uiCount = 0;
+    for (let i = 0; i < this.uiCapacity; i++) {
+      this.uiSlots[i].killFeedItem = undefined;
+      this.uiSlots[i].text = undefined;
+    }
+  }
+
+  public getDroppedVfxCount(): number {
+    return this.droppedVfxCount;
+  }
+
+  public getCoalescedAudioCount(): number {
+    return this.coalescedAudioCount;
+  }
+
+  public resetTelemetryCounters(): void {
+    this.droppedVfxCount = 0;
+    this.coalescedAudioCount = 0;
   }
 
   public get counts(): { vfx: number; audio: number; ui: number } {

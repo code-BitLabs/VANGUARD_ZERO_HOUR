@@ -152,7 +152,7 @@ export class VFXPool {
   private readonly nukePool: PooledNukeSequence[] = [];
   private readonly rootGroup = new THREE.Group();
   private readonly flashLight: THREE.PointLight | null;
-  private readonly lightBudgetManager?: TacticalLightBudgetManager;
+  public readonly lightBudgetManager?: TacticalLightBudgetManager;
   private readonly textures: THREE.Texture[] = [];
   private flashTimer = 0;
   private maxBudgetRatio = 1.0;
@@ -793,5 +793,34 @@ export class VFXPool {
       total += this.particleBatches[i].capacity;
     }
     return total;
+  }
+
+  dispose(): void {
+    this.resetAll();
+    this.lightBudgetManager?.dispose();
+    for (const b of this.particleBatches) {
+      b.mesh.geometry.dispose();
+      (b.mesh.material as THREE.Material).dispose();
+      b.mesh.dispose();
+    }
+    this.tracerBatch.mesh.geometry.dispose();
+    (this.tracerBatch.mesh.material as THREE.Material).dispose();
+    this.tracerBatch.mesh.dispose();
+    for (const seq of this.nukePool) {
+      seq.shockwaveRing.geometry.dispose();
+      (seq.shockwaveRing.material as THREE.Material).dispose();
+      seq.stemMesh.geometry.dispose();
+      (seq.stemMesh.material as THREE.Material).dispose();
+      seq.capMesh.geometry.dispose();
+      (seq.capMesh.material as THREE.Material).dispose();
+      seq.falloutRing.geometry.dispose();
+      (seq.falloutRing.material as THREE.Material).dispose();
+    }
+    this.nukePool.length = 0;
+    if (this.flashLight) {
+      this.flashLight.dispose();
+    }
+    this.rootGroup.clear();
+    this.rootGroup.parent?.remove(this.rootGroup);
   }
 }

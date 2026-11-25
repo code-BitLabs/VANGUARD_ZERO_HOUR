@@ -11,7 +11,8 @@ import { VehicleEntity, VehicleManager } from '@/src/gameplay/vehicles/VehicleMa
 import { WeaponSystem } from '@/src/gameplay/weapons/WeaponSystem';
 import { HudSnapshot, MiniMapBlip, ObjectiveStatus } from '@/src/schemas/events.schema';
 import { MissionConfig } from '@/src/schemas/mission.schema';
-import { gameSessionStore } from '@/src/stores/gameSessionStore';
+import { gameSessionStore, type DownedState } from '@/src/stores/gameSessionStore';
+import { HitKind } from '@/src/schemas/events.schema';
 import { missionSelectionStore } from '@/src/stores/missionSelectionStore';
 import { progressionStore } from '@/src/stores/progressionStore';
 import { settingsStore } from '@/src/stores/settingsStore';
@@ -107,6 +108,13 @@ export class HudSnapshotPublisher {
   private readonly _toMarkerScratch = new THREE.Vector3();
   private readonly guidance = new TacticalGuidanceSystem();
   private hudDecayAccum = 0;
+  private downedPublishAccum = 0;
+  private pendingHitFeedback: {
+    isHeadshot: boolean;
+    isKill: boolean;
+    damage: number;
+    hitKind: HitKind;
+  } | null = null;
 
   reset(): void {
     this._blipsScratch.length = 0;
@@ -116,7 +124,49 @@ export class HudSnapshotPublisher {
     this._cachedBlips = [];
     this._cachedObjectives = [];
     this.hudDecayAccum = 0;
+    this.downedPublishAccum = 0;
+    this.pendingHitFeedback = null;
     this.guidance.reset();
+  }
+
+  queueHitFeedback(
+    isHeadshot: boolean,
+    isKill: boolean,
+    damage: number,
+    hitKind: HitKind
+  ): void {
+    if (!this.pendingHitFeedback) {
+      this.pendingHitFeedback = { isHeadshot, isKill, damage, hitKind };
+    } else {
+      this.pendingHitFeedback.isHeadshot = this.pendingHitFeedback.isHeadshot || isHeadshot;
+      this.pendingHitFeedback.isKill = this.pendingHitFeedback.isKill || isKill;
+      this.pendingHitFeedback.damage += damage;
+      if (hitKind === 'kill' || hitKind === 'headshot' || hitKind === 'armor_break') {
+        this.pendingHitFeedback.hitKind = hitKind;
+      }
+    }
+  }
+
+  flushHitFeedback(): void {
+    if (this.pendingHitFeedback) {
+      const { isHeadshot, isKill, damage, hitKind } = this.pendingHitFeedback;
+      this.pendingHitFeedback = null;
+      gameSessionStore.getState().triggerHit(isHeadshot, isKill, damage, hitKind);
+    }
+  }
+
+  publishDownedState(state: DownedState | null, dt = 0, force = false): void {
+    if (!state) {
+      this.downedPublishAccum = 0;
+      gameSessionStore.getState().setDownedState(null);
+      return;
+    }
+    this.downedPublishAccum += dt;
+    // Throttle to <= 10 Hz (100ms) to prevent high-frequency React re-renders during downed state
+    if (force || this.downedPublishAccum >= 0.1) {
+      this.downedPublishAccum = 0;
+      gameSessionStore.getState().setDownedState(state);
+    }
   }
 
   tickDamageArcDecay(dt: number): void {

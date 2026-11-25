@@ -11,6 +11,7 @@ import {
   synthesizeLayeredSound,
   WEAPON_SHOT_SOUNDS,
 } from './SfxSynthesizer';
+import type { SpatialAcousticEngine, ImpactSurfaceMaterial, SpatialAudioComputeInput } from './SpatialAcousticEngine';
 
 export type { SoundId } from './SfxSynthesizer';
 
@@ -140,7 +141,7 @@ export class AudioManager {
   private activeLoopNodes: Array<{ stop: () => void }> = [];
   private radioVoiceCueCount = 0;
   private prewarmQueue: SoundId[] = [];
-  private prewarmTimerId: number | null = null;
+  private prewarmTimerId: ReturnType<typeof setTimeout> | null = null;
   private spatialOcclusionProbe:
     | ((lx: number, ly: number, lz: number, sx: number, sy: number, sz: number) => boolean)
     | null = null;
@@ -444,11 +445,7 @@ export class AudioManager {
       }
     }
     if (this.prewarmQueue.length === 0 || this.prewarmTimerId !== null) return;
-    if (typeof window === 'undefined') {
-      this.pumpPrewarmSlice(4.0);
-      return;
-    }
-    this.prewarmTimerId = window.setTimeout(this.runPrewarmSlice, 16);
+    this.prewarmTimerId = globalThis.setTimeout(this.runPrewarmSlice, 16);
   }
 
   public prewarmBuffersSync(ids: readonly SoundId[] = CORE_PREWARM_SOUND_IDS): number {
@@ -465,8 +462,8 @@ export class AudioManager {
   }
 
   private cancelScheduledPrewarm(): void {
-    if (this.prewarmTimerId !== null && typeof window !== 'undefined') {
-      window.clearTimeout(this.prewarmTimerId);
+    if (this.prewarmTimerId !== null) {
+      globalThis.clearTimeout(this.prewarmTimerId);
     }
     this.prewarmTimerId = null;
     this.prewarmQueue.length = 0;
@@ -476,8 +473,8 @@ export class AudioManager {
     this.prewarmTimerId = null;
     if (!this.ctx || this.prewarmQueue.length === 0) return;
     this.pumpPrewarmSlice(3.5);
-    if (this.prewarmQueue.length > 0 && typeof window !== 'undefined') {
-      this.prewarmTimerId = window.setTimeout(this.runPrewarmSlice, 16);
+    if (this.prewarmQueue.length > 0) {
+      this.prewarmTimerId = globalThis.setTimeout(this.runPrewarmSlice, 16);
     }
   };
 
@@ -605,6 +602,27 @@ export class AudioManager {
     if (ORDNANCE_SOUNDS.has(id)) return 0.34;
     if (RELOAD_FOLEY_SOUNDS.has(id)) return 0.06;
     return 0;
+  }
+
+  public getContext(): AudioContext | null {
+    return this.ctx;
+  }
+
+  public getSfxGain(): GainNode | null {
+    return this.sfxGain;
+  }
+
+  public playMaterialEvent(
+    acoustics: SpatialAcousticEngine,
+    kind: 'footstep' | 'impact',
+    surface: ImpactSurfaceMaterial,
+    spatial: SpatialAudioComputeInput | null,
+    volumeScale = 1.0
+  ): void {
+    if (!this.ctx || !this.sfxGain || this.settings.muted) {
+      return;
+    }
+    acoustics.playMaterialEvent(this.ctx, this.sfxGain, kind, surface, spatial, volumeScale);
   }
 
   public play2D(id: SoundId, priority = 5, volume = 0.8, pitchJitter = 0.04): void {
@@ -884,7 +902,7 @@ export class AudioManager {
       void this.musicController.startForMission(mood, false);
     }
 
-    if (!this.ctx || !this.ambienceGain) return;
+    if (!this.ctx || !this.ambienceGain || this.settings.muted || this.settings.ambienceVolume <= 0) return;
 
     // Subtle battlefield atmospheric wind/rumble bed on ambienceGain (completely independent of music tracks)
     const sr = Math.min(22050, this.ctx.sampleRate || 22050);

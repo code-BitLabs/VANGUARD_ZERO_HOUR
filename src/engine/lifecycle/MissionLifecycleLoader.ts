@@ -301,6 +301,7 @@ export class MissionLifecycleLoader {
     this.deps.destruction.prewarm(this.deps.renderer.scene);
     this.deps.vehicles.prewarm();
     this.deps.renderer.registerSceneShadowsAndPrecompile();
+    this.deps.destruction.removePrewarmProbe?.();
   }
 
   async prewarmCombatShadersAsync(signal?: AbortSignal): Promise<void> {
@@ -309,5 +310,6 @@ export class MissionLifecycleLoader {
     this.deps.destruction.prewarm(this.deps.renderer.scene);
     this.deps.vehicles.prewarm();
     await this.deps.renderer.registerSceneShadowsAndPrecompileAsync(signal);
+    this.deps.destruction.removePrewarmProbe?.();
   }
 }

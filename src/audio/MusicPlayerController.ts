@@ -330,9 +330,7 @@ export class MusicPlayerController {
       }
       return null;
     } finally {
-      if (this.playbackEpoch === epoch) {
-        this.isLoading = false;
-      }
+      this.isLoading = false;
     }
   }
 
@@ -432,6 +430,7 @@ export class MusicPlayerController {
     this.playbackEpoch++;
     this.teardownActiveSource();
     this.isPlaying = false;
+    this.isLoading = false;
     if (opts?.fromUser) {
       this.userEnabled = false;
       this.isPausedByLifecycle = false;
@@ -445,6 +444,7 @@ export class MusicPlayerController {
     this.playbackEpoch++;
     this.teardownActiveSource();
     this.isPlaying = false;
+    this.isLoading = false;
     this.isPausedByLifecycle = false;
     this.resumeAfterLifecycle = false;
     this.currentTimeSec = 0;

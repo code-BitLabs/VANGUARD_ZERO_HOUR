@@ -3,6 +3,7 @@ import { COLLISION_LAYER, SpatialAABB } from '@/src/physics/SpatialHash';
 import type { IColliderRegistry } from '@/src/physics/contracts/IColliderRegistry';
 import { VFXPool } from '@/src/effects/VFXPool';
 import { AudioManager } from '@/src/audio/AudioManager';
+import { getOrCreateSharedCharredMaterial } from '@/src/core/materials/materialUtils';
 
 export type DestructionColliderBackend = IColliderRegistry;
 
@@ -62,13 +63,7 @@ export class DestructionSystem {
 
   private ensureCharredMaterial(): THREE.MeshStandardMaterial {
     if (!this.charredMaterial) {
-      this.charredMaterial = new THREE.MeshStandardMaterial({
-        color: 0x1f2428,
-        emissive: 0x3a1204,
-        emissiveIntensity: 0.4,
-        roughness: 0.85,
-        metalness: 0.25,
-      });
+      this.charredMaterial = getOrCreateSharedCharredMaterial();
     }
     return this.charredMaterial;
   }
@@ -89,7 +84,7 @@ export class DestructionSystem {
     return mat;
   }
 
-  private removePrewarmProbe(): void {
+  public removePrewarmProbe(): void {
     if (this.prewarmProbeMesh) {
       this.prewarmProbeScene?.remove(this.prewarmProbeMesh);
       this.prewarmProbeMesh.geometry.dispose();
@@ -145,6 +140,12 @@ export class DestructionSystem {
     this.entities.set(entity.id, entity);
     this.entitiesDirty = true;
     this.insertCollider(entity.collider);
+    if (entity.kind === 'searchlight_tower') {
+      const beam = entity.meshGroup.getObjectByName('searchlight_beam');
+      if (beam) {
+        this.vfx.lightBudgetManager?.registerSearchlightCone(beam);
+      }
+    }
   }
 
   applyDamage(

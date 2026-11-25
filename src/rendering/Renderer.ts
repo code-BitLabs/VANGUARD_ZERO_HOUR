@@ -19,7 +19,7 @@ import {
   resolveAntiAliasingPolicy,
   ResolvedAntiAliasingConfig,
 } from './AntiAliasingPolicy';
-import { GovernorProfile } from '@/src/engine/telemetry/PerformanceGovernor';
+import type { GovernorProfile } from '@/src/schemas/settings.schema';
 import { RenderingQualityDirector } from './RenderingQualityDirector';
 import { ShadowCascadeController } from './ShadowCascadeController';
 import {

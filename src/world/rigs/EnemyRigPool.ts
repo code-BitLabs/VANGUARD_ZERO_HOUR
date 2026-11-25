@@ -181,7 +181,12 @@ export class EnemyRigPool {
     scope: ResourceScope,
     buildFn: () => SoldierRigBuild
   ): PooledSoldierEntry {
-    if (this.activeScope !== null && this.activeScope !== scope) {
+    if (
+      this.activeScope !== null &&
+      this.activeScope !== scope &&
+      this.activeScope !== 'pool:rigs' &&
+      scope !== 'pool:rigs'
+    ) {
       this.freeByKey.clear();
     }
     this.activeScope = scope;

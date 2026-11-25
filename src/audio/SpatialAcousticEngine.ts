@@ -1,6 +1,8 @@
 import { ImpactSurfaceMaterial } from '@/src/schemas/worldBlueprint.schema';
 import { AudioDynamicRange } from '@/src/schemas/settings.schema';
 
+export type { ImpactSurfaceMaterial };
+
 export type AcousticSpaceProfileId =
   | 'open_urban'
   | 'interior_room'

@@ -7,33 +7,17 @@ import {
   HandGripPoseId,
   OperatorArmMaterialPalette,
   OperatorArmRigInstance,
-} from '@/src/gameplay/player/OperatorArmRig';
+} from './OperatorArmRig';
 import { PER_WEAPON_OPTIC_CONFIGS } from '@/src/gameplay/player/FirstPersonAnimationGraph';
 
-export type WeaponReloadAnimStyle =
-  | 'box_mag'
-  | 'bolt_mag'
-  | 'pump_shell'
-  | 'belt_box'
-  | 'warhead_insert'
-  | 'rotary_drum';
+import {
+  WeaponReloadAnimStyle,
+  WeaponAnimProfile,
+  WEAPON_ANIM_PROFILES,
+} from '@/src/gameplay/weapons/WeaponAnimProfiles';
 
-export interface WeaponAnimProfile {
-  hipPos: readonly [number, number, number];
-  adsPos: readonly [number, number, number];
-  hipRotY: number;
-  recoilKickZ: number;
-  recoilPitch: number;
-  recoilRoll: number;
-  recoilStiffness: number;
-  recoilDamping: number;
-  adsSpeed: number;
-  swayScale: number;
-  sprintCantX: number;
-  sprintCantY: number;
-  sprintCantZ: number;
-  reloadStyle: WeaponReloadAnimStyle;
-}
+export type { WeaponReloadAnimStyle, WeaponAnimProfile };
+export { WEAPON_ANIM_PROFILES };
 
 export interface ViewModelRig {
   root: THREE.Group;
@@ -72,153 +56,6 @@ export interface ViewModelMaterialBank {
   flashMat: THREE.MeshBasicMaterial;
   armPalette: OperatorArmMaterialPalette;
 }
-
-export const WEAPON_ANIM_PROFILES: Record<WeaponId, WeaponAnimProfile> = {
-  assault_rifle: {
-    hipPos: [0.23, -0.2, -0.44],
-    adsPos: [0.0, -0.145, -0.32],
-    hipRotY: -0.03,
-    recoilKickZ: 0.062,
-    recoilPitch: 0.085,
-    recoilRoll: 0.025,
-    recoilStiffness: 290,
-    recoilDamping: 22,
-    adsSpeed: 15,
-    swayScale: 1.0,
-    sprintCantX: -0.28,
-    sprintCantY: 0.42,
-    sprintCantZ: 0.14,
-    reloadStyle: 'box_mag',
-  },
-  smg: {
-    hipPos: [0.21, -0.19, -0.4],
-    adsPos: [0.0, -0.138, -0.3],
-    hipRotY: -0.02,
-    recoilKickZ: 0.045,
-    recoilPitch: 0.062,
-    recoilRoll: 0.032,
-    recoilStiffness: 340,
-    recoilDamping: 24,
-    adsSpeed: 18,
-    swayScale: 0.88,
-    sprintCantX: -0.24,
-    sprintCantY: 0.36,
-    sprintCantZ: 0.12,
-    reloadStyle: 'box_mag',
-  },
-  sniper_rifle: {
-    hipPos: [0.25, -0.21, -0.46],
-    adsPos: [0.0, -0.155, -0.31],
-    hipRotY: -0.035,
-    recoilKickZ: 0.105,
-    recoilPitch: 0.145,
-    recoilRoll: 0.045,
-    recoilStiffness: 210,
-    recoilDamping: 18,
-    adsSpeed: 10.5,
-    swayScale: 1.15,
-    sprintCantX: -0.32,
-    sprintCantY: 0.48,
-    sprintCantZ: 0.16,
-    reloadStyle: 'bolt_mag',
-  },
-  shotgun: {
-    hipPos: [0.24, -0.205, -0.44],
-    adsPos: [0.0, -0.145, -0.34],
-    hipRotY: -0.03,
-    recoilKickZ: 0.095,
-    recoilPitch: 0.135,
-    recoilRoll: 0.04,
-    recoilStiffness: 240,
-    recoilDamping: 19,
-    adsSpeed: 13.5,
-    swayScale: 1.05,
-    sprintCantX: -0.28,
-    sprintCantY: 0.42,
-    sprintCantZ: 0.15,
-    reloadStyle: 'pump_shell',
-  },
-  lmg: {
-    hipPos: [0.25, -0.22, -0.46],
-    adsPos: [0.0, -0.155, -0.34],
-    hipRotY: -0.04,
-    recoilKickZ: 0.072,
-    recoilPitch: 0.095,
-    recoilRoll: 0.035,
-    recoilStiffness: 220,
-    recoilDamping: 19,
-    adsSpeed: 10,
-    swayScale: 1.2,
-    sprintCantX: -0.34,
-    sprintCantY: 0.5,
-    sprintCantZ: 0.18,
-    reloadStyle: 'belt_box',
-  },
-  pistol: {
-    hipPos: [0.2, -0.175, -0.37],
-    adsPos: [0.0, -0.125, -0.28],
-    hipRotY: -0.015,
-    recoilKickZ: 0.048,
-    recoilPitch: 0.095,
-    recoilRoll: 0.022,
-    recoilStiffness: 380,
-    recoilDamping: 25,
-    adsSpeed: 20,
-    swayScale: 0.75,
-    sprintCantX: 0.34,
-    sprintCantY: 0.22,
-    sprintCantZ: 0.08,
-    reloadStyle: 'box_mag',
-  },
-  rocket_launcher: {
-    hipPos: [0.24, -0.155, -0.44],
-    adsPos: [0.068, -0.095, -0.38],
-    hipRotY: -0.04,
-    recoilKickZ: 0.14,
-    recoilPitch: 0.16,
-    recoilRoll: 0.05,
-    recoilStiffness: 170,
-    recoilDamping: 16,
-    adsSpeed: 9.5,
-    swayScale: 1.25,
-    sprintCantX: -0.26,
-    sprintCantY: 0.45,
-    sprintCantZ: 0.14,
-    reloadStyle: 'warhead_insert',
-  },
-  guided_missile: {
-    hipPos: [0.25, -0.165, -0.44],
-    adsPos: [0.075, -0.105, -0.38],
-    hipRotY: -0.045,
-    recoilKickZ: 0.125,
-    recoilPitch: 0.14,
-    recoilRoll: 0.04,
-    recoilStiffness: 175,
-    recoilDamping: 16,
-    adsSpeed: 9,
-    swayScale: 1.25,
-    sprintCantX: -0.28,
-    sprintCantY: 0.46,
-    sprintCantZ: 0.14,
-    reloadStyle: 'warhead_insert',
-  },
-  grenade_launcher: {
-    hipPos: [0.22, -0.165, -0.44],
-    adsPos: [0.0, -0.105, -0.38],
-    hipRotY: -0.03,
-    recoilKickZ: 0.09,
-    recoilPitch: 0.12,
-    recoilRoll: 0.035,
-    recoilStiffness: 230,
-    recoilDamping: 19,
-    adsSpeed: 12.5,
-    swayScale: 1.1,
-    sprintCantX: -0.28,
-    sprintCantY: 0.42,
-    sprintCantZ: 0.14,
-    reloadStyle: 'rotary_drum',
-  },
-};
 
 export function createViewModelMaterialBank(): ViewModelMaterialBank {
   return {
@@ -260,7 +97,7 @@ export function disposeViewModelMaterialBank(bank: ViewModelMaterialBank): void 
   disposeOperatorArmMaterialPalette(bank.armPalette);
 }
 
-function getDefaultSupportPoseForWeapon(weaponId: WeaponId): HandGripPoseId {
+export function getDefaultSupportPoseForWeapon(weaponId: WeaponId): HandGripPoseId {
   switch (weaponId) {
     case 'pistol':
       return 'pistol_two_hand_cup';

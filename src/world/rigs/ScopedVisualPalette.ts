@@ -10,9 +10,9 @@ export class ScopedVisualPalette {
   protected readonly materials = new Map<string, THREE.Material>();
 
   constructor(
-    private readonly resourceManager: ResourceManager,
-    private readonly scope: ResourceScope,
-    private readonly prefix: string = 'scoped'
+    protected readonly resourceManager: ResourceManager,
+    protected readonly scope: ResourceScope,
+    protected readonly prefix: string = 'scoped'
   ) {}
 
   getOrCreateGeometry(key: string, factory: () => THREE.BufferGeometry): THREE.BufferGeometry {

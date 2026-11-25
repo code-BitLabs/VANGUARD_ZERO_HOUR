@@ -7,11 +7,11 @@ import { settingsStore } from '@/src/stores/settingsStore';
 import { uiStore } from '@/src/stores/uiStore';
 import { SceneLights } from '@/src/world/LightingRig';
 import { GameLoop } from '@/src/engine/GameLoop';
-import { detectGpuCapability, GpuCapabilityReport } from './GpuCapabilityDetector';
+import { detectGpuCapability, GpuCapabilityReport } from '@/src/rendering/GpuCapabilityDetector';
 import { PerformanceGovernor } from '@/src/engine/telemetry/PerformanceGovernor';
 import { PerformanceMonitor } from '@/src/engine/telemetry/PerformanceMonitor';
-import { EngineRenderer } from './Renderer';
-import { DirectorTelemetrySnapshot } from './RenderingQualityDirector';
+import { EngineRenderer } from '@/src/rendering/Renderer';
+import { DirectorTelemetrySnapshot } from '@/src/rendering/RenderingQualityDirector';
 
 export interface GraphicsSyncDependencies {
   readonly renderer: EngineRenderer;

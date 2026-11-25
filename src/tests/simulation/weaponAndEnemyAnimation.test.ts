@@ -18,6 +18,7 @@ import { EnemyArchetype } from '@/src/schemas/enemy.schema';
 import { SettingsBundleSchema } from '@/src/schemas/settings.schema';
 import { WorkerBridge } from '@/src/workers/WorkerBridge';
 import { buildSoldierRig } from '@/src/world/rigs/EnemyRigBuilder';
+import { WeaponViewPresenter } from '@/src/rendering/viewmodels/WeaponViewPresenter';
 
 function createWeaponTestHarness() {
   const resources = new ResourceManager();
@@ -27,7 +28,8 @@ function createWeaponTestHarness() {
   const vfx = new VFXPool(scene, resources);
   const telemetry = new CombatTelemetryRecorder();
   const projectiles = new ProjectileManager(scene, resources, vfx, audio, telemetry);
-  const weapons = new WeaponSystem(vmScene, audio, vfx, projectiles);
+  const presenter = new WeaponViewPresenter(vmScene);
+  const weapons = new WeaponSystem(vmScene, audio, vfx, projectiles, undefined, presenter);
   const input = new InputManager(resources, SettingsBundleSchema.parse({}).input);
   const player = new PlayerController(audio);
   player.spawn(0, 0, 0, 0);
@@ -58,7 +60,7 @@ function createWeaponTestHarness() {
 
 function getWeaponInternalRigs(weapons: WeaponSystem) {
   return (
-    weapons as unknown as {
+    ((weapons as any).viewPresenter ?? weapons) as unknown as {
       rigs: Map<
         string,
         {

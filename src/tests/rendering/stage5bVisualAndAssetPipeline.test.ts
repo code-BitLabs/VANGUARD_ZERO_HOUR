@@ -21,13 +21,13 @@ import {
   FirstPersonAnimationGraph,
   PER_WEAPON_OPTIC_CONFIGS,
 } from '@/src/gameplay/player/FirstPersonAnimationGraph';
-import { buildOperatorArmRig, solveTwoBoneArmIK } from '@/src/gameplay/player/OperatorArmRig';
+import { buildOperatorArmRig, solveTwoBoneArmIK } from '@/src/rendering/viewmodels/OperatorArmRig';
 import { ProjectileManager } from '@/src/gameplay/combat/ProjectileManager';
 import {
   buildWeaponViewModel,
   createViewModelMaterialBank,
   disposeViewModelMaterialBank,
-} from '@/src/gameplay/weapons/WeaponViewModels';
+} from '@/src/rendering/viewmodels/WeaponViewModels';
 import { CollisionWorld } from '@/src/physics/CollisionWorld';
 import { COLLISION_LAYER } from '@/src/physics/SpatialHash';
 import { EnemyArchetypeSchema } from '@/src/schemas/enemy.schema';

@@ -773,12 +773,14 @@ describe('Tactical Combat AI, Coordinator, Physical Cover Ballistics & Debug Tel
     const { WeaponSystem } = await import('@/src/gameplay/weapons/WeaponSystem');
     const { InputManager } = await import('@/src/engine/input/InputManager');
     const { settingsStore } = await import('@/src/stores/settingsStore');
+    const { WeaponViewPresenter } = await import('@/src/rendering/viewmodels/WeaponViewPresenter');
     const localScene = new THREE.Scene();
     const vmScene = new THREE.Scene();
     const localRes = new ResourceManager();
     const localVfx = new VFXPool(localScene, localRes);
     const localProj = new ProjectileManager(localScene, localRes, localVfx, audio, telemetry);
-    const weapons = new WeaponSystem(vmScene, audio, localVfx, localProj);
+    const presenter = new WeaponViewPresenter(vmScene);
+    const weapons = new WeaponSystem(vmScene, audio, localVfx, localProj, undefined, presenter);
     const input = new InputManager(localRes, settingsStore.getState().input);
     const cam = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 300);
 

@@ -1,5 +1,17 @@
 import { z } from 'zod';
-import { ColorblindModeSchema, QualityTierSchema } from './common.schema';
+import { ColorblindModeSchema, QualityTier, QualityTierSchema } from './common.schema';
+
+export interface GovernorProfile {
+  tier: QualityTier;
+  renderScale: number;
+  shadowMapSize: number;
+  shadowDistance: number;
+  particleBudgetRatio: number;
+  bloomEnabled: boolean;
+  drawDistance: number;
+  aiMidIntervalSec: number;
+  lodBias: number;
+}
 
 export const ControlBindingsSchema = z.object({
   forward: z.string().min(1).default('KeyW'),

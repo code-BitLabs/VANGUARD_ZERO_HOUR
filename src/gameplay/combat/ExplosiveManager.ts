@@ -20,6 +20,7 @@ import { PlayerController } from '@/src/gameplay/player/PlayerController';
 import { ExplosionEvent, ProjectileManager } from './ProjectileManager';
 import { VehicleEntity, VehicleManager } from '@/src/gameplay/vehicles/VehicleManager';
 import { SimulationRng } from '@/src/gameplay/simulation/SimulationRng';
+import { ExplosionDamageMediator } from './ExplosionDamageMediator';
 
 interface DeployedC4 {
   id: string;
@@ -107,7 +108,6 @@ export class ExplosiveManager implements IResettable {
   private readonly _rayDir = new THREE.Vector3();
   private readonly _upAxis = new THREE.Vector3(0, 1, 0);
   private readonly _scratchVec = new THREE.Vector3();
-  private readonly _blastOrigin = new THREE.Vector3();
   private readonly _strikeLaunchOriginScratch = new THREE.Vector3();
   private readonly _strikeDirScratch = new THREE.Vector3();
   private readonly _groundTargetScratch = new THREE.Vector3();
@@ -123,18 +123,8 @@ export class ExplosiveManager implements IResettable {
     normalZ: 0,
     collider: null,
   };
+  private readonly damageMediator = new ExplosionDamageMediator();
   public rng: SimulationRng = new SimulationRng(888);
-  private readonly _occHit: RayHit = {
-    hit: false,
-    distance: 0,
-    pointX: 0,
-    pointY: 0,
-    pointZ: 0,
-    normalX: 0,
-    normalY: 1,
-    normalZ: 0,
-    collider: null,
-  };
 
   constructor(
     private readonly scene: THREE.Scene,
@@ -892,10 +882,6 @@ export class ExplosiveManager implements IResettable {
     try {
     const isStrategic = ev.explosiveId === 'strategic_nuclear_weapon';
 
-    let entitiesHit = 0;
-    let occludedCount = 0;
-    let totalDamageDealt = 0;
-
     if (isStrategic) {
       this.vfx.spawnStrategicNukeVfx(ev.x, ev.y, ev.z, reducedMotion);
       this.audio.play2D('nuke_detonation', 10, 0.96);
@@ -908,259 +894,22 @@ export class ExplosiveManager implements IResettable {
       callbacks.onAlert('TRIDENT-X DETONATION — FALLOUT HAZARD ZONE ACTIVE (60s)', 4.2);
     }
 
-    const computeFalloff = (dist: number): number => {
-      if (dist > ev.radius) return 0;
-      if (dist <= ev.innerRadius) return 1;
-      const t = (dist - ev.innerRadius) / Math.max(0.5, ev.radius - ev.innerRadius);
-      return Math.pow(Math.max(0, 1 - t), ev.falloffExponent);
-    };
-
-    const checkOcclusion = (tx: number, ty: number, tz: number): number => {
-      if (isStrategic) return 1.0; // Strategic shockwave wraps around light cover
-      const sampleOffsets = [-0.45, 0.0, 0.55];
-      let totalFactor = 0;
-      let anyBlocked = false;
-
-      for (let s = 0; s < sampleOffsets.length; s++) {
-        const sy = ty + sampleOffsets[s];
-        const dx = tx - ev.x;
-        const dy = sy - (ev.y + 0.35);
-        const dz = tz - ev.z;
-        const len = Math.hypot(dx, dy, dz);
-        if (len < 0.6) {
-          totalFactor += 1.0;
-          continue;
-        }
-        const blocked = collision.sweptSegmentTest(
-          ev.x,
-          ev.y + 0.35,
-          ev.z,
-          dx / len,
-          dy / len,
-          dz / len,
-          Math.max(0.1, len - 0.35),
-          COLLISION_LAYER.WORLD | COLLISION_LAYER.COVER | COLLISION_LAYER.WINDOW_SILL,
-          this._occHit
-        );
-        if (blocked) {
-          anyBlocked = true;
-          const hitCollider = this._occHit.collider;
-          // Solid building walls and interior walls completely block blast rays (0.0);
-          // low cover barriers and window sills attenuate blast waves (0.30).
-          const isSolidBuildingWall =
-            hitCollider &&
-            (hitCollider.tag === 'building_wall' ||
-              hitCollider.tag === 'building_interior_wall' ||
-              hitCollider.tag === 'building_ceiling' ||
-              ((hitCollider.layer & COLLISION_LAYER.WORLD) !== 0 &&
-                hitCollider.maxY - hitCollider.minY >= 2.2));
-          totalFactor += isSolidBuildingWall ? 0.0 : 0.3;
-        } else {
-          totalFactor += 1.0;
-        }
-      }
-
-      if (anyBlocked) {
-        occludedCount++;
-      }
-      return totalFactor / sampleOffsets.length;
-    };
-
-    const shakeRange = Math.max(26, ev.radius * 1.8);
-    const distToPlayer = Math.hypot(
-      player.position.x - ev.x,
-      player.position.y + 1 - ev.y,
-      player.position.z - ev.z
-    );
-    if (distToPlayer < shakeRange) {
-      player.addCameraShake(Math.max(0.15, (isStrategic ? 1.0 : 0.78) * (1 - distToPlayer / shakeRange)));
-    }
-
-    const occupiedVeh = vehicles.getPlayerVehicle();
-    const label = EXPLOSIVE_BY_ID[ev.explosiveId]?.shortName ?? 'EXPLOSIVE';
-
-    // 1. Player radial splash & physical blast impulse (only when on foot; occupied vehicle hull is evaluated in section 3)
-    if (!occupiedVeh && distToPlayer <= ev.radius && player.alive) {
-      if (damagedIds.has('player')) {
-        this.telemetry?.recordDuplicateDamageBlocked();
-      } else {
-        damagedIds.add('player');
-        const falloff = computeFalloff(distToPlayer);
-        const occ = checkOcclusion(player.position.x, player.position.y + 1.0, player.position.z);
-        if (occ > 0.05 && distToPlayer > 0.1) {
-          const pushStrength = Math.min(8.5, (ev.damage / 120) * 5.2 * falloff * occ);
-          const pdx = (player.position.x - ev.x) / distToPlayer;
-          const pdz = (player.position.z - ev.z) / distToPlayer;
-          player.velocity.x += pdx * pushStrength;
-          player.velocity.z += pdz * pushStrength;
-          player.velocity.y = Math.max(player.velocity.y, Math.min(4.2, pushStrength * 0.45));
-        }
-        const selfScale = ev.fromPlayer && !isStrategic ? 0.35 : 0.48;
-        const rawSelfDmg = ev.damage * selfScale * falloff * occ;
-        const dmg = ev.fromPlayer && !isStrategic ? Math.min(45, rawSelfDmg) : rawSelfDmg;
-        const applied = player.applyValidatedExplosionDamage(explosionId, dmg, ev.x, ev.z);
-        if (applied > 0) {
-          entitiesHit++;
-          totalDamageDealt += applied;
-          const { armorAbsorbed, healthLost } = player.getLastDamageBreakdown();
-          const shotId = this.telemetry?.nextShotId() ?? explosionId;
-          this.telemetry?.recordPlayerDamage(
-            shotId,
-            ev.sourceUnitId,
-            ev.sourceSquadId,
-            ev.sourceDomain,
-            'enemy_rocket',
-            'splash',
-            applied,
-            armorAbsorbed,
-            healthLost,
-            {
-              attackerArchetype: ev.fromPlayer ? 'self_ordnance' : 'rocket_trooper',
-              attackerName: ev.fromPlayer ? 'Friendly Ordnance' : 'Hostile Ordnance',
-              weaponLabel: label,
-              distanceMeters: Number(distToPlayer.toFixed(1)),
-              rawDamage: Number(dmg.toFixed(2)),
-              inVehicle: false,
-              incomingAngleRad: player.computeRelativeThreatAngle(ev.x, ev.z),
-            }
-          );
-        }
-      }
-    }
-
-    // 2. Ground Enemies
-    for (const u of enemies.getUnits()) {
-      if (!u.alive) continue;
-      const dist = Math.hypot(u.position.x - ev.x, u.position.y + 1 - ev.y, u.position.z - ev.z);
-      if (dist > ev.radius) continue;
-      if (damagedIds.has(u.id)) {
-        this.telemetry?.recordDuplicateDamageBlocked();
-        continue;
-      }
-      damagedIds.add(u.id);
-      const falloff = computeFalloff(dist);
-      const occ = checkOcclusion(u.position.x, u.position.y + 1.0, u.position.z);
-      const dmg = ev.damage * falloff * occ;
-      if (dmg > 0.5) {
-        entitiesHit++;
-        totalDamageDealt += dmg;
-        const killed = enemies.damageUnit(u, dmg, false);
-        if (killed) {
-          callbacks.onEnemyKilled(u, label);
-        }
-      }
-    }
-
-    // 3. Vehicles (including player-occupied vehicle hull protection & breach handling)
-    for (const v of vehicles.getVehicles()) {
-      if (!v.alive) continue;
-      const dist = Math.hypot(v.position.x - ev.x, v.position.y + 1 - ev.y, v.position.z - ev.z);
-      if (dist > ev.radius + 1.8) continue;
-      if (damagedIds.has(v.id)) {
-        this.telemetry?.recordDuplicateDamageBlocked();
-        continue;
-      }
-      damagedIds.add(v.id);
-      const falloff = Math.max(0.2, computeFalloff(Math.max(0, dist - 1.5)));
-      const occ = checkOcclusion(v.position.x, v.position.y + 1.2, v.position.z);
-      const dmg = ev.damage * ev.vehicleDamageMultiplier * falloff * occ;
-      if (dmg > 0.5) {
-        entitiesHit++;
-        totalDamageDealt += dmg;
-        const wasPlayerOccupied = v.occupiedByPlayer;
-        const destroyed = vehicles.damageVehicle(v, dmg, callbacks.onConvoyDestroyed, player, collision);
-        if (wasPlayerOccupied && destroyed && player.alive && !damagedIds.has('player')) {
-          damagedIds.add('player');
-          const breachDmg = Math.min(28, dmg * 0.25);
-          const applied = player.applyValidatedExplosionDamage(explosionId, breachDmg, ev.x, ev.z);
-          if (applied > 0) {
-            totalDamageDealt += applied;
-            const { armorAbsorbed, healthLost } = player.getLastDamageBreakdown();
-            const shotId = this.telemetry?.nextShotId() ?? explosionId;
-            this.telemetry?.recordPlayerDamage(
-              shotId,
-              ev.sourceUnitId,
-              ev.sourceSquadId,
-              ev.sourceDomain,
-              'enemy_rocket',
-              'splash',
-              applied,
-              armorAbsorbed,
-              healthLost,
-              {
-                attackerArchetype: 'vehicle_breach',
-                attackerName: `${v.displayName} Hull Breach`,
-                weaponLabel: label,
-                distanceMeters: Number(dist.toFixed(1)),
-                rawDamage: Number(breachDmg.toFixed(2)),
-                inVehicle: true,
-                incomingAngleRad: player.computeRelativeThreatAngle(ev.x, ev.z),
-              }
-            );
-          }
-        }
-      }
-    }
-
-    // 4. Air Units
-    const airRadius = isStrategic ? ev.radius * 1.25 : ev.radius + 3.2;
-    for (const a of airCombat.getUnits()) {
-      if (!a.alive || a.crashing) continue;
-      const dist = Math.hypot(a.position.x - ev.x, a.position.y - ev.y, a.position.z - ev.z);
-      if (dist > airRadius) continue;
-      if (damagedIds.has(a.id)) {
-        this.telemetry?.recordDuplicateDamageBlocked();
-        continue;
-      }
-      damagedIds.add(a.id);
-      const falloff = isStrategic ? Math.max(0.45, 1 - dist / airRadius) : Math.max(0.35, 1 - dist / (airRadius + 0.5));
-      const dmg = ev.damage * ev.vehicleDamageMultiplier * falloff;
-      if (dmg > 0.5) {
-        entitiesHit++;
-        totalDamageDealt += dmg;
-        airCombat.damageUnit(a, dmg, (unit) => callbacks.onAirKilled(unit, label));
-      }
-    }
-
-    // 5. Destructible Cover & Objective Targets (chain-guarded by damagedIds)
-    this._blastOrigin.set(ev.x, ev.y, ev.z);
-    for (const d of destruction.getAll()) {
-      if (d.state === 'DESTROYED') continue;
-      const dist = d.position.distanceTo(this._blastOrigin);
-      if (dist > ev.radius) continue;
-      if (damagedIds.has(d.id)) {
-        this.telemetry?.recordDuplicateDamageBlocked();
-        continue;
-      }
-      damagedIds.add(d.id);
-      const prevState = d.state;
-      const falloff = computeFalloff(dist);
-      const dmg = ev.damage * ev.destructionPower * Math.max(0.25, falloff);
-      entitiesHit++;
-      totalDamageDealt += dmg;
-      destruction.applyDamage(
-        d.id,
-        dmg,
-        (cx, cy, cz, cr, cd) => {
-
+    const { entitiesHit, totalDamageDealt, occludedCount } =
+      this.damageMediator.applyRadialExplosionDamage(ev, {
+        explosionId,
+        player,
+        collision,
+        enemies,
+        vehicles,
+        airCombat,
+        destruction,
+        reducedMotion,
+        callbacks,
+        telemetry: this.telemetry ?? null,
+        damagedIds,
+        onCascadeExplosion: (cascadeEv, cascadeDamagedIds) => {
           this.resolveExplosion(
-            {
-              explosiveId: 'grenade_shell',
-              category: 'launcher',
-              x: cx,
-              y: cy,
-              z: cz,
-              innerRadius: 1.5,
-              radius: cr,
-              damage: cd,
-              falloffExponent: 1.3,
-              vehicleDamageMultiplier: 1.2,
-              destructionPower: 1.3,
-              fromPlayer: ev.fromPlayer,
-              sourceUnitId: d.id,
-              sourceSquadId: 'world',
-              sourceDomain: 'ground',
-            },
+            cascadeEv,
             player,
             collision,
             enemies,
@@ -1169,27 +918,10 @@ export class ExplosiveManager implements IResettable {
             destruction,
             reducedMotion,
             callbacks,
-            damagedIds
+            cascadeDamagedIds
           );
         },
-        (destroyedEnt) =>
-          callbacks.onDestructibleDestroyed(
-            destroyedEnt.id,
-            destroyedEnt.kind,
-            ev.explosiveId,
-            dist
-          )
-      );
-      if (d.state !== prevState) {
-        this.telemetry?.recordDestruction({
-          id: d.id,
-          kind: d.kind,
-          previousState: prevState,
-          newState: d.state,
-          isObjective: d.isObjectiveTarget,
-        });
-      }
-    }
+      });
 
     this.telemetry?.recordExplosion({
       explosionId,

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { IResettable } from '@/src/core/contracts/IResettable';
 import { WeaponId } from '@/src/schemas/weapon.schema';
-import { HandGripPoseId } from './OperatorArmRig';
+import type { HandGripPoseId } from '@/src/gameplay/contracts/WeaponViewContracts';
 
 export type AnimationGraphStateId =
   | 'IDLE'

@@ -1,0 +1,45 @@
+import type { WeaponId } from '@/src/schemas/weapon.schema';
+
+export type HandGripPoseId =
+  | 'pistol_grip_trigger'
+  | 'rifle_grip_trigger'
+  | 'foregrip_cradle'
+  | 'foregrip_c_clamp'
+  | 'foregrip_vertical'
+  | 'vertical_grip_wrap'
+  | 'pistol_two_hand_cup'
+  | 'shotgun_pump_grip'
+  | 'mag_pinch_grab'
+  | 'charging_bolt_hook'
+  | 'knife_reverse_grip'
+  | 'launcher_shoulder_brace'
+  | 'launcher_shoulder_cradle';
+
+export interface WeaponViewTransform {
+  position: { x: number; y: number; z: number };
+  rotation: { x: number; y: number; z: number };
+  fov?: number;
+  muzzleFlashIntensity?: number;
+  visible?: boolean;
+  slideOrBoltRotationZ?: number;
+  slideOrBoltVisible?: boolean;
+}
+
+export type WeaponReloadStage = 'READY' | 'MAG_OUT' | 'MAG_IN' | 'CHAMBER';
+
+export interface IWeaponViewPresenter {
+  init(weaponIds?: readonly WeaponId[]): void;
+  setActiveWeapon?(weaponId: WeaponId): void;
+  syncWeaponVisuals(
+    activeWeaponId: WeaponId,
+    transform: WeaponViewTransform,
+    slideOffsetZ: number,
+    reloadProgress: number,
+    reloadStage: WeaponReloadStage,
+    dt: number
+  ): void;
+  triggerMuzzleFlash(weaponId: WeaponId, flashIntensity?: number): void;
+  setVisible(visible: boolean): void;
+  reset(): void;
+  dispose(): void;
+}
