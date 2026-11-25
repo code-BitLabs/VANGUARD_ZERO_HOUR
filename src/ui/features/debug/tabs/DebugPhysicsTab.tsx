@@ -1,6 +1,6 @@
 import React from 'react';
 import type { PhysicsBodyInspectorRow } from '@/src/physics/contracts/PhysicsTypes';
-import type { CombatDebugSnapshot } from '@/src/gameplay/contracts/CombatTelemetryContracts';
+import type { CombatDebugSnapshot } from '@/src/core/contracts/telemetry';
 import { MetricTile } from '../MetricTile';
 
 export const PhysicsDebugTab = React.memo(function PhysicsDebugTab({

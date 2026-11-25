@@ -6,7 +6,6 @@ import {
 } from '@/src/schemas/combat.schema';
 import type { PhysicsWorldDiagnosticsSnapshot } from '@/src/physics/contracts/PhysicsTypes';
 
-export * from '@/src/gameplay/contracts/CombatTelemetryContracts';
 import type {
   BlockerCategory,
   CombatDebugSnapshot,
@@ -26,7 +25,7 @@ import type {
   ResourceTelemetrySnapshot,
   ShotTelemetryRecord,
   SurvivalBucket,
-} from '@/src/gameplay/contracts/CombatTelemetryContracts';
+} from '@/src/core/contracts/telemetry';
 
 const VALID_STATE_TRANSITIONS = new Set<string>([
   'UNAWARE->SUSPICIOUS',

@@ -5,8 +5,8 @@ import type {
   CombatDebugSnapshot,
   DamageTelemetryRecord,
   FatalDamageAttribution,
-} from '@/src/gameplay/contracts/CombatTelemetryContracts';
-import type { PlaytestExperienceReport } from '@/src/gameplay/contracts/PlaytestReportContracts';
+} from '@/src/core/contracts/telemetry';
+import type { PlaytestExperienceReport } from '@/src/core/contracts/playtest';
 import { AssetLoadProgress } from '@/src/schemas/asset.schema';
 import { DamageArc, HitFeedback, HitKind, HudSnapshot, KillFeedItem } from '@/src/schemas/events.schema';
 import {

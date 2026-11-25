@@ -6,7 +6,7 @@ import {
   ExplosionTelemetryRecord,
   FlightTelemetrySample,
   ShotTelemetryRecord,
-} from '@/src/gameplay/combat/CombatTelemetryRecorder';
+} from '@/src/core/contracts/telemetry';
 import type { CameraSpringDebugRay } from '@/src/gameplay/vehicles/VehicleCameraRig';
 
 const MAX_DEBUG_UNITS = 36;

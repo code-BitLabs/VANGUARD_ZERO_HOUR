@@ -16,7 +16,7 @@ import {
   PlayerHitZone,
 } from '@/src/schemas/combat.schema';
 import type { WeaponRecoilSignature } from '@/src/gameplay/combat/CombatFeedbackDirector';
-import type { PlayerMovementTelemetry } from '@/src/gameplay/combat/CombatTelemetryRecorder';
+import type { PlayerMovementTelemetry } from '@/src/core/contracts/telemetry';
 import { SimulationRng } from '@/src/gameplay/simulation/SimulationRng';
 import { PlayerCameraRig, RecoilStateSnapshot } from './PlayerCameraRig';
 import { PlayerMotor, PlayerLocomotionState } from './PlayerMotor';

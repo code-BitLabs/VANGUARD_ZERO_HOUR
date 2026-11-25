@@ -10,7 +10,7 @@ import { PHYSICS_MASKS } from '@/src/physics/contracts/PhysicsLayers';
 import type { CharacterMoveResult } from '@/src/physics/contracts/PhysicsTypes';
 import { AGENT_TRAVERSAL_PROFILES } from '@/src/navigation/AgentTraversalProfile';
 import { CollisionWorld, LadderVolume } from '@/src/physics/CollisionWorld';
-import type { PlayerMovementTelemetry } from '@/src/gameplay/combat/CombatTelemetryRecorder';
+import type { PlayerMovementTelemetry } from '@/src/core/contracts/telemetry';
 
 export type PlayerLocomotionState =
   | 'standing'

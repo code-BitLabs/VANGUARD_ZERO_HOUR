@@ -1,5 +1,5 @@
 import { ResourceManager } from '@/src/core/ResourceManager';
-import { PerformanceTelemetrySnapshot } from '@/src/gameplay/combat/CombatTelemetryRecorder';
+import type { PerformanceTelemetrySnapshot } from '@/src/core/contracts/telemetry';
 import { gameSessionStore } from '@/src/stores/gameSessionStore';
 import { EngineRenderer } from '@/src/rendering/Renderer';
 import { PerformanceGovernor } from './PerformanceGovernor';

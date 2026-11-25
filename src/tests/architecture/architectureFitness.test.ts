@@ -115,11 +115,6 @@ function getLayer(relPath: string): Layer {
  */
 const SCHEMA_TO_DATA_ALLOWLIST = new Set<string>([]);
 
-const STORES_TO_GAMEPLAY_ALLOWLIST = new Set<string>([
-  'src/stores/gameSessionStore.ts -> src/gameplay/contracts/CombatTelemetryContracts.ts',
-  'src/stores/gameSessionStore.ts -> src/gameplay/contracts/PlaytestReportContracts.ts',
-]);
-
 const RENDERING_TO_ENGINE_ALLOWLIST = new Set<string>([]);
 
 const ENGINE_TO_STORES_ALLOWLIST = new Set<string>([
@@ -137,14 +132,7 @@ const ENGINE_TO_STORES_ALLOWLIST = new Set<string>([
 ]);
 
 const UI_BOUNDARY_ALLOWLIST = new Set<string>([
-  'src/ui/features/debug/CombatDebugOverlay.tsx -> src/gameplay/combat/CombatTelemetryRecorder.ts',
   'src/ui/features/debug/CombatDebugOverlay.tsx -> src/gameplay/diagnostics/DiagnosticExporter.ts',
-  'src/ui/features/debug/tabs/DebugPhysicsTab.tsx -> src/gameplay/contracts/CombatTelemetryContracts.ts',
-  'src/ui/features/debug/tabs/DebugAiAndSquadTabs.tsx -> src/gameplay/contracts/CombatTelemetryContracts.ts',
-  'src/ui/features/debug/tabs/DebugCombatTabs.tsx -> src/gameplay/contracts/CombatTelemetryContracts.ts',
-  'src/ui/features/debug/tabs/DebugMovementFlightTabs.tsx -> src/gameplay/contracts/CombatTelemetryContracts.ts',
-  'src/ui/features/debug/tabs/DebugTelemetryTabs.tsx -> src/gameplay/contracts/CombatTelemetryContracts.ts',
-  'src/ui/features/debug/tabs/DebugExportTab.tsx -> src/gameplay/contracts/CombatTelemetryContracts.ts',
   'src/ui/features/debug/tabs/DebugExportTab.tsx -> src/gameplay/diagnostics/DiagnosticExporter.ts',
   'src/ui/features/settings/HardwareQaModal.tsx -> src/gameplay/diagnostics/HardwareReadinessHarness.ts',
 ]);
@@ -232,12 +220,9 @@ describe('Architecture Fitness Gates (Rules A, A2, B, C, E, F)', () => {
         ) {
           isViolation = true;
         }
-        // Stores: cannot import gameplay (except explicit ratchet allowlist)
+        // Stores: cannot import gameplay
         else if (srcLayer === 'stores' && dstLayer === 'gameplay') {
-          const edge = `${src} -> ${dst}`;
-          if (!STORES_TO_GAMEPLAY_ALLOWLIST.has(edge)) {
-            isViolation = true;
-          }
+          isViolation = true;
         }
         // Rendering: cannot import engine host (except Phase 4 ratchet allowlist), or ui
         else if (srcLayer === 'rendering' && (dstLayer === 'engine' || dstLayer === 'ui')) {

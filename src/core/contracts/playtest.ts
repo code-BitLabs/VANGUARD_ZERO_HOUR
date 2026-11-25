@@ -1,5 +1,4 @@
-import type { Difficulty, MissionGrade } from '@/src/schemas/common.schema';
-import type { ReplayModifierId } from '@/src/data/challenges';
+import type { Difficulty, MissionGrade, ReplayModifierId } from '@/src/schemas/common.schema';
 
 export interface BoundedDeathSample {
   elapsedSec: number;

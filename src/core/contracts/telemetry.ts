@@ -4,6 +4,8 @@ import type {
   EnemyWeaponClass,
   PlayerHitZone,
 } from '@/src/schemas/combat.schema';
+// The diagnostics snapshot is a read-only report produced by the physics layer.
+// Type-only so no runtime coupling is introduced from core back into physics.
 import type { PhysicsWorldDiagnosticsSnapshot } from '@/src/physics/contracts/PhysicsTypes';
 
 export type CombatEventKind =

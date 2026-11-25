@@ -10,7 +10,8 @@ import {
   EnemyWeaponClass,
   PlayerHitZone,
 } from '@/src/schemas/combat.schema';
-import { BlockerCategory, CombatTelemetryRecorder } from './CombatTelemetryRecorder';
+import { CombatTelemetryRecorder } from './CombatTelemetryRecorder';
+import type { BlockerCategory } from '@/src/core/contracts/telemetry';
 import { PlayerController } from '@/src/gameplay/player/PlayerController';
 import type { IResettable } from '@/src/core/contracts/IResettable';
 

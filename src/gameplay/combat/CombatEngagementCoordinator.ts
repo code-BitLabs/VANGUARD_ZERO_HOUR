@@ -7,11 +7,8 @@ import {
 } from '@/src/schemas/combat.schema';
 import { Difficulty } from '@/src/schemas/common.schema';
 import { SquadRole } from '@/src/schemas/enemy.schema';
-import {
-  CombatTelemetryRecorder,
-  CoordinatorTelemetrySnapshot,
-  SquadStatusSnapshot,
-} from './CombatTelemetryRecorder';
+import { CombatTelemetryRecorder } from './CombatTelemetryRecorder';
+import type { CoordinatorTelemetrySnapshot, SquadStatusSnapshot } from '@/src/core/contracts/telemetry';
 import type { SoloEngagementConstraints } from '@/src/gameplay/missions/SoloEncounterDirector';
 
 export type LeaseKind = 'DIRECT' | 'HEAVY' | 'SUPPRESS';

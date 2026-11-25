@@ -1,12 +1,11 @@
 import { Difficulty, MissionGrade } from '@/src/schemas/common.schema';
 import { ReplayModifierId } from '@/src/data/challenges';
 
-export * from '@/src/gameplay/contracts/PlaytestReportContracts';
 import type {
   BoundedDeathSample,
   PlaytestExperienceReport,
   PlaytestFrictionFinding,
-} from '@/src/gameplay/contracts/PlaytestReportContracts';
+} from '@/src/core/contracts/playtest';
 
 /**
  * Bounded, privacy-conscious local player-experience telemetry tracker (TRN-35 + TRN-48).

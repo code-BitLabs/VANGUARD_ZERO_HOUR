@@ -13,10 +13,8 @@ import {
   ExplosiveId,
   ExplosiveProfile,
 } from '@/src/schemas/explosive.schema';
-import {
-  CombatTelemetryRecorder,
-  FlightTelemetrySample,
-} from './CombatTelemetryRecorder';
+import { CombatTelemetryRecorder } from './CombatTelemetryRecorder';
+import type { FlightTelemetrySample } from '@/src/core/contracts/telemetry';
 
 export type ProjectileKind =
   | 'rocket'

@@ -1,6 +1,6 @@
 import React from 'react';
 import { Download, FileText, Layers } from 'lucide-react';
-import type { CombatDebugSnapshot } from '@/src/gameplay/contracts/CombatTelemetryContracts';
+import type { CombatDebugSnapshot } from '@/src/core/contracts/telemetry';
 import {
   BaselineMetricComparison,
   buildCsvExport,

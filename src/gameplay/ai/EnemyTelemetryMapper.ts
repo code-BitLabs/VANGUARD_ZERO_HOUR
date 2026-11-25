@@ -7,7 +7,8 @@ import { AUTHORITATIVE_COMBAT_CONFIG, EnemyAwarenessState } from '@/src/schemas/
 import { EnemyArchetype, SquadRole } from '@/src/schemas/enemy.schema';
 import { MiniMapBlip } from '@/src/schemas/events.schema';
 import { CombatEngagementCoordinator } from '@/src/gameplay/combat/CombatEngagementCoordinator';
-import { CombatTelemetryRecorder, EnemyDebugInspectorRow } from '@/src/gameplay/combat/CombatTelemetryRecorder';
+import { CombatTelemetryRecorder } from '@/src/gameplay/combat/CombatTelemetryRecorder';
+import type { EnemyDebugInspectorRow } from '@/src/core/contracts/telemetry';
 
 export interface EnemyTelemetrySource {
   id: string;

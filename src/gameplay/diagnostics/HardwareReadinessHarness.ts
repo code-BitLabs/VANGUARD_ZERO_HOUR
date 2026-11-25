@@ -1,7 +1,7 @@
-import {
+import type {
   PlaytestExperienceReport,
   PlaytestFrictionFinding,
-} from '@/src/gameplay/diagnostics/PlaytestTelemetrySummary';
+} from '@/src/core/contracts/playtest';
 
 export type HardwareProfileCategory =
   | 'desktop_dgpu'

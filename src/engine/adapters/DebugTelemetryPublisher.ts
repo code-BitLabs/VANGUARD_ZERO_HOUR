@@ -4,10 +4,8 @@ import { ResourceManager } from '@/src/core/ResourceManager';
 import { VFXPool } from '@/src/effects/VFXPool';
 import { AirCombatManager } from '@/src/gameplay/vehicles/AirCombatManager';
 import { CombatEngagementCoordinator } from '@/src/gameplay/combat/CombatEngagementCoordinator';
-import {
-  CombatDebugSnapshot,
-  CombatTelemetryRecorder,
-} from '@/src/gameplay/combat/CombatTelemetryRecorder';
+import { CombatTelemetryRecorder } from '@/src/gameplay/combat/CombatTelemetryRecorder';
+import type { CombatDebugSnapshot } from '@/src/core/contracts/telemetry';
 import { DiagnosticRulesEngine } from '@/src/gameplay/diagnostics/DiagnosticRulesEngine';
 import { EnemyManager } from '@/src/gameplay/ai/EnemyManager';
 import { ExplosiveManager } from '@/src/gameplay/combat/ExplosiveManager';

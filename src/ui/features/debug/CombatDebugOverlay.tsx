@@ -23,7 +23,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { CombatDebugSnapshot, CombatEventRecord } from '@/src/gameplay/combat/CombatTelemetryRecorder';
+import type { CombatDebugSnapshot, CombatEventRecord } from '@/src/core/contracts/telemetry';
 import { compareDiagnosticSnapshots } from '@/src/gameplay/diagnostics/DiagnosticExporter';
 import { isEnvDevModeAllowed } from '@/src/data/devMode';
 import { useGameSessionStore } from '@/src/stores/gameSessionStore';

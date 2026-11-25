@@ -24,11 +24,8 @@ import {
 import { BallisticSolver } from '@/src/gameplay/combat/BallisticSolver';
 import { SimulationRng } from '@/src/gameplay/simulation/SimulationRng';
 import { CombatEngagementCoordinator } from '@/src/gameplay/combat/CombatEngagementCoordinator';
-import {
-  CombatTelemetryRecorder,
-  EnemyDebugInspectorRow,
-  FlightTelemetrySample,
-} from '@/src/gameplay/combat/CombatTelemetryRecorder';
+import { CombatTelemetryRecorder } from '@/src/gameplay/combat/CombatTelemetryRecorder';
+import type { EnemyDebugInspectorRow, FlightTelemetrySample } from '@/src/core/contracts/telemetry';
 import { PlayerController } from '@/src/gameplay/player/PlayerController';
 import { HitscanTarget } from '@/src/gameplay/weapons/WeaponSystem';
 import type { IResettable } from '@/src/core/contracts/IResettable';

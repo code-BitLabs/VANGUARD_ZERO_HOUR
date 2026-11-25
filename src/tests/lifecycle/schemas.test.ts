@@ -8,7 +8,7 @@ import { SettingsDraftBuffer } from '@/src/storage/SettingsDraftBuffer';
 import { SettingsManager } from '@/src/storage/SettingsManager';
 import { InputCommandLog } from '@/src/gameplay/simulation/InputCommandLog';
 import { buildJsonDiagnosticReport } from '@/src/gameplay/diagnostics/DiagnosticExporter';
-import type { CombatDebugSnapshot } from '@/src/gameplay/combat/CombatTelemetryRecorder';
+import type { CombatDebugSnapshot } from '@/src/core/contracts/telemetry';
 
 describe('Zod 4 Schemas & Save Migration', () => {
   it('validates all 9 weapons, 7 enemy archetypes, and 5 campaign missions', () => {

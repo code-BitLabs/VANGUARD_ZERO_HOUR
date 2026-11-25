@@ -1,5 +1,5 @@
 import React from 'react';
-import type { CombatDebugSnapshot, ShotTelemetryRecord } from '@/src/gameplay/contracts/CombatTelemetryContracts';
+import type { CombatDebugSnapshot, ShotTelemetryRecord } from '@/src/core/contracts/telemetry';
 import { MetricTile } from '../MetricTile';
 
 export const CombatDebugTab = React.memo(function CombatDebugTab({

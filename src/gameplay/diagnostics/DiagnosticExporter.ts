@@ -1,4 +1,4 @@
-import { CombatDebugSnapshot } from '@/src/gameplay/combat/CombatTelemetryRecorder';
+import type { CombatDebugSnapshot } from '@/src/core/contracts/telemetry';
 import { ReplayLogSchema } from '@/src/schemas/replay.schema';
 
 export type ComparisonVerdict = 'Improved' | 'Regressed' | 'Unchanged' | 'Insufficient data';
