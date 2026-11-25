@@ -231,7 +231,7 @@ export default function App() {
   useEffect(() => {
     uiStore.getState().setPortraitBlocked(effectivePortraitBlocked);
     if (effectivePortraitBlocked) {
-      engineRef.current?.getInputManager().clearAllInputs();
+      engineRef.current?.clearAllInputs();
       if (uiStore.getState().screen === 'playing') {
         engineRef.current?.pauseMission();
       }
@@ -330,7 +330,7 @@ export default function App() {
                 screen === 'playing' &&
                 !touchControlsVisible &&
                 !viewport.isCoarsePointer &&
-                !engineRef.current?.getInputManager().isPointerLockBlocked()
+                !engineRef.current?.isPointerLockBlocked()
               ) {
                 engineRef.current?.requestPointerLock();
               }

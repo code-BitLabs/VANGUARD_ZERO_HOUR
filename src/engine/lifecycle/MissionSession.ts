@@ -12,6 +12,7 @@ import { EnemyManager } from '@/src/gameplay/ai/EnemyManager';
 import { ExplosiveManager } from '@/src/gameplay/combat/ExplosiveManager';
 import { HealthPickupManager } from '@/src/gameplay/interactables/HealthPickupManager';
 import {
+  MissionAttemptContext,
   MissionCheckpointSnapshot,
   selectMissionCheckpointAnchor,
 } from '@/src/gameplay/missions/MissionCheckpoint';
@@ -24,6 +25,7 @@ import { WeaponSystem } from '@/src/gameplay/weapons/WeaponSystem';
 import { FriendlySquadManager } from '@/src/gameplay/squad/FriendlySquadManager';
 import { CollisionWorld } from '@/src/physics/CollisionWorld';
 import { Difficulty } from '@/src/schemas/common.schema';
+import { DeploymentMode } from '@/src/schemas/campaign.schema';
 import { MissionConfig } from '@/src/schemas/mission.schema';
 import { DestructionSystem } from '@/src/world/DestructionSystem';
 import { BuiltWorldData } from '@/src/world/MapBuilderAsync';
@@ -31,6 +33,8 @@ import { DebugTelemetryPublisher } from '@/src/engine/adapters/DebugTelemetryPub
 import { HudSnapshotPublisher } from '@/src/engine/adapters/HudSnapshotPublisher';
 import { SimulationClock } from '@/src/gameplay/simulation/SimulationClock';
 import { SimulationRng } from '@/src/gameplay/simulation/SimulationRng';
+import { SimulationWorld } from '@/src/gameplay/simulation/SimulationWorld';
+import type { WorkerBridge } from '@/src/workers/WorkerBridge';
 
 export interface CheckpointCaptureContext {
   readonly mission: MissionConfig;
@@ -75,13 +79,55 @@ export interface InPlaceCheckpointResetContext {
 }
 
 /**
- * Phase 3 Task 3.3 / Phase 5 Extraction:
- * Owns checkpoint snapshot serialization and sub-8ms in-place mission resets that restore
- * all dynamic entities and destructibles without tearing down static chunk geometry,
- * CollisionWorld BVHs, CSM lighting, or compiled shaders.
+ * Phase R2 Batch R2B: Authoritative mission lifecycle session manager.
+ * Unifies active mission state, checkpoint snapshots, sub-8ms in-place resets,
+ * worker task cancellation, and uniform world state clearing.
  */
-export class CheckpointCoordinator {
-  captureSnapshot(ctx: CheckpointCaptureContext): MissionCheckpointSnapshot | null {
+export class MissionSession {
+  public activeMission: MissionConfig | null = null;
+  public difficulty: Difficulty = 'normal';
+  public activeDeploymentMode: DeploymentMode = 'fireteam';
+  public activeScope: ResourceScope | null = null;
+  public activeEntityScope: ResourceScope | null = null;
+  public activeCheckpointSnapshot: MissionCheckpointSnapshot | null = null;
+  public attemptContext: MissionAttemptContext | null = null;
+  public activeOperationRunId: string | null = null;
+  public worldData: BuiltWorldData | null = null;
+  public downedActive = false;
+  public downedTimerSec = 0;
+
+  public beginMission(
+    mission: MissionConfig,
+    difficulty: Difficulty,
+    deploymentMode: DeploymentMode,
+    scope: ResourceScope,
+    entityScope: ResourceScope,
+    operationRunId: string
+  ): void {
+    this.activeMission = mission;
+    this.difficulty = difficulty;
+    this.activeDeploymentMode = deploymentMode;
+    this.activeScope = scope;
+    this.activeEntityScope = entityScope;
+    this.activeOperationRunId = operationRunId;
+    this.activeCheckpointSnapshot = null;
+    this.downedActive = false;
+    this.downedTimerSec = 0;
+    this.attemptContext = {
+      missionId: mission.id,
+      difficulty,
+      cumulativeElapsedSec: 0,
+      checkpointDeathsCount: 0,
+    };
+  }
+
+  public invalidatePendingTasks(workerBridge: WorkerBridge | null): void {
+    if (workerBridge) {
+      workerBridge.invalidatePending?.();
+    }
+  }
+
+  public captureSnapshot(ctx: CheckpointCaptureContext): MissionCheckpointSnapshot | null {
     if (ctx.disableCheckpoints) {
       return null;
     }
@@ -92,7 +138,7 @@ export class CheckpointCoordinator {
     const ammoSnap = ctx.weapons.captureAmmoSnapshot();
     const anchor = selectMissionCheckpointAnchor(ctx.mission, activeObjIdx);
 
-    return {
+    const snapshot: MissionCheckpointSnapshot = {
       missionId: ctx.mission.id,
       difficulty: ctx.difficulty,
       checkpointSequence: ctx.missionDirector.getCheckpointSequence(),
@@ -116,9 +162,11 @@ export class CheckpointCoordinator {
       simulationTick: ctx.simClock?.tickIndex,
       rngState: ctx.rng?.getState(),
     };
+    this.activeCheckpointSnapshot = snapshot;
+    return snapshot;
   }
 
-  canResetInPlace(
+  public canResetInPlace(
     activeMission: MissionConfig | null,
     worldData: BuiltWorldData | null,
     worldScope: ResourceScope | null,
@@ -131,7 +179,7 @@ export class CheckpointCoordinator {
    * Resets all dynamic combat actors, transient VFX/decals, and destructible states in place
    * while preserving the entire static world (WorldChunkManager, merged geometry, BVHs, lights).
    */
-  resetDynamicStateInPlace(ctx: InPlaceCheckpointResetContext): number {
+  public resetDynamicStateInPlace(ctx: InPlaceCheckpointResetContext): number {
     ctx.vfx.resetAll();
     ctx.battlefieldVfx.clearAll();
     ctx.surfaceDecals.clearMissionDecals();
@@ -166,5 +214,27 @@ export class CheckpointCoordinator {
     ctx.player.snapInterpolation();
 
     return restoredCount;
+  }
+
+  /**
+   * Clears active mission state and resets simulation and presentation systems.
+   */
+  public clearSession(
+    world?: SimulationWorld,
+    extraReset?: () => void
+  ): void {
+    if (world) {
+      world.reset();
+    }
+    extraReset?.();
+    this.activeMission = null;
+    this.activeScope = null;
+    this.activeEntityScope = null;
+    this.activeCheckpointSnapshot = null;
+    this.attemptContext = null;
+    this.activeOperationRunId = null;
+    this.worldData = null;
+    this.downedActive = false;
+    this.downedTimerSec = 0;
   }
 }

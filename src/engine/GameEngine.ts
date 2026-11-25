@@ -13,7 +13,7 @@ import { WEAPON_BY_ID } from '@/src/data/weapons';
 import { VFXPool } from '@/src/effects/VFXPool';
 import { AirCombatManager } from '@/src/gameplay/vehicles/AirCombatManager';
 import { BallisticSolver, SOLID_OBSTRUCTION_MASK } from '@/src/gameplay/combat/BallisticSolver';
-import { CargoLiftManager, CargoLiftOccupantProxy } from '@/src/gameplay/interactables/CargoLiftManager';
+import { CargoLiftManager } from '@/src/gameplay/interactables/CargoLiftManager';
 import { CombatDamageResolver } from '@/src/gameplay/combat/CombatDamageResolver';
 import { CombatEngagementCoordinator } from '@/src/gameplay/combat/CombatEngagementCoordinator';
 import {
@@ -59,7 +59,6 @@ import { hardwareReadinessHarness } from '@/src/gameplay/diagnostics/HardwareRea
 import { DeploymentMode } from '@/src/schemas/campaign.schema';
 import {
   FriendlySquadManager,
-  SquadEnemyReadView,
   SquadHudSummary,
 } from '@/src/gameplay/squad/FriendlySquadManager';
 import {
@@ -72,7 +71,6 @@ import {
   SquadDialogueDirector,
 } from '@/src/gameplay/squad/SquadDialogueDirector';
 import { WeaponSystem } from '@/src/gameplay/weapons/WeaponSystem';
-import { buildSupplyCrate } from '@/src/world/builders/WorldPropsAndLandmarks';
 import { PHYSICS_MASKS } from '@/src/physics/contracts/PhysicsLayers';
 import { CollisionWorld, RayHit } from '@/src/physics/CollisionWorld';
 import { DIFFICULTY_COMBAT_PROFILES } from '@/src/schemas/combat.schema';
@@ -93,7 +91,8 @@ import type { BuiltWorldData, MapPopulator } from '@/src/world/MapBuilderAsync';
 import { WorldChunkManager } from '@/src/world/WorldChunkManager';
 import { SimulationClock } from '@/src/gameplay/simulation/SimulationClock';
 import { SimulationRng } from '@/src/gameplay/simulation/SimulationRng';
-import { CheckpointCoordinator } from '@/src/engine/lifecycle/CheckpointCoordinator';
+import { SimulationWorld } from '@/src/gameplay/simulation/SimulationWorld';
+import { MissionSession } from '@/src/engine/lifecycle/MissionSession';
 import { CombatDebugRenderer } from '@/src/engine/telemetry/CombatDebugRenderer';
 import { DebugTelemetryPublisher } from '@/src/engine/adapters/DebugTelemetryPublisher';
 import { createLifecycleActor, engineLifecycleMachine } from '@/src/engine/lifecycle/EngineLifecycle';
@@ -160,30 +159,22 @@ export class GameEngine implements GameCommandPort {
   private operationRunCounter = 0;
   private _musicPort?: MusicCommandPort;
   private activeCampaignConsequences: MissionConsequenceModifiers | null = null;
-  private latestSquadHudSummary: SquadHudSummary | undefined = undefined;
-  private friendlySuppressorActiveThisTick = false;
-  private lastDialogueStageIndex = 1;
-  private extractionLiveAnnounced = false;
+
+  get latestSquadHudSummary(): SquadHudSummary | undefined {
+    return this.world.latestSquadHudSummary;
+  }
+  set latestSquadHudSummary(v: SquadHudSummary | undefined) {
+    this.world.latestSquadHudSummary = v;
+  }
+  get friendlySuppressorActiveThisTick(): boolean {
+    return this.world.friendlySuppressorActiveThisTick;
+  }
+  set friendlySuppressorActiveThisTick(v: boolean) {
+    this.world.friendlySuppressorActiveThisTick = v;
+  }
   private readonly _squadForwardScratch = new THREE.Vector3();
   private readonly _squadRayOriginScratch = new THREE.Vector3();
   private readonly _squadRayDirScratch = new THREE.Vector3();
-  private readonly _squadEnemyViewsScratch: SquadEnemyReadView[] = [];
-  private readonly _seenGunshotSquadsScratch = new Set<string>();
-  private readonly _gunshotCentroidsPool: Array<{
-    squadId: string;
-    spotterUnitId: string;
-    x: number;
-    y: number;
-    z: number;
-  }> = [];
-  private readonly _gunshotCentroidsScratch: Array<{
-    squadId: string;
-    spotterUnitId: string;
-    x: number;
-    y: number;
-    z: number;
-  }> = [];
-  private readonly _emptyProxScratch: Array<{ position: THREE.Vector3; radius: number }> = [];
   private readonly _squadValidationPlayerPos = { x: 0, y: 0, z: 0 };
   private readonly _cachedSquadValidationCtx = {
     playerPos: this._squadValidationPlayerPos,
@@ -269,8 +260,7 @@ export class GameEngine implements GameCommandPort {
     collider: null,
   };
   private readonly _perfProbeFramesMs: number[] = [];
-  private readonly cargoLiftManager = new CargoLiftManager(this.collisionWorld);
-  private readonly _liftOccupantScratch: CargoLiftOccupantProxy[] = [];
+  private readonly cargoLiftManager: CargoLiftManager;
   private lastDuckedSubtitle: string | null = null;
   private lastDuckedAlert: string | null = null;
   private weaponKillsMap: Record<string, number> = {};
@@ -278,7 +268,6 @@ export class GameEngine implements GameCommandPort {
   private activeModifierEffects: CombinedModifierEffects = computeCombinedModifierEffects([]);
   private lastExtractionAttemptLogged = false;
   private c4KeyPriming = false;
-  private readonly _convoyMarkerScratch = new THREE.Vector3();
 
   private readonly pbrLibrary = new PbrMaterialLibrary(this.resourceManager);
   private readonly spatialAcoustics = new SpatialAcousticEngine();
@@ -295,7 +284,8 @@ export class GameEngine implements GameCommandPort {
   private readonly graphicsCoordinator: GraphicsAdaptiveCoordinator;
   private readonly telemetryPublisher: DebugTelemetryPublisher;
   private readonly missionLoader: MissionLifecycleLoader;
-  private readonly checkpointCoordinator = new CheckpointCoordinator();
+  private readonly session = new MissionSession();
+  private readonly world: SimulationWorld;
 
   private workerBridge: WorkerBridge | null = null;
   private lights: SceneLights | null = null;
@@ -307,7 +297,6 @@ export class GameEngine implements GameCommandPort {
   private attemptContext: MissionAttemptContext | null = null;
   private activeCheckpointSnapshot: MissionCheckpointSnapshot | null = null;
   private pendingDefeatPayload: MissionResultPayload | null = null;
-  private reinforcementTimer = 28;
   private suppressAutoPauseOnUnlock = false;
   private pausedByContextLoss = false;
   private lastPointerUnlockPauseMs = 0;
@@ -430,24 +419,47 @@ export class GameEngine implements GameCommandPort {
       this.resourceManager,
       this.renderer.lightBudgetManager
     );
-    this.ballistics = new BallisticSolver(this.vfx, this.telemetry);
+    this.world = new SimulationWorld(
+      { fixedDt: 1 / 60 },
+      {
+        scene: this.renderer.scene,
+        viewModelScene: this.renderer.viewModelScene,
+        resourceManager: this.resourceManager,
+        audio: this.audio,
+        vfx: this.vfx,
+      }
+    );
+    this.collisionWorld = this.world.collisionWorld;
+    this.destruction = this.world.destruction;
+    this.ballistics = this.world.ballistics;
     this.ballistics.perfTimer = () => performance.now();
-    this.projectiles = new ProjectileManager(
-      this.renderer.scene,
-      this.resourceManager,
-      this.vfx,
-      this.audio,
-      this.telemetry
-    );
-    this.explosives = new ExplosiveManager(
-      this.renderer.scene,
-      this.resourceManager,
-      this.vfx,
-      this.audio,
-      this.projectiles,
-      this.telemetry
-    );
-    this.destruction = new DestructionSystem(this.collisionWorld, this.vfx, this.audio);
+    this.projectiles = this.world.projectiles;
+    this.explosives = this.world.explosives;
+    this.player = this.world.player;
+    this.weapons = this.world.weapons;
+    this.weapons.setProgressionPort({
+      getSaveSnapshot: () => ({
+        weaponUpgrades: progressionStore.getState().save.weaponUpgrades,
+        weaponAttachments: progressionStore.getState().save.weaponAttachments,
+      }),
+      spendRequisition: (cost) => progressionStore.getState().spendRequisition(cost),
+      getUpgradeLevel: (wId, stat) =>
+        progressionStore.getState().getUpgradeLevel(wId as any, stat as any),
+    });
+    this.enemies = this.world.enemies;
+    this.vehicles = this.world.vehicles;
+    this.airCombat = this.world.airCombat;
+    this.healthPickups = this.world.healthPickups;
+    this.sustainment = this.world.sustainment;
+    this.friendlySquad = this.world.friendlySquad;
+    this.cargoLiftManager = this.world.cargoLifts;
+    this.combatFeedback = this.world.combatFeedback;
+    this.combatDamage = this.world.combatDamage;
+    this.coordinator = this.world.coordinator;
+    this.telemetry = this.world.telemetry;
+    this.simClock = this.world.clock;
+    this.rng = this.world.rng;
+
     this.destruction.setOnColliderRegionChanged((box) => {
       this.workerBridge?.scheduleCollisionRegionUpdate(
         box.minX - 1,
@@ -456,25 +468,9 @@ export class GameEngine implements GameCommandPort {
         box.maxZ + 1
       );
     });
-    this.player = new PlayerController(this.audio);
     this.player.onHealthRegenerated = (amt) => {
       this.telemetry.recordHealthRegenerated(amt);
     };
-    this.weapons = new WeaponSystem(
-      this.renderer.viewModelScene,
-      this.audio,
-      this.vfx,
-      this.projectiles,
-      {
-        getSaveSnapshot: () => ({
-          weaponUpgrades: progressionStore.getState().save.weaponUpgrades,
-          weaponAttachments: progressionStore.getState().save.weaponAttachments,
-        }),
-        spendRequisition: (cost) => progressionStore.getState().spendRequisition(cost),
-        getUpgradeLevel: (wId, stat) =>
-          progressionStore.getState().getUpgradeLevel(wId as any, stat as any),
-      }
-    );
     this.weapons.setCombatVfxHooks({
       onMuzzleFired: (_weaponId, muzzleWorld, dir, right, isLauncher) => {
         this.battlefieldVfx.emitEffect('barrel_smoke', muzzleWorld, dir, isLauncher ? 1.35 : 0.65);
@@ -514,44 +510,8 @@ export class GameEngine implements GameCommandPort {
         this.enemies.notifyBulletImpactSound(point, surface === 'metal' ? 14 : 9);
       },
     });
-    this.enemies = new EnemyManager(
-      this.renderer.scene,
-      this.resourceManager,
-      this.vfx,
-      this.audio,
-      this.projectiles,
-      this.coordinator,
-      this.ballistics,
-      this.telemetry
-    );
     this.enemies.setOnObjectAddedToScene((obj) => this.renderer.registerObjectForShadows(obj));
-    this.vehicles = new VehicleManager(
-      this.renderer.scene,
-      this.resourceManager,
-      this.vfx,
-      this.audio,
-      this.coordinator,
-      this.ballistics,
-      this.telemetry
-    );
-    this.airCombat = new AirCombatManager(
-      this.renderer.scene,
-      this.resourceManager,
-      this.vfx,
-      this.audio,
-      this.coordinator,
-      this.ballistics,
-      this.telemetry
-    );
     this.airCombat.setOnObjectAddedToScene((obj) => this.renderer.registerObjectForShadows(obj));
-    this.healthPickups = new HealthPickupManager(
-      this.renderer.scene,
-      this.resourceManager,
-      this.vfx,
-      this.audio,
-      this.rng
-    );
-    this.combatFeedback = new CombatFeedbackDirector(this.audio);
     this.combatFeedback.settingsQuery = () => this.getMotionScaleSettings();
     this.ballistics.onPlayerNearMiss = (passPoint, intensity) => {
       this.combatFeedback.notifyNearMissPass(passPoint, intensity);
@@ -802,6 +762,14 @@ export class GameEngine implements GameCommandPort {
 
   getQualityTelemetry(): DirectorTelemetrySnapshot {
     return this.graphicsCoordinator.getQualityTelemetry();
+  }
+
+  isPointerLockBlocked(): boolean {
+    return this.input.isPointerLockBlocked();
+  }
+
+  clearAllInputs(): void {
+    this.input.clearAllInputs();
   }
 
   private bindReactiveSettings(): void {
@@ -1063,7 +1031,7 @@ export class GameEngine implements GameCommandPort {
 
   private captureCheckpointSnapshot(): MissionCheckpointSnapshot | null {
     if (!this.activeMission || !this.missionDirector) return null;
-    const snapshot = this.checkpointCoordinator.captureSnapshot({
+    const snapshot = this.session.captureSnapshot({
       mission: this.activeMission,
       difficulty: missionSelectionStore.getState().difficulty,
       missionDirector: this.missionDirector,
@@ -1413,8 +1381,6 @@ export class GameEngine implements GameCommandPort {
     this.latestSquadHudSummary = undefined;
     this.friendlySuppressorActiveThisTick = false;
     this.squadDialogue.reset();
-    this.lastDialogueStageIndex = 1;
-    this.extractionLiveAnnounced = false;
 
     if (this.activeDeploymentMode === 'solo') {
       this.friendlySquad.dispose(this.renderer.scene);
@@ -1494,7 +1460,6 @@ export class GameEngine implements GameCommandPort {
     if (!restoredCheckpoint && !this.activeModifierEffects.disableCheckpoints) {
       this.captureCheckpointSnapshot();
     }
-    this.reinforcementTimer = 28;
 
     // PERF-01 & AUD-02: Prewarm decal/destruction/vehicle/projectile shaders and register CSM during load
     if (!skipShaderPrewarm) {
@@ -1629,7 +1594,7 @@ export class GameEngine implements GameCommandPort {
     this.telemetry.recordMissionRestart();
     this.playtestTracker.recordCheckpointRestart();
 
-    const canInPlace = this.checkpointCoordinator.canResetInPlace(
+    const canInPlace = this.session.canResetInPlace(
       this.activeMission,
       this.worldData,
       this.activeScope,
@@ -1638,7 +1603,7 @@ export class GameEngine implements GameCommandPort {
 
     if (canInPlace && this.activeEntityScope) {
       // Fast (<8ms) in-place reset: keeps static chunks, BVHs, lighting, CSM & nav grid resident
-      this.checkpointCoordinator.resetDynamicStateInPlace({
+      this.session.resetDynamicStateInPlace({
         scene: this.renderer.scene,
         resourceManager: this.resourceManager,
         entityScope: this.activeEntityScope,
@@ -1796,57 +1761,46 @@ export class GameEngine implements GameCommandPort {
   }
 
   private clearWorldState(): void {
-    this.vfx.resetAll();
-    this.battlefieldVfx.clearAll();
-    this.battlefieldVfx.clearIndoorShelters();
-    this.surfaceDecals.clearMissionDecals();
-    this.missionEnhancement?.dispose();
-    this.missionEnhancement = null;
-    this.pbrLibrary.clearMissionMaterials();
-    this.projectiles.resetAll();
-    this.explosives.reset();
-    this.enemies.clear();
-    this.enemies.setCargoLiftManager(null);
-    this.enemies.setWorkerBridge(null);
-    this.cargoLiftManager.clear();
-    this.vehicles.forceExitIfOccupied(this.player, this.collisionWorld);
-    this.vehicles.clear();
-    this.airCombat.clear();
-    this.healthPickups.clear();
-    this.sustainment.clear();
-    this.friendlySquad.dispose(this.renderer.scene);
-    this.latestSquadHudSummary = undefined;
-    this.destruction.clear();
-    this.collisionWorld.clear();
-    this.chunkManager.clear(this.renderer.scene);
-    this.coordinator.reset();
-    this.combatFeedback.reset();
-    this.renderer.setSuppressionVignette(0);
-    this.telemetry.reset();
-    this.rulesEngine.reset();
-    this.hudPublisher.reset();
-    this.telemetryPublisher.reset();
+    this.session.clearSession(this.world, () => {
+      this.vfx.resetAll();
+      this.battlefieldVfx.clearAll();
+      this.battlefieldVfx.clearIndoorShelters();
+      this.surfaceDecals.clearMissionDecals();
+      this.missionEnhancement?.dispose();
+      this.missionEnhancement = null;
+      this.pbrLibrary.clearMissionMaterials();
+      this.enemies.setCargoLiftManager(null);
+      this.enemies.setWorkerBridge(null);
+      this.vehicles.forceExitIfOccupied(this.player, this.collisionWorld);
+      this.friendlySquad.dispose(this.renderer.scene);
+      this.latestSquadHudSummary = undefined;
+      this.chunkManager.clear(this.renderer.scene);
+      this.renderer.setSuppressionVignette(0);
+      this.rulesEngine.reset();
+      this.hudPublisher.reset();
+      this.telemetryPublisher.reset();
 
-    this.resourceManager.unloadScope('mission:lights');
-    this.resourceManager.unloadScope('mission:audio');
-    this.resourceManager.unloadScope('mission:0');
-    this.resourceManager.unloadScope('mission:diorama');
-    this.resourceManager.unloadScope('mission:world');
-    if (this.activeEntityScope) {
-      this.resourceManager.unloadScope(this.activeEntityScope);
-      this.activeEntityScope = null;
-    }
-    if (this.activeScope) {
-      this.resourceManager.unloadScope(this.activeScope);
-      this.activeScope = null;
-    }
-    this.lights = null;
-    this.worldData = null;
-    this.missionDirector = null;
-    this.activeMission = null;
-    this.downedActive = false;
-    this.downedTimerSec = 0;
-    gameSessionStore.getState().setDownedState(null);
+      this.resourceManager.unloadScope('mission:lights');
+      this.resourceManager.unloadScope('mission:audio');
+      this.resourceManager.unloadScope('mission:0');
+      this.resourceManager.unloadScope('mission:diorama');
+      this.resourceManager.unloadScope('mission:world');
+      if (this.activeEntityScope) {
+        this.resourceManager.unloadScope(this.activeEntityScope);
+        this.activeEntityScope = null;
+      }
+      if (this.activeScope) {
+        this.resourceManager.unloadScope(this.activeScope);
+        this.activeScope = null;
+      }
+      this.lights = null;
+      this.worldData = null;
+      this.missionDirector = null;
+      this.activeMission = null;
+      this.downedActive = false;
+      this.downedTimerSec = 0;
+      gameSessionStore.getState().setDownedState(null);
+    });
   }
 
   private onSampleInput = (): void => {
@@ -2426,241 +2380,45 @@ export class GameEngine implements GameCommandPort {
       return;
     }
 
-    this.simClock.advanceTick();
-
-    const tPhys0 = performance.now();
-    this.collisionWorld.beginFrame(dt);
     const inVehicle = this.vehicles.getPlayerVehicle() !== null;
     const weaponCfg = this.weapons.getActiveState().config;
     const settings = settingsStore.getState();
 
     this.player.touchAimFrictionScale = inVehicle ? 1.0 : this.computeTouchAimFrictionScale();
-
-    if (this.cargoLiftManager.getLiftCount() > 0) {
-      this.enemies.fillLiftOccupantProxies(this.player, this._liftOccupantScratch);
-      this.cargoLiftManager.updateFixed(dt, this._liftOccupantScratch);
-    }
-
     this.player.setMotionSettings(
       settings.accessibility.screenShakeReduction
         ? Math.min(0.4, settings.gameplay.cameraShakeIntensity)
         : settings.gameplay.cameraShakeIntensity,
       settings.accessibility.reducedMotion
     );
-    this.player.update(
-      dt,
-      this.input,
-      this.collisionWorld,
-      this.weapons.isAds,
-      weaponCfg.mobilityFactor,
-      settings.graphics.headBobIntensity,
-      inVehicle
-    );
-
-    // Build combined hitscan & lock-on targets without per-tick array/closure allocations
-    const { hitscanTargets, lockCandidates } = this.combatDamage.collectFrameTargets();
-
     this.weapons.setMotionSettings({
       cameraShakeIntensity: settings.gameplay.cameraShakeIntensity,
       reducedMotion: settings.accessibility.reducedMotion,
       screenShakeReduction: settings.accessibility.screenShakeReduction,
     });
-    const tGame0 = performance.now();
-    const shotsBefore = this.weapons.shotsFired;
-    this.weapons.update(
-      dt,
-      this.input,
-      this.player,
-      this.renderer.camera,
-      this.collisionWorld,
-      hitscanTargets,
-      lockCandidates,
-      this.combatDamage.onWeaponApplyDestructionDamage,
-      inVehicle,
-      this.simClock.elapsedSec,
-      this.rng
-    );
-    if (this.weapons.shotsFired > shotsBefore) {
-      this._seenGunshotSquadsScratch.clear();
-      this._gunshotCentroidsScratch.length = 0;
-      const units = this.enemies.getUnits();
-      let cIdx = 0;
-      for (let i = 0; i < units.length; i++) {
-        const u = units[i];
-        if (!u.alive) continue;
-        const sqId = u.squadId || 'default';
-        if (this._seenGunshotSquadsScratch.has(sqId)) continue;
-        this._seenGunshotSquadsScratch.add(sqId);
-        let slot = this._gunshotCentroidsPool[cIdx];
-        if (!slot) {
-          slot = {
-            squadId: sqId,
-            spotterUnitId: u.id,
-            x: u.position.x,
-            y: u.position.y,
-            z: u.position.z,
-          };
-          this._gunshotCentroidsPool[cIdx] = slot;
-        } else {
-          slot.squadId = sqId;
-          slot.spotterUnitId = u.id;
-          slot.x = u.position.x;
-          slot.y = u.position.y;
-          slot.z = u.position.z;
-        }
-        this._gunshotCentroidsScratch.push(slot);
-        cIdx++;
-      }
-      this.encounterDirector.intelBoard.emitAcousticEvent({
-        source: 'gunshot',
-        x: this.player.position.x,
-        y: this.player.position.y,
-        z: this.player.position.z,
-        soundRadiusMeters: this.weapons.getActiveWeaponSoundRadiusMeters(),
-        squadCentroids: this._gunshotCentroidsScratch,
-        observedPlayerInVehicle: inVehicle,
-        observedFriendlySuppressor: this.friendlySuppressorActiveThisTick,
-      });
-    }
 
-    // Vehicles & Roof Turret
-    const hadManualLookInput = this.input.hasPendingLookDelta();
-    this.vehicles.update(
-      dt,
-      this.input,
-      this.player,
-      this.renderer.camera,
-      this.collisionWorld,
-      this.worldData?.roadWaypoints ?? [],
-      this.combatDamage.onTurretShotCheck,
-      this.combatDamage.onVehicleConvoyDestroyed,
-      settings.graphics.fov,
-      hadManualLookInput
-    );
-    this.combatFeedback.flushFrameFeedback((headshot, kill, dmg, kind) => {
-      gameSessionStore.getState().triggerHit(headshot, kill, dmg, kind);
-    });
+    // Authoritative 10-stage simulation tick via SimulationWorld
+    this.world.activeMissionConfig = this.activeMission;
+    this.world.missionDirector = this.missionDirector;
+    this.world.stepFixedTick(dt, this.input);
 
-    // Dynamically lock convoy_intercept objective marker onto the nearest surviving convoy vehicle
-    const nearestConvoyPos = this.vehicles.getNearestConvoyTargetPosition(
-      this.player.position,
-      this._convoyMarkerScratch
-    );
-    if (nearestConvoyPos) {
-      this.missionDirector.updateObjectiveMarkerPosition(
-        'convoy_intercept',
-        nearestConvoyPos.x,
-        nearestConvoyPos.y,
-        nearestConvoyPos.z
-      );
-    }
-
-    // Collectible 3D Heart Health Pickups
-    const nowDrivingVehicle = this.vehicles.getPlayerVehicle() !== null;
-    this.healthPickups.update(
-      dt,
-      this.player,
-      nowDrivingVehicle,
-      (msg, dur) => this.missionDirector?.showAlert(msg, dur),
-      (msg, dur) => this.missionDirector?.showSubtitle(msg, dur),
-      (healedAmount) => this.telemetry.recordHealthPickupCollected(healedAmount)
-    );
-
-    // Authoritative tactical sustainment economy channeling & emergency ordnance anti-softlock safeguard
-    const sustainCtx = this.buildSustainmentContext();
-    const sustainResult = this.sustainment.update(dt, sustainCtx);
-    if (sustainResult) {
-      if (sustainResult.ok && sustainResult.code === 'completed') {
-        if (sustainResult.hpAdded) this.telemetry.recordHealthRegenerated(sustainResult.hpAdded);
-        if (sustainResult.armorAdded) this.telemetry.recordArmorRestored(sustainResult.armorAdded);
-        this.telemetry.recordSupplyCrateUsed();
-        this.audio.play2D('reload', 6, 0.65);
-        this.missionDirector.showAlert(sustainResult.message, 2.8);
-      } else if (!sustainResult.ok) {
-        this.audio.play2D('empty_click', 4, 0.4);
-        this.missionDirector.showAlert(sustainResult.message, 2.2);
-      }
-    }
-
-    const runtimeEntityScope = this.activeEntityScope ?? this.activeScope;
-    if (runtimeEntityScope && this.player.alive) {
-      const objStatuses = this.missionDirector.getObjectiveStatuses();
-      const requiresHeavyOrdnance = objStatuses.some(
-        (o) =>
-          !o.completed &&
-          (o.type === 'air_defense' ||
-            o.type === 'convoy_intercept' ||
-            o.type === 'destroy_targets' ||
-            o.type === 'plant_charge')
-      );
-      if (
-        this.sustainment.canDeployEmergencyOrdnancePod({
-          requiresHeavyOrdnance,
-          weapons: this.weapons,
-          explosives: this.explosives,
-        })
-      ) {
-        const dropY = this.collisionWorld.getGroundHeightAt(
-          this.player.position.x + 2.4,
-          this.player.position.z + 2.4
+    // Drain presentation cues into UI, audio, and session store
+    this.world.cueBuffer.drainUi((cue) => {
+      if (cue.kind === 'hit_feedback') {
+        gameSessionStore.getState().triggerHit(
+          cue.isHeadshot ?? false,
+          cue.isKill ?? false,
+          cue.damage ?? 0,
+          cue.hitKind ?? 'flesh'
         );
-        const podMesh = buildSupplyCrate(this.assetManager, this.resourceManager, runtimeEntityScope);
-        const pod = this.sustainment.tryDeployEmergencyOrdnancePod({
-          requiresHeavyOrdnance: true,
-          weapons: this.weapons,
-          explosives: this.explosives,
-          playerPos: this.player.position,
-          groundY: dropY,
-          mesh: podMesh,
-        });
-        if (pod) {
-          podMesh.position.copy(pod.position);
-          this.renderer.scene.add(podMesh);
-          this.renderer.registerObjectForShadows(podMesh);
-          this.resourceManager.register('object3d', runtimeEntityScope, () => {
-            this.renderer.scene.remove(podMesh);
-          });
-          this.missionDirector.showSubtitle(
-            'COMMAND: Emergency Ordnance Pod air-dropped at your flank — resupply heavy launchers [E].',
-            4.0
-          );
-          this.audio.duckMusicForDialogue(3.6, 0.32);
-        }
+      } else if (cue.kind === 'kill_feed' && cue.killFeedItem) {
+        gameSessionStore.getState().pushKillFeed(cue.killFeedItem);
+      } else if (cue.kind === 'alert' && cue.text) {
+        this.missionDirector?.showAlert(cue.text, cue.durationSec ?? 3.0);
+      } else if (cue.kind === 'subtitle' && cue.text) {
+        this.missionDirector?.showSubtitle(cue.text, cue.durationSec ?? 3.5);
       }
-    }
-
-    // Pooled projectiles (rockets, guided missiles, grenades, aerial bombs, TRIDENT-X)
-    const tProj0 = performance.now();
-    const proxScratch =
-      this.projectiles.getActiveCount() > 0
-        ? this.combatDamage.collectProximityPositions()
-        : this._emptyProxScratch;
-    const explosiveCallbacks = this.combatDamage.getExplosiveCallbacks();
-    this.projectiles.update(
-      dt,
-      this.collisionWorld,
-      this.combatDamage.handleExplosionEvent,
-      proxScratch
-    );
-    const tProjEnd = performance.now();
-    this.monitor.recordPhase('projectilesFlight', tProjEnd - tProj0);
-
-    const tExp0 = performance.now();
-    this.explosives.update(
-      dt,
-      this.player,
-      this.renderer.camera,
-      this.collisionWorld,
-      this.enemies,
-      this.vehicles,
-      this.airCombat,
-      this.destruction,
-      inVehicle,
-      settings.accessibility.reducedMotion,
-      explosiveCallbacks
-    );
-    this.workerBridge?.flushCollisionRegionUpdates(this.collisionWorld.spatialHash);
-    this.monitor.recordPhase('explosions', performance.now() - tExp0);
+    });
 
     // Extraction Beacon check for Mission 5
     if (this.activeMission.extractionPoint && this.player.alive) {
@@ -2677,143 +2435,7 @@ export class GameEngine implements GameCommandPort {
       }
     }
 
-    // Track local playtest telemetry (bounded, zero PII)
-    this.playtestTracker.recordVehicleTime(dt, nowDrivingVehicle);
-    const activeWepState = this.weapons.getActiveState();
-    this.playtestTracker.observeActiveWeaponAmmo(activeWepState.ammoInMag, activeWepState.reserveAmmo);
-
-    // Stage 6 Encounter Director: mission pacing, live set pieces, searchlights, foundry hazards & adaptive score
-    const anyEnemyHasLosPre =
-      this.enemies.hasAnyEnemyWithLos() ||
-      this.airCombat.hasAnyUnitWithLos() ||
-      this.vehicles.hasAnyHostileWithLos();
-    const isFinalObjectivePre =
-      this.missionDirector.getActiveObjectiveIndex() >=
-      Math.max(1, this.activeMission.objectives.length - 1);
-    const hasBossActivePre =
-      this.airCombat.getActiveBossInfo({
-        playerPosition: this.player.position,
-        isPrimaryObjective: isFinalObjectivePre,
-        lockStatus: this.weapons.getLockOnState().status,
-      }) !== null;
-
-    const encounterOut = this.encounterDirector.update({
-      dt,
-      elapsedSec: this.missionDirector.elapsedSec,
-      missionId: this.activeMission.id,
-      activeStageIndex: this.missionDirector.getActiveStageIndex(),
-      totalStages: this.missionDirector.getTotalStages(),
-      extractionAvailable: this.missionDirector.getExtractionStatus() === 'available',
-      aliveEnemies: this.enemies.getActiveCount(),
-      anyEnemyHasLos: anyEnemyHasLosPre,
-      hasActiveBoss: hasBossActivePre,
-      playerPos: this.player.position,
-      playerAlive: this.player.alive,
-      playerInVehicle: nowDrivingVehicle,
-      friendlySuppressorActive: this.friendlySuppressorActiveThisTick,
-    });
-
-    if (encounterOut.alertText) {
-      this.missionDirector.showAlert(encounterOut.alertText, 3.0);
-    }
-    if (encounterOut.subtitleText) {
-      this.missionDirector.showSubtitle(encounterOut.subtitleText, 3.8);
-    }
-    if (encounterOut.searchlightDetectedPlayer) {
-      this.enemies.alertSquadsNearPosition(
-        this.player.position,
-        42,
-        this.telemetry.getElapsedSec()
-      );
-    }
-    if (encounterOut.environmentalHazardDamage > 0 && this.player.alive) {
-      this.player.applyDamage(
-        encounterOut.environmentalHazardDamage,
-        this.player.position.x,
-        this.player.position.z
-      );
-      if (encounterOut.environmentalHazardLabel) {
-        this.missionDirector.showAlert(encounterOut.environmentalHazardLabel, 1.8);
-      }
-    }
-    if (encounterOut.reinforcementSpec && runtimeEntityScope) {
-      const sp = encounterOut.reinforcementSpec;
-      this.enemies.spawnWave(
-        sp.archetype,
-        sp.count,
-        sp.spawnPos,
-        sp.radius,
-        this.collisionWorld,
-        runtimeEntityScope
-      );
-    }
-    this.audio.applyAdaptiveMusicMood(encounterOut.recommendedMood);
-
-    // Adaptive Solo Encounter Director evaluation (never nerfs enemy HP or weapon damage)
-    if (this.activeDeploymentMode === 'solo') {
-      const activeWepSolo = this.weapons.getActiveState();
-      const maxReserveRef = Math.max(1, activeWepSolo.magSize * 4);
-      const soloTick = this.soloDirector.update({
-        dt,
-        elapsedSec: this.missionDirector.elapsedSec,
-        playerHealthRatio: this.player.health / Math.max(1, this.player.maxHealth),
-        playerArmorRatio: this.player.armor / Math.max(1, this.player.maxArmor),
-        reserveAmmoRatio: Math.min(1, activeWepSolo.reserveAmmo / maxReserveRef),
-        rolling2sDamage: this.telemetry.getRollingDamage(2.0),
-        aliveEnemies: this.enemies.getActiveCount(),
-        activeAttackers: this.coordinator.getActiveDirectCount(),
-      });
-      this.coordinator.setSoloConstraints(soloTick.constraints);
-      if (soloTick.calloutText) {
-        this.missionDirector.showSubtitle(soloTick.calloutText, 3.6);
-      }
-    }
-
-    // Dynamic anti-stall & mission-tailored reinforcement progression
-    this.reinforcementTimer -= dt;
-    const aliveEnemies = this.enemies.getActiveCount();
-    const waveProg = this.missionDirector.evaluateWaveProgression(aliveEnemies);
-
-    if (
-      runtimeEntityScope &&
-      (waveProg.shouldSpawnReinforcements ||
-        (this.reinforcementTimer <= 0 && aliveEnemies < 4))
-    ) {
-      const intervalScale =
-        (this.activeCampaignConsequences?.reinforcementIntervalMult ?? 1.0) *
-        this.soloDirector.getReinforcementIntervalMultiplier();
-      this.reinforcementTimer = Math.round(24 * intervalScale);
-      const countToSpawn = waveProg.shouldSpawnReinforcements ? waveProg.spawnCount : 3;
-      const waveSpec = this.encounterDirector.selectReinforcementWave(
-        this.activeMission.id,
-        this.missionDirector.getActiveStageIndex(),
-        countToSpawn
-      );
-      this.enemies.spawnWave(
-        waveSpec.archetype,
-        waveSpec.count,
-        waveSpec.spawnPos,
-        waveSpec.radius,
-        this.collisionWorld,
-        runtimeEntityScope
-      );
-      this.missionDirector.showSubtitle(
-        waveProg.shouldSpawnReinforcements
-          ? `COMMAND: ${waveSpec.radioCallout}`
-          : `INTEL: ${waveSpec.radioCallout}`,
-        3.8
-      );
-    }
-
-    this.telemetry.setPlayerWeaponTelemetry(
-      this.weapons.shotsFired,
-      this.weapons.shotsHit,
-      this.weapons.enemyZoneHits
-    );
-    this.telemetry.setObjectiveCompletionTelemetry(
-      this.missionDirector.getObjectiveCompletionTimestamps()
-    );
-
+    // Downed / player defeat handling
     if (!this.player.alive) {
       const canUseSoloTraumaRevive =
         this.activeDeploymentMode === 'solo' && this.soloDirector.canUseTraumaSelfRecovery();
@@ -2838,7 +2460,7 @@ export class GameEngine implements GameCommandPort {
         this.downedTimerSec = Math.max(0, this.downedTimerSec - dt);
       }
 
-      // Gently lower and tilt camera during the downed / kill-cam phase
+      // Lower and tilt camera during downed phase
       const downedProgress = Math.min(1, 1 - this.downedTimerSec / downedWindowSec);
       this.renderer.camera.position.y = Math.max(
         this.player.position.y + 0.35,
@@ -2863,266 +2485,41 @@ export class GameEngine implements GameCommandPort {
         return;
       }
     } else {
-      const missionTick = this.missionDirector.update(dt, this.player.health, this.player.armor);
-      // Automatic subtle music ducking whenever fresh tactical radio dialogue or mission announcements appear
-      if (this.missionDirector.subtitleText && this.missionDirector.subtitleText !== this.lastDuckedSubtitle) {
+      if (
+        this.missionDirector.subtitleText &&
+        this.missionDirector.subtitleText !== this.lastDuckedSubtitle
+      ) {
         this.lastDuckedSubtitle = this.missionDirector.subtitleText;
         this.audio.duckMusicForDialogue(3.0, 0.34);
       } else if (!this.missionDirector.subtitleText) {
         this.lastDuckedSubtitle = null;
       }
-      if (this.missionDirector.alertText && this.missionDirector.alertText !== this.lastDuckedAlert) {
+      if (
+        this.missionDirector.alertText &&
+        this.missionDirector.alertText !== this.lastDuckedAlert
+      ) {
         this.lastDuckedAlert = this.missionDirector.alertText;
         this.audio.duckMusicForDialogue(2.0, 0.42);
       } else if (!this.missionDirector.alertText) {
         this.lastDuckedAlert = null;
       }
-      if (missionTick.finished) {
-        this.completeMission(missionTick.victory);
+      if (this.missionDirector.isMissionEnded()) {
+        this.completeMission(true);
         return;
       }
     }
 
     this.hudPublisher.tickDamageArcDecay(dt);
-
-    // Update climax encounter state (boss aircraft active or final objective stage)
-    const isFinalObjective =
-      this.missionDirector.getActiveObjectiveIndex() >=
-      Math.max(1, this.activeMission.objectives.length - 1);
-    const hasBossActive =
-      this.airCombat.getActiveBossInfo({
-        playerPosition: this.player.position,
-        isPrimaryObjective: isFinalObjective,
-        lockStatus: this.weapons.getLockOnState().status,
-      }) !== null;
-    this.coordinator.setEncounterClimaxActive(isFinalObjective || hasBossActive);
-
-    // Tick Combat Engagement Coordinator leases and exposure telemetry (zero allocation)
-    this.coordinator.tick(this.telemetry.getElapsedSec());
-    const anyEnemyHasLos =
-      this.enemies.hasAnyEnemyWithLos() ||
-      this.airCombat.hasAnyUnitWithLos() ||
-      this.vehicles.hasAnyHostileWithLos();
-    this.telemetry.tickExposure(dt, anyEnemyHasLos);
-
     this.telemetryPublisher.stepAndPublish(dt, settings, weaponCfg.shortName);
-
-    this.monitor.recordPhase('physics', tGame0 - tPhys0);
-    this.monitor.recordPhase('gameplay', performance.now() - tGame0);
   };
 
   private onEndSubsteps = (): void => {
     this.input.endFrame();
   };
 
-  private onSpawnDynamicDrone = (x: number, y: number, z: number): void => {
-    const droneScope = this.activeEntityScope ?? this.activeScope;
-    if (droneScope) {
-      this.airCombat.spawnDynamicDrone(x, y, z, droneScope);
-    }
-  };
-
   private onScheduleAI = (dt: number): void => {
     if (uiStore.getState().screen !== 'playing' || !this.activeScope || !this.workerBridge) return;
-    const t0 = performance.now();
     this.workerBridge.flushCollisionRegionUpdates(this.collisionWorld.spatialHash);
-
-    this.enemies.update(
-      dt,
-      this.player,
-      this.collisionWorld,
-      this.worldData?.coverNodes ?? [],
-      this.workerBridge,
-      this.governor.getProfile().aiMidIntervalSec,
-      this.onSpawnDynamicDrone
-    );
-    this.airCombat.update(dt, this.player, this.collisionWorld);
-
-    // Stage 7 TRN-37: Coordinated Friendly Fireteam Update & Player Rescue Step
-    // Solo Operator invariant: zero friendly squad ticks, zero squad nav solves
-    if (this.activeDeploymentMode === 'solo') {
-      this.latestSquadHudSummary = undefined;
-      this.friendlySuppressorActiveThisTick = false;
-      if (this.missionDirector) {
-        this.playtestTracker.recordEncounterStageTime(
-          this.missionDirector.getActiveStageIndex(),
-          dt
-        );
-      }
-      return;
-    }
-
-    this.renderer.camera.getWorldDirection(this._squadForwardScratch);
-    const enemyUnits = this.enemies.getUnits();
-    this._squadEnemyViewsScratch.length = enemyUnits.length;
-    const playerY = this.player.position.y;
-    for (let i = 0; i < enemyUnits.length; i++) {
-      const eu = enemyUnits[i];
-      const isArmored = eu.archetype === 'heavy_armor' || eu.archetype === 'rocket_trooper';
-      const isElev = eu.position.y - playerY > 2.2;
-      let slot = this._squadEnemyViewsScratch[i];
-      if (!slot) {
-        slot = {
-          id: eu.id,
-          alive: eu.alive,
-          position: eu.position,
-          isArmoredOrVehicle: isArmored,
-          isElevated: isElev,
-        };
-        this._squadEnemyViewsScratch[i] = slot;
-      } else {
-        slot.id = eu.id;
-        slot.alive = eu.alive;
-        slot.position = eu.position;
-        slot.isArmoredOrVehicle = isArmored;
-        slot.isElevated = isElev;
-      }
-    }
-    const seatViews = this.vehicles.getFriendlySeatViews();
-    this.friendlySquad.stepPlayerRescue(
-      dt,
-      this.player.position,
-      this.input.isActionHeld('interact')
-    );
-    const squadOut = this.friendlySquad.update({
-      dt,
-      playerPos: this.player.position,
-      playerForward: this._squadForwardScratch,
-      playerAlive: this.player.alive,
-      collision: this.collisionWorld,
-      enemies: this._squadEnemyViewsScratch,
-      vehicles: seatViews,
-      intentValidationCtx: this.buildSquadIntentValidationCtx(),
-    });
-    this.latestSquadHudSummary = squadOut.hudSummary;
-    this.friendlySuppressorActiveThisTick = squadOut.friendlySuppressorActive;
-    const elapsedNow = this.telemetry.getElapsedSec();
-
-    // Stage 8 TRN-48: Track squad responsiveness, formations, casualties & encounter stage pacing
-    this.playtestTracker.recordFormationTime(squadOut.hudSummary.activeFormation, dt);
-    if (this.missionDirector) {
-      const stageIdx = this.missionDirector.getActiveStageIndex();
-      this.playtestTracker.recordEncounterStageTime(stageIdx, dt);
-      if (stageIdx > this.lastDialogueStageIndex) {
-        this.lastDialogueStageIndex = stageIdx;
-        const aliveOp = this.friendlySquad.getOperators().find((o) => o.alive);
-        if (aliveOp) {
-          this.emitSquadDialogue({
-            event: 'stage_advance',
-            nowSec: elapsedNow,
-            operatorId: aliveOp.id,
-            callsign: aliveOp.record.callsign,
-            role: aliveOp.role,
-          });
-        }
-      }
-      if (
-        !this.extractionLiveAnnounced &&
-        this.missionDirector.getExtractionStatus() === 'available'
-      ) {
-        this.extractionLiveAnnounced = true;
-        const aliveOp = this.friendlySquad.getOperators().find((o) => o.alive);
-        this.emitSquadDialogue({
-          event: 'extraction_live',
-          nowSec: elapsedNow,
-          operatorId: aliveOp?.id ?? 'overwatch_hq',
-          callsign: aliveOp?.record.callsign ?? 'OVERWATCH HQ',
-          role: aliveOp?.role ?? 'recon',
-        });
-      }
-    }
-
-    const activeWepForCue = this.weapons.getActiveState();
-    if (
-      activeWepForCue.reserveAmmo > 0 &&
-      activeWepForCue.reserveAmmo <= activeWepForCue.magSize &&
-      activeWepForCue.ammoInMag <= Math.ceil(activeWepForCue.magSize * 0.25)
-    ) {
-      const supportOp =
-        this.friendlySquad.getOperators().find((o) => o.alive && o.role === 'support') ??
-        this.friendlySquad.getOperators().find((o) => o.alive);
-      if (supportOp) {
-        this.emitSquadDialogue({
-          event: 'low_ammo_warn',
-          nowSec: elapsedNow,
-          operatorId: supportOp.id,
-          callsign: supportOp.record.callsign,
-          role: supportOp.role,
-        });
-      }
-    }
-
-    const sqTel = squadOut.telemetryEvents;
-    for (let i = 0; i < sqTel.commandLatencySamplesMs.length; i++) {
-      this.playtestTracker.recordSquadCommandLatency(sqTel.commandLatencySamplesMs[i]);
-    }
-    if (sqTel.downedEventsThisTick.length > 0) {
-      this.playtestTracker.recordSquadDowned(sqTel.downedEventsThisTick.length);
-      this.audio.play2D('operator_downed_alarm', 8, 0.65, 0.01);
-      const firstDown = sqTel.downedEventsThisTick[0];
-      this.emitSquadDialogue({
-        event: 'operator_downed',
-        nowSec: elapsedNow,
-        operatorId: firstDown.operatorId,
-        callsign: firstDown.callsign,
-        role: firstDown.role,
-      });
-    }
-    if (sqTel.miaEventsThisTick.length > 0) {
-      this.playtestTracker.recordSquadMia(sqTel.miaEventsThisTick.length);
-    }
-    for (let i = 0; i < sqTel.medicRevivesThisTick; i++) {
-      this.playtestTracker.recordOperatorRescue(true);
-    }
-    for (let i = 0; i < sqTel.playerRevivesThisTick; i++) {
-      this.playtestTracker.recordOperatorRescue(false);
-    }
-    if (sqTel.revivedEventsThisTick.length > 0) {
-      const rev = sqTel.revivedEventsThisTick[0];
-      this.emitSquadDialogue({
-        event: rev.byMedic ? 'medic_revive' : 'player_revive',
-        nowSec: elapsedNow,
-        operatorId: rev.operatorId,
-        callsign: rev.byMedic ? rev.rescuerCallsign : rev.callsign,
-        role: rev.byMedic ? 'medic' : rev.role,
-      });
-    }
-
-    if (squadOut.radioCallout) {
-      this.missionDirector?.showSubtitle(`FIRETEAM: ${squadOut.radioCallout}`, 3.0);
-    }
-    for (let i = 0; i < squadOut.fireRequests.length; i++) {
-      const req = squadOut.fireRequests[i];
-      const targetEnemy = this.enemies.getUnitById(req.enemyId);
-      if (targetEnemy && targetEnemy.alive) {
-        const killed = this.enemies.damageUnit(targetEnemy, req.damage, false);
-        if (killed) {
-          const isHvt =
-            targetEnemy.archetype === 'heavy_armor' ||
-            targetEnemy.archetype === 'sniper' ||
-            targetEnemy.archetype === 'elite_assault';
-          this.friendlySquad.recordOperatorKill(
-            req.operatorId,
-            targetEnemy.archetype === 'heavy_armor'
-          );
-          if (isHvt) {
-            const killerOp = this.friendlySquad.getOperators().find((o) => o.id === req.operatorId);
-            if (killerOp) {
-              this.emitSquadDialogue({
-                event: 'high_value_kill',
-                nowSec: elapsedNow,
-                operatorId: killerOp.id,
-                callsign: killerOp.record.callsign,
-                role: killerOp.role,
-              });
-            }
-          }
-          this.encounterDirector.intelBoard.notifyUnitEliminated(targetEnemy.id);
-        }
-      }
-    }
-
-    this.monitor.recordPhase('ai', performance.now() - t0);
     hardwareReadinessHarness.recordFrameTimeMs(dt * 1000);
   };
 

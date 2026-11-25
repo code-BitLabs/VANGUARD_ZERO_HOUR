@@ -844,6 +844,10 @@ export class MissionDirector {
     return { finished: false, victory: false };
   }
 
+  isMissionEnded(): boolean {
+    return this.missionEnded;
+  }
+
   getCheckpointStats(): { health: number; armor: number } {
     return { health: this.checkpointHealth, armor: this.checkpointArmor };
   }

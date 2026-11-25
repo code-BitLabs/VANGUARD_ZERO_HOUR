@@ -13,7 +13,7 @@ import { CombatFeedbackDirector } from '@/src/gameplay/combat/CombatFeedbackDire
 import { CombatTelemetryRecorder } from '@/src/gameplay/combat/CombatTelemetryRecorder';
 import { EnemyManager } from '@/src/gameplay/ai/EnemyManager';
 import { ExplosiveManager } from '@/src/gameplay/combat/ExplosiveManager';
-import { FriendlySquadManager } from '@/src/gameplay/squad/FriendlySquadManager';
+import { FriendlySquadManager, SquadEnemyReadView, SquadHudSummary } from '@/src/gameplay/squad/FriendlySquadManager';
 import { CargoLiftManager } from '@/src/gameplay/interactables/CargoLiftManager';
 import { HealthPickupManager } from '@/src/gameplay/interactables/HealthPickupManager';
 import { PlayerController } from '@/src/gameplay/player/PlayerController';
@@ -22,6 +22,10 @@ import { SustainmentEconomyManager } from '@/src/gameplay/interactables/Sustainm
 import { TacticalGuidanceSystem } from '@/src/gameplay/interactables/TacticalGuidanceSystem';
 import { VehicleManager } from '@/src/gameplay/vehicles/VehicleManager';
 import { WeaponSystem } from '@/src/gameplay/weapons/WeaponSystem';
+import { MissionDirector } from '@/src/gameplay/missions/MissionDirector';
+import { EncounterDirector } from '@/src/gameplay/missions/EncounterDirector';
+import { SoloEncounterDirector } from '@/src/gameplay/missions/SoloEncounterDirector';
+import type { MissionConfig } from '@/src/schemas/mission.schema';
 import { VFXPool } from '@/src/effects/VFXPool';
 import { PresentationCueBuffer } from './PresentationCueBuffer';
 import { SimulationClock } from './SimulationClock';
@@ -102,6 +106,12 @@ export class SimulationWorld implements IResettable {
   public readonly combatFeedback: CombatFeedbackDirector;
   public readonly combatDamage: CombatDamageResolver;
   public readonly guidance: TacticalGuidanceSystem;
+  public readonly encounterDirector = new EncounterDirector();
+  public readonly soloDirector = new SoloEncounterDirector();
+  public missionDirector: MissionDirector | null = null;
+  public activeMissionConfig: MissionConfig | null = null;
+  public latestSquadHudSummary?: SquadHudSummary;
+  public friendlySuppressorActiveThisTick = false;
 
   public readonly inputRouter = new InputActionRouter();
   public readonly inputAdapter = new InputFrameQueryAdapter();
@@ -118,6 +128,15 @@ export class SimulationWorld implements IResettable {
   }> = [];
   private readonly _proxScratch: Array<{ position: THREE.Vector3; radius: number }> = [];
   private readonly _squadForwardScratch = new THREE.Vector3();
+  private readonly _squadEnemyViewsScratch: SquadEnemyReadView[] = [];
+  private readonly _seenGunshotSquadsScratch = new Set<string>();
+  private readonly _gunshotCentroidsScratch: Array<{
+    squadId: string;
+    spotterUnitId: string;
+    x: number;
+    y: number;
+    z: number;
+  }> = [];
 
   constructor(
     public readonly config: SimulationWorldConfig = {},
@@ -229,7 +248,8 @@ export class SimulationWorld implements IResettable {
       sustainment: this.sustainment,
       feedbackDirector: this.combatFeedback,
       simClock: this.clock,
-      getMissionDirector: () => null,
+      telemetry: this.telemetry,
+      getMissionDirector: () => this.missionDirector,
       getActiveScope: () => null,
       getDifficulty: () => this.config.difficulty ?? 'normal',
       onHitFeedback: (isHead, killed, dmg, hitKind) => {
@@ -364,6 +384,7 @@ export class SimulationWorld implements IResettable {
     this._proxScratch.length = 0;
     this.combatDamage.collectProximityPositions();
 
+    const shotsBefore = this.weapons.shotsFired;
     this.weapons.update(
       dt,
       this.inputAdapter,
@@ -377,6 +398,36 @@ export class SimulationWorld implements IResettable {
       this.clock.elapsedSec,
       this.rng
     );
+
+    if (this.weapons.shotsFired > shotsBefore) {
+      this._seenGunshotSquadsScratch.clear();
+      this._gunshotCentroidsScratch.length = 0;
+      const units = this.enemies.getUnits();
+      for (let i = 0; i < units.length; i++) {
+        const u = units[i];
+        if (!u.alive) continue;
+        const sqId = u.squadId || 'default';
+        if (this._seenGunshotSquadsScratch.has(sqId)) continue;
+        this._seenGunshotSquadsScratch.add(sqId);
+        this._gunshotCentroidsScratch.push({
+          squadId: sqId,
+          spotterUnitId: u.id,
+          x: u.position.x,
+          y: u.position.y,
+          z: u.position.z,
+        });
+      }
+      this.encounterDirector.intelBoard.emitAcousticEvent({
+        source: 'gunshot',
+        x: this.player.position.x,
+        y: this.player.position.y,
+        z: this.player.position.z,
+        soundRadiusMeters: this.weapons.getActiveWeaponSoundRadiusMeters(),
+        squadCentroids: this._gunshotCentroidsScratch,
+        observedPlayerInVehicle: inVehicle,
+        observedFriendlySuppressor: false,
+      });
+    }
 
     this.projectiles.update(
       dt,
@@ -402,16 +453,47 @@ export class SimulationWorld implements IResettable {
 
     if (this.friendlySquad.getOperators().length > 0) {
       this._squadForwardScratch.set(-Math.sin(this.player.yaw), 0, -Math.cos(this.player.yaw));
-      this.friendlySquad.update({
+      const enemyUnits = this.enemies.getUnits();
+      this._squadEnemyViewsScratch.length = enemyUnits.length;
+      const playerY = this.player.position.y;
+      for (let i = 0; i < enemyUnits.length; i++) {
+        const eu = enemyUnits[i];
+        const isArmored = eu.archetype === 'heavy_armor' || eu.archetype === 'rocket_trooper';
+        const isElev = eu.position.y - playerY > 2.2;
+        let slot = this._squadEnemyViewsScratch[i];
+        if (!slot) {
+          slot = {
+            id: eu.id,
+            alive: eu.alive,
+            position: eu.position,
+            isArmoredOrVehicle: isArmored,
+            isElevated: isElev,
+          };
+          this._squadEnemyViewsScratch[i] = slot;
+        } else {
+          slot.id = eu.id;
+          slot.alive = eu.alive;
+          slot.position = eu.position;
+          slot.isArmoredOrVehicle = isArmored;
+          slot.isElevated = isElev;
+        }
+      }
+      const squadOut = this.friendlySquad.update({
         dt,
         playerPos: this.player.position,
         playerForward: this._squadForwardScratch,
         playerAlive: this.player.alive,
         collision: this.collisionWorld,
-        enemies: [],
-        vehicles: [],
-        intentValidationCtx: {} as any,
+        enemies: this._squadEnemyViewsScratch,
+        vehicles: this.vehicles.getVehicles() as any,
+        intentValidationCtx: {
+          enemies: this.enemies.getUnits() as any,
+          vehicles: this.vehicles.getVehicles() as any,
+          playerPos: this.player.position,
+        } as any,
       });
+      this.latestSquadHudSummary = squadOut.hudSummary;
+      this.friendlySuppressorActiveThisTick = squadOut.friendlySuppressorActive;
     }
 
     // 9. Explosives & Damage Resolution
@@ -442,6 +524,102 @@ export class SimulationWorld implements IResettable {
       weapons: this.weapons,
       playerVehicle: this.vehicles.getPlayerVehicle(),
     } as any);
+
+    // Dynamic mission & encounter progression
+    if (this.missionDirector && this.activeMissionConfig) {
+      const anyEnemyHasLos =
+        this.enemies.hasAnyEnemyWithLos() ||
+        this.airCombat.hasAnyUnitWithLos() ||
+        this.vehicles.hasAnyHostileWithLos();
+      const isFinalObjective =
+        this.missionDirector.getActiveObjectiveIndex() >=
+        Math.max(1, this.activeMissionConfig.objectives.length - 1);
+      const hasBossActive =
+        this.airCombat.getActiveBossInfo({
+          playerPosition: this.player.position,
+          isPrimaryObjective: isFinalObjective,
+          lockStatus: this.weapons.getLockOnState().status,
+        }) !== null;
+
+      const encounterOut = this.encounterDirector.update({
+        dt,
+        elapsedSec: this.missionDirector.elapsedSec,
+        missionId: this.activeMissionConfig.id,
+        activeStageIndex: this.missionDirector.getActiveStageIndex(),
+        totalStages: this.missionDirector.getTotalStages(),
+        extractionAvailable: this.missionDirector.getExtractionStatus() === 'available',
+        aliveEnemies: this.enemies.getActiveCount(),
+        anyEnemyHasLos,
+        hasActiveBoss: hasBossActive,
+        playerPos: this.player.position,
+        playerAlive: this.player.alive,
+        playerInVehicle: inVehicle,
+        friendlySuppressorActive: false,
+      });
+
+      if (encounterOut.alertText) {
+        this.cueBuffer.pushUiAlert(encounterOut.alertText, 3.0);
+      }
+      if (encounterOut.subtitleText) {
+        this.cueBuffer.pushUiSubtitle(encounterOut.subtitleText, 3.8);
+      }
+      if (encounterOut.searchlightDetectedPlayer) {
+        this.enemies.alertSquadsNearPosition(
+          this.player.position,
+          42,
+          this.telemetry.getElapsedSec()
+        );
+      }
+      if (encounterOut.environmentalHazardDamage > 0 && this.player.alive) {
+        this.player.applyDamage(
+          encounterOut.environmentalHazardDamage,
+          this.player.position.x,
+          this.player.position.z
+        );
+        if (encounterOut.environmentalHazardLabel) {
+          this.cueBuffer.pushUiAlert(encounterOut.environmentalHazardLabel, 1.8);
+        }
+      }
+
+      if (this.config.deploymentMode === 'solo') {
+        const activeWepSolo = this.weapons.getActiveState();
+        const maxReserveRef = Math.max(1, activeWepSolo.magSize * 4);
+        const soloTick = this.soloDirector.update({
+          dt,
+          elapsedSec: this.missionDirector.elapsedSec,
+          playerHealthRatio: this.player.health / Math.max(1, this.player.maxHealth),
+          playerArmorRatio: this.player.armor / Math.max(1, this.player.maxArmor),
+          reserveAmmoRatio: Math.min(1, activeWepSolo.reserveAmmo / maxReserveRef),
+          rolling2sDamage: this.telemetry.getRollingDamage(2.0),
+          aliveEnemies: this.enemies.getActiveCount(),
+          activeAttackers: this.coordinator.getActiveDirectCount(),
+        });
+        this.coordinator.setSoloConstraints(soloTick.constraints);
+        if (soloTick.calloutText) {
+          this.cueBuffer.pushUiSubtitle(soloTick.calloutText, 3.6);
+        }
+      }
+
+      this.coordinator.setEncounterClimaxActive(isFinalObjective || hasBossActive);
+      this.coordinator.tick(this.telemetry.getElapsedSec());
+      this.telemetry.tickExposure(dt, anyEnemyHasLos);
+
+      if (this.player.alive) {
+        const missionTick = this.missionDirector.update(dt, this.player.health, this.player.armor);
+        if (this.missionDirector.subtitleText) {
+          this.cueBuffer.pushUiSubtitle(this.missionDirector.subtitleText, 3.0);
+        }
+        if (this.missionDirector.alertText) {
+          this.cueBuffer.pushUiAlert(this.missionDirector.alertText, 2.0);
+        }
+        if (missionTick.finished) {
+          this.cueBuffer.pushUiAlert(
+            missionTick.victory ? 'MISSION COMPLETE' : 'MISSION FAILED',
+            5.0
+          );
+        }
+      }
+    }
 
     // 10. Post-Step Integrity & Cue Drainage
     this.combatFeedback.flushFrameFeedback((headshot, kill, dmg, kind) => {
@@ -563,6 +741,12 @@ export class SimulationWorld implements IResettable {
     for (let i = 0; i < this.resettables.length; i++) {
       this.resettables[i].reset();
     }
+    this.encounterDirector.reset(1);
+    this.soloDirector.reset(false, 1, 'normal');
+    this.missionDirector = null;
+    this.activeMissionConfig = null;
+    this.latestSquadHudSummary = undefined;
+    this.friendlySuppressorActiveThisTick = false;
     this.inputRouter.reset();
     this.cueBuffer.clear();
   }

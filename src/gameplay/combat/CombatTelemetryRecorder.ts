@@ -801,6 +801,14 @@ export class CombatTelemetryRecorder {
     this.killsByWeapon.set(weaponId, (this.killsByWeapon.get(weaponId) ?? 0) + 1);
   }
 
+  getTotalKills(): number {
+    let total = 0;
+    this.killsByWeapon.forEach((count) => {
+      total += count;
+    });
+    return total;
+  }
+
   recordHealthRegenerated(amount: number): void {
     if (amount > 0) {
       this.totalHealthRegenerated += amount;
