@@ -2,23 +2,9 @@ import * as THREE from 'three';
 import { ResourceManager, ResourceScope } from '@/src/core/ResourceManager';
 import { EnemyArchetype } from '@/src/schemas/enemy.schema';
 import { getOrCreateEnemyPalette } from './EnemyRigPool';
+import type { SoldierRigBuild } from './RigTypes';
 
-export interface SoldierRigBuild {
-  root: THREE.Group;
-  pelvisGroup: THREE.Group;
-  torsoGroup: THREE.Group;
-  leftLeg: THREE.Object3D;
-  rightLeg: THREE.Object3D;
-  leftKnee: THREE.Group;
-  rightKnee: THREE.Group;
-  weaponArm: THREE.Object3D;
-  rightForearm: THREE.Group;
-  leftArm: THREE.Group;
-  leftForearm: THREE.Group;
-  headMesh: THREE.Object3D;
-  muzzleFlash: THREE.Mesh;
-  hipRestY: number;
-}
+export type { SoldierRigBuild } from './RigTypes';
 
 /**
  * Builds an articulated hostile soldier rig backed by scope-shared Flyweight geometries

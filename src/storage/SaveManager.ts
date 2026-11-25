@@ -1,13 +1,16 @@
 import { get, set, del } from 'idb-keyval';
-import { computeDeterministicHash } from '@/src/gameplay/campaign/CampaignEventLedger';
+import { computeDeterministicHash } from '@/src/core/hashing/deterministicHash';
+import {
+  createDefaultProgressionSave,
+  DEFAULT_PROGRESSION_SAVE,
+} from '@/src/data/defaultProgressionSave';
 import {
   CombatLogEntry,
   CombatLogEntrySchema,
-  DEFAULT_PROGRESSION_SAVE,
-  migrateProgressionSave,
   ProgressionSave,
   ProgressionSaveSchema,
 } from '@/src/schemas/save.schema';
+import { migrateProgressionSave } from './migrations/saveMigrationPipeline';
 import { safeGetItem, safeRemoveItem, safeSetItem } from './safeStorage';
 
 export const SAVE_KEY = 'vanguard_zero_hour_progression_v2';
@@ -65,6 +68,26 @@ function encodeEnvelope(save: ProgressionSave): string {
 }
 
 export class SaveManager {
+  private static idbQueue: Promise<void> = Promise.resolve();
+  private static lastStorageWarning: string | null = null;
+
+  public static getLastStorageWarning(): string | null {
+    return SaveManager.lastStorageWarning;
+  }
+
+  private static recordWarning(message: string, err?: unknown): void {
+    SaveManager.lastStorageWarning = message;
+    if (typeof console !== 'undefined' && console.warn) {
+      console.warn(`[SaveManager] ${message}`, err ?? '');
+    }
+  }
+
+  private static enqueueIdbOp<T>(op: () => Promise<T>): Promise<T> {
+    const run = SaveManager.idbQueue.then(op, op);
+    SaveManager.idbQueue = run.then(() => {}, () => {});
+    return run;
+  }
+
   static loadProgression(): SaveLoadResult {
     const primaryStr = safeGetItem(SAVE_KEY);
     const stagingStr = safeGetItem(STAGING_KEY);
@@ -86,7 +109,7 @@ export class SaveManager {
     // 2. Fresh profile when no persisted slots exist
     if (!primaryStr && !stagingStr && !backupStr) {
       return {
-        save: ProgressionSaveSchema.parse({}),
+        save: createDefaultProgressionSave(),
         recoveredFromCorruption: false,
       };
     }
@@ -119,7 +142,7 @@ export class SaveManager {
     }
 
     // 5. All slots corrupted: deterministic reset to clean defaults
-    const fresh = ProgressionSaveSchema.parse({});
+    const fresh = createDefaultProgressionSave();
     this.saveProgression(fresh);
     return {
       save: fresh ?? { ...DEFAULT_PROGRESSION_SAVE },
@@ -171,13 +194,14 @@ export class SaveManager {
         safeRemoveItem(STAGING_KEY);
       }
       return primaryRes.ok;
-    } catch {
+    } catch (err) {
+      SaveManager.recordWarning('Failed to commit progression save', err);
       return false;
     }
   }
 
   static resetProgression(): ProgressionSave {
-    const fresh = ProgressionSaveSchema.parse({});
+    const fresh = createDefaultProgressionSave();
     safeRemoveItem(SAVE_KEY);
     safeRemoveItem(STAGING_KEY);
     safeRemoveItem(BACKUP_KEY);
@@ -187,44 +211,58 @@ export class SaveManager {
   static async appendCombatLog(entry: CombatLogEntry): Promise<void> {
     const valid = CombatLogEntrySchema.safeParse(entry);
     if (!valid.success) return;
-    try {
-      const existing = (await get<CombatLogEntry[]>(COMBAT_LOGS_IDB_KEY)) ?? [];
-      const next = [valid.data, ...existing].slice(0, 50);
-      await set(COMBAT_LOGS_IDB_KEY, next);
-    } catch {
-      // IndexedDB unavailable (e.g. private browsing); fail gracefully
-    }
+    return SaveManager.enqueueIdbOp(async () => {
+      try {
+        const existing = (await get<CombatLogEntry[]>(COMBAT_LOGS_IDB_KEY)) ?? [];
+        const next = [valid.data, ...existing].slice(0, 50);
+        await set(COMBAT_LOGS_IDB_KEY, next);
+      } catch (err) {
+        SaveManager.recordWarning('IndexedDB appendCombatLog failed (e.g. private browsing)', err);
+      }
+    });
   }
 
   static async getCombatLogs(): Promise<CombatLogEntry[]> {
-    try {
-      const raw = (await get<unknown[]>(COMBAT_LOGS_IDB_KEY)) ?? [];
-      const valid: CombatLogEntry[] = [];
-      for (const item of raw) {
-        const parsed = CombatLogEntrySchema.safeParse(item);
-        if (parsed.success) valid.push(parsed.data);
+    return SaveManager.enqueueIdbOp(async () => {
+      try {
+        const raw = (await get<unknown[]>(COMBAT_LOGS_IDB_KEY)) ?? [];
+        const valid: CombatLogEntry[] = [];
+        for (const item of raw) {
+          const parsed = CombatLogEntrySchema.safeParse(item);
+          if (parsed.success) valid.push(parsed.data);
+        }
+        return valid;
+      } catch (err) {
+        SaveManager.recordWarning('IndexedDB getCombatLogs failed', err);
+        return [];
       }
-      return valid;
-    } catch {
-      return [];
-    }
+    });
   }
 
   static async saveBenchmarkSnapshot(snapshot: Record<string, unknown>): Promise<void> {
-    try {
-      const existing = (await get<Record<string, unknown>[]>(BENCHMARK_LOGS_IDB_KEY)) ?? [];
-      await set(BENCHMARK_LOGS_IDB_KEY, [snapshot, ...existing].slice(0, 20));
-    } catch {
-      // Non-critical telemetry
-    }
+    return SaveManager.enqueueIdbOp(async () => {
+      try {
+        const serialized = JSON.stringify(snapshot);
+        if (new TextEncoder().encode(serialized).length > 64 * 1024) {
+          SaveManager.recordWarning('Benchmark snapshot exceeded maximum size limit of 64KB');
+          return;
+        }
+        const existing = (await get<Record<string, unknown>[]>(BENCHMARK_LOGS_IDB_KEY)) ?? [];
+        await set(BENCHMARK_LOGS_IDB_KEY, [snapshot, ...existing].slice(0, 20));
+      } catch (err) {
+        SaveManager.recordWarning('IndexedDB saveBenchmarkSnapshot failed', err);
+      }
+    });
   }
 
   static async clearIndexedDbLogs(): Promise<void> {
-    try {
-      await del(COMBAT_LOGS_IDB_KEY);
-      await del(BENCHMARK_LOGS_IDB_KEY);
-    } catch {
-      // Non-critical
-    }
+    return SaveManager.enqueueIdbOp(async () => {
+      try {
+        await del(COMBAT_LOGS_IDB_KEY);
+        await del(BENCHMARK_LOGS_IDB_KEY);
+      } catch (err) {
+        SaveManager.recordWarning('IndexedDB clearIndexedDbLogs failed', err);
+      }
+    });
   }
 }

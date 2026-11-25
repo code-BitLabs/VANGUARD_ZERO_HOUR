@@ -1,14 +1,10 @@
 import * as THREE from 'three';
-import type { PhysicsWorld } from '@/src/engine/physics/PhysicsWorld';
-import { COLLISION_LAYER, SpatialAABB, SpatialHash } from '@/src/physics/SpatialHash';
+import { COLLISION_LAYER, SpatialAABB } from '@/src/physics/SpatialHash';
+import type { IColliderRegistry } from '@/src/physics/contracts/IColliderRegistry';
 import { VFXPool } from '@/src/effects/VFXPool';
 import { AudioManager } from '@/src/audio/AudioManager';
 
-export type DestructionColliderBackend = PhysicsWorld | SpatialHash;
-
-function isPhysicsWorld(backend: DestructionColliderBackend): backend is PhysicsWorld {
-  return 'addStaticCollider' in backend && typeof backend.addStaticCollider === 'function';
-}
+export type DestructionColliderBackend = IColliderRegistry;
 
 export type DestructibleKind =
   | 'barrel'
@@ -111,28 +107,16 @@ export class DestructionSystem {
   }
 
   private insertCollider(box: SpatialAABB): void {
-    if (isPhysicsWorld(this.colliderBackend)) {
-      this.colliderBackend.addStaticCollider(box);
-    } else {
-      this.colliderBackend.insert(box);
-    }
+    this.colliderBackend.registerStaticCollider(box);
   }
 
   private syncUpdatedCollider(box: SpatialAABB): void {
-    if (isPhysicsWorld(this.colliderBackend)) {
-      this.colliderBackend.updateCollider(box);
-    } else {
-      this.colliderBackend.update(box);
-    }
+    this.colliderBackend.updateCollider(box);
     this.onColliderRegionChanged?.(box);
   }
 
   private removeSyncedCollider(box: SpatialAABB): void {
-    if (isPhysicsWorld(this.colliderBackend)) {
-      this.colliderBackend.removeCollider(box);
-    } else {
-      this.colliderBackend.remove(box);
-    }
+    this.colliderBackend.removeCollider(box);
   }
 
   register(entity: DestructibleEntity): void {

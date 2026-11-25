@@ -154,9 +154,11 @@ self.onmessage = (ev: MessageEvent) => {
       data.queriesMetaBuffer &&
       data.queryCount !== undefined
     ) {
+      const maxCoords = Math.floor(data.queriesCoordsBuffer.byteLength / (6 * Float32Array.BYTES_PER_ELEMENT));
+      const maxMeta = Math.floor(data.queriesMetaBuffer.byteLength / (2 * Int32Array.BYTES_PER_ELEMENT));
+      const count = Math.max(0, Math.min(data.queryCount, maxCoords, maxMeta));
       const coords = new Float32Array(data.queriesCoordsBuffer);
       const meta = new Int32Array(data.queriesMetaBuffer);
-      const count = data.queryCount;
       const resultCoords = new Float32Array(count * 3);
       const resultMeta = new Int32Array(count * 4);
 
@@ -195,8 +197,9 @@ self.onmessage = (ev: MessageEvent) => {
 
     // Legacy 2D query format compatibility
     if (data.type === 'compute_paths' && data.queriesBuffer && data.queryCount !== undefined) {
+      const maxEntries = Math.floor(data.queriesBuffer.byteLength / (4 * Float32Array.BYTES_PER_ELEMENT));
+      const count = Math.max(0, Math.min(data.queryCount, maxEntries));
       const queries = new Float32Array(data.queriesBuffer);
-      const count = data.queryCount;
       const results = new Float32Array(count * 2);
 
       for (let i = 0; i < count; i++) {

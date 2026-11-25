@@ -1,0 +1,12 @@
+/**
+ * Deterministic FNV-1a 32-bit hash for idempotent event payload identity and save checksums.
+ * Pure leaf utility with 0 external dependencies.
+ */
+export function computeDeterministicHash(input: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}

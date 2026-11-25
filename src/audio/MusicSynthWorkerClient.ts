@@ -2,6 +2,9 @@ import { MusicTrackMetadata, synthesizeMusicTrackPcm } from './MusicCatalog';
 import type { AudioSynthWorkerResponse } from '@/src/workers/audioSynth.worker';
 
 interface PendingSynthJob {
+  timerId: ReturnType<typeof setTimeout>;
+  track: MusicTrackMetadata;
+  sampleRate: number;
   resolve: (result: { left: Float32Array; right: Float32Array; sampleRate: number }) => void;
   reject: (err: Error) => void;
 }
@@ -10,7 +13,7 @@ interface PendingSynthJob {
  * Off-thread procedural music synthesizer client.
  * - Lazily spawns `audioSynth.worker.ts` in browser runtimes so 32s stereo DSP never blocks combat frames.
  * - Transfers Float32Array PCM buffers with O(1) zero-copy ownership transfer.
- * - Falls back cleanly to deterministic synchronous synthesis in headless/Node environments.
+ * - Falls back cleanly to deterministic synchronous synthesis in headless/Node environments or upon worker failure.
  */
 export class MusicSynthWorkerClient {
   private worker: Worker | null = null;
@@ -42,10 +45,25 @@ export class MusicSynthWorkerClient {
 
     const requestId = this.nextRequestId++;
     return new Promise((resolve, reject) => {
-      this.pending.set(requestId, { resolve, reject });
+      const timerId = setTimeout(() => {
+        const job = this.pending.get(requestId);
+        if (!job) return;
+        this.pending.delete(requestId);
+        this.workerFailed = true;
+        this.terminateWorker();
+        try {
+          const pcm = synthesizeMusicTrackPcm(track, sampleRate);
+          resolve({ left: pcm.left, right: pcm.right, sampleRate: pcm.sampleRate });
+        } catch (e) {
+          reject(e instanceof Error ? e : new Error(String(e)));
+        }
+      }, 3500);
+
+      this.pending.set(requestId, { timerId, track, sampleRate, resolve, reject });
       try {
         worker.postMessage({ requestId, track, sampleRate });
       } catch {
+        clearTimeout(timerId);
         this.pending.delete(requestId);
         this.workerFailed = true;
         this.terminateWorker();
@@ -66,18 +84,31 @@ export class MusicSynthWorkerClient {
       });
       w.onmessage = (ev: MessageEvent<AudioSynthWorkerResponse>) => {
         const msg = ev.data;
+        if (!msg || typeof msg !== 'object') return;
         const job = this.pending.get(msg.requestId);
         if (!job) return;
+        clearTimeout(job.timerId);
         this.pending.delete(msg.requestId);
-        if (msg.error || !msg.left || !msg.right || !msg.sampleRate) {
-          job.reject(new Error(msg.error ?? 'Invalid worker audio buffer'));
+
+        if (
+          msg.error ||
+          !(msg.left instanceof Float32Array) ||
+          !(msg.right instanceof Float32Array) ||
+          typeof msg.sampleRate !== 'number'
+        ) {
+          try {
+            const pcm = synthesizeMusicTrackPcm(job.track, job.sampleRate);
+            job.resolve({ left: pcm.left, right: pcm.right, sampleRate: pcm.sampleRate });
+          } catch (err) {
+            job.reject(new Error(msg.error ?? 'Invalid worker audio buffer'));
+          }
         } else {
           job.resolve({ left: msg.left, right: msg.right, sampleRate: msg.sampleRate });
         }
       };
       w.onerror = () => {
         this.workerFailed = true;
-        this.rejectPending('Audio synthesizer worker failed');
+        this.fallbackAllPendingToSync();
         this.terminateWorker();
       };
       this.worker = w;
@@ -88,12 +119,22 @@ export class MusicSynthWorkerClient {
     }
   }
 
-  private rejectPending(reason: string): void {
-    const err = new Error(reason);
+  private fallbackAllPendingToSync(): void {
     for (const job of this.pending.values()) {
-      job.reject(err);
+      clearTimeout(job.timerId);
+      try {
+        const pcm = synthesizeMusicTrackPcm(job.track, job.sampleRate);
+        job.resolve({ left: pcm.left, right: pcm.right, sampleRate: pcm.sampleRate });
+      } catch (err) {
+        job.reject(err instanceof Error ? err : new Error(String(err)));
+      }
     }
     this.pending.clear();
+  }
+
+  public dispose(): void {
+    this.terminateWorker();
+    this.fallbackAllPendingToSync();
   }
 
   private terminateWorker(): void {
@@ -104,10 +145,5 @@ export class MusicSynthWorkerClient {
       // ignore
     }
     this.worker = null;
-  }
-
-  public dispose(): void {
-    this.rejectPending('MusicSynthWorkerClient disposed');
-    this.terminateWorker();
   }
 }

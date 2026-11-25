@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { ResourceManager, ResourceScope } from '@/src/core/ResourceManager';
 import { EnemyArchetype } from '@/src/schemas/enemy.schema';
 import { HOSTILE_FACTION_PALETTES } from '@/src/world/VisualBible';
-import type { SoldierRigBuild } from './EnemyRigBuilder';
+import type { SoldierRigBuild } from './RigTypes';
+import { ScopedVisualPalette } from './ScopedVisualPalette';
 
 export interface EnemyArchetypeMaterials {
   readonly armorMat: THREE.MeshStandardMaterial;
@@ -20,33 +21,12 @@ export interface EnemyArchetypeMaterials {
  * Eliminates N-fold per-enemy BufferGeometry & Material duplication across waves while
  * guaranteeing zero leaks when ResourceManager.unloadScope(scope) runs.
  */
-export class EnemyArchetypeVisualPalette {
-  private readonly geometries = new Map<string, THREE.BufferGeometry>();
-  private readonly materials = new Map<string, THREE.Material>();
-
+export class EnemyArchetypeVisualPalette extends ScopedVisualPalette {
   constructor(
-    private readonly resourceManager: ResourceManager,
-    private readonly scope: ResourceScope
-  ) {}
-
-  getOrCreateGeometry(key: string, factory: () => THREE.BufferGeometry): THREE.BufferGeometry {
-    let geo = this.geometries.get(key);
-    if (!geo) {
-      geo = factory();
-      this.resourceManager.registerGeometry(geo, this.scope, `enemy_geo:${this.scope}:${key}`);
-      this.geometries.set(key, geo);
-    }
-    return geo;
-  }
-
-  private getOrCreateMaterial<T extends THREE.Material>(key: string, factory: () => T): T {
-    let mat = this.materials.get(key) as T | undefined;
-    if (!mat) {
-      mat = factory();
-      this.resourceManager.registerMaterial(mat, this.scope, `enemy_mat:${this.scope}:${key}`);
-      this.materials.set(key, mat);
-    }
-    return mat;
+    resourceManager: ResourceManager,
+    scope: ResourceScope
+  ) {
+    super(resourceManager, scope, 'enemy');
   }
 
   getMaterialsFor(archetype: EnemyArchetype, accentHex: string): EnemyArchetypeMaterials {

@@ -100,6 +100,10 @@ export class GameLoop {
     }
   }
 
+  isPaused(): boolean {
+    return this.paused;
+  }
+
   private scheduleNext(): void {
     if (!this.running) return;
     if (!this.softwareGlPacing) {
@@ -117,7 +121,17 @@ export class GameLoop {
         const waitStart = performance.now();
         const pollSync = (): void => {
           if (!this.running || this.pendingSync !== sync) return;
-          const status = gl.clientWaitSync(sync, 0, 0);
+          if (gl.isContextLost()) {
+            this.clearPendingSync();
+            this.rafId = requestAnimationFrame(this.tick);
+            return;
+          }
+          let status: number = gl.WAIT_FAILED;
+          try {
+            status = gl.clientWaitSync(sync, 0, 0);
+          } catch {
+            status = gl.WAIT_FAILED;
+          }
           const timedOut = performance.now() - waitStart >= 80;
           if (
             status === gl.ALREADY_SIGNALED ||

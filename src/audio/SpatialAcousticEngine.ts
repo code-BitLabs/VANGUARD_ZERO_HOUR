@@ -1,4 +1,4 @@
-import { ImpactSurfaceMaterial } from '@/src/effects/SurfaceDecalManager';
+import { ImpactSurfaceMaterial } from '@/src/schemas/worldBlueprint.schema';
 import { AudioDynamicRange } from '@/src/schemas/settings.schema';
 
 export type AcousticSpaceProfileId =

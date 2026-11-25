@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { AssetManager } from '@/src/core/AssetManager';
 import { ResourceManager, ResourceScope } from '@/src/core/ResourceManager';
-import { CargoLiftDefinition, CargoLiftFloorStop } from '@/src/gameplay/CargoLiftManager';
+import { CargoLiftDefinition, CargoLiftFloorStop } from '@/src/world/contracts/CargoLiftTypes';
 import {
   AGENT_PROFILE_ALL_INFANTRY_MASK,
   buildAllowedProfilesMask,
@@ -10,8 +10,7 @@ import {
 import { CollisionWorld, createOrientedSlopeRegion } from '@/src/physics/CollisionWorld';
 import { createLadderVolume, LadderVolume } from '@/src/physics/LadderVolume';
 import { COLLISION_LAYER, SpatialAABB } from '@/src/physics/SpatialHash';
-import { ElevatedNavSurfaceDescriptor } from '@/src/workers/WorkerBridge';
-import { NavPortalInput } from '@/src/workers/navigationCore';
+import { ElevatedNavSurfaceDescriptor, NavPortalInput } from '@/src/navigation/NavContracts';
 import { WorldChunkManager } from './WorldChunkManager';
 import { globalStructureReconciliation } from './StructureReconciliationRegistry';
 

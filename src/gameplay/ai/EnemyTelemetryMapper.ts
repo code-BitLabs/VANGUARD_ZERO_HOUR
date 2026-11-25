@@ -1,13 +1,13 @@
 import * as THREE from 'three';
 import { ENEMY_BY_ARCHETYPE } from '@/src/data/enemies';
-import { formatCollisionLayer, PHYSICS_MASKS } from '@/src/engine/physics/PhysicsLayers';
-import type { PhysicsBodyInspectorRow } from '@/src/engine/physics/PhysicsTypes';
+import { formatCollisionLayer, PHYSICS_MASKS } from '@/src/physics/contracts/PhysicsLayers';
+import type { PhysicsBodyInspectorRow } from '@/src/physics/contracts/PhysicsTypes';
 import { COLLISION_LAYER } from '@/src/physics/SpatialHash';
 import { AUTHORITATIVE_COMBAT_CONFIG, EnemyAwarenessState } from '@/src/schemas/combat.schema';
 import { EnemyArchetype, SquadRole } from '@/src/schemas/enemy.schema';
 import { MiniMapBlip } from '@/src/schemas/events.schema';
-import { CombatEngagementCoordinator } from '@/src/gameplay/CombatEngagementCoordinator';
-import { CombatTelemetryRecorder, EnemyDebugInspectorRow } from '@/src/gameplay/CombatTelemetryRecorder';
+import { CombatEngagementCoordinator } from '@/src/gameplay/combat/CombatEngagementCoordinator';
+import { CombatTelemetryRecorder, EnemyDebugInspectorRow } from '@/src/gameplay/combat/CombatTelemetryRecorder';
 
 export interface EnemyTelemetrySource {
   id: string;

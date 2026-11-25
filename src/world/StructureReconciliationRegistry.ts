@@ -1,8 +1,10 @@
-import { TraversalIntegrityFlag } from '@/src/engine/physics/PhysicsTypes';
-import { CargoLiftDefinition } from '@/src/gameplay/CargoLiftManager';
+import { CargoLiftDefinition } from '@/src/world/contracts/CargoLiftTypes';
 import { CollisionWorld } from '@/src/physics/CollisionWorld';
-import { ElevatedNavSurfaceDescriptor } from '@/src/workers/WorkerBridge';
-import { NavPortalInput } from '@/src/workers/navigationCore';
+import {
+  ElevatedNavSurfaceDescriptor,
+  NavPortalInput,
+  TraversalIntegrityFlag,
+} from '@/src/navigation/NavContracts';
 import { VANGUARD_ARCHITECTURAL_STANDARDS } from './VisualBible';
 
 export type ReconciledStructureKind =
@@ -338,7 +340,7 @@ export class StructureReconciliationRegistry {
       }
     }
 
-    collisionWorld.physicsWorld.setTraversalIntegrityFlags(traversalIntegrityFlags);
+    collisionWorld.setTraversalIntegrityFlags(traversalIntegrityFlags);
 
     return {
       missionId,

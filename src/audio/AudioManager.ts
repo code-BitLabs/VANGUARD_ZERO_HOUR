@@ -119,7 +119,6 @@ const CORE_PREWARM_SOUND_IDS: readonly SoundId[] = [
  * - 32-voice deterministic priority pool with category caps and distance attenuation
  */
 export class AudioManager {
-  private static activeInstance: AudioManager | null = null;
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private sfxGain: GainNode | null = null;
@@ -173,11 +172,6 @@ export class AudioManager {
       musicShuffle: parsed.musicShuffle,
       musicRepeatMode: parsed.musicRepeatMode,
     });
-    AudioManager.activeInstance = this;
-  }
-
-  public static getActiveInstance(): AudioManager | null {
-    return AudioManager.activeInstance;
   }
 
   public getMusicController(): MusicPlayerController {
@@ -331,10 +325,12 @@ export class AudioManager {
     priority: 'CRITICAL' | 'TACTICAL' | 'BANTER' = 'TACTICAL'
   ): void {
     this.radioVoiceCueCount++;
-    if (priority === 'CRITICAL') {
-      this.duckMusicForDialogue(2.6, 0.34);
-    } else if (priority === 'TACTICAL') {
-      this.duckMusicForDialogue(1.8, 0.52);
+    if (!this.settings.muted) {
+      if (priority === 'CRITICAL') {
+        this.duckMusicForDialogue(2.6, 0.34);
+      } else if (priority === 'TACTICAL') {
+        this.duckMusicForDialogue(1.8, 0.52);
+      }
     }
 
     if (!this.ctx || !this.dialogueGain || this.settings.muted) {
@@ -612,18 +608,17 @@ export class AudioManager {
   }
 
   public play2D(id: SoundId, priority = 5, volume = 0.8, pitchJitter = 0.04): void {
+    if (!this.ctx || !this.sfxGain || this.settings.muted) {
+      return;
+    }
+    const buf = this.getOrCreateBuffer(id);
+    if (!buf) return;
+
     const category = classifySoundCategory(id, false);
     if (!this.ensureVoiceSlot(category, priority)) return;
 
     const seq = ++this.voiceSeq;
     const voiceId = `${id}_${seq}`;
-
-    if (!this.ctx || !this.sfxGain || this.settings.muted) {
-      // Track logical voice metadata in headless/uninitialized test environments when needed
-      return;
-    }
-    const buf = this.getOrCreateBuffer(id);
-    if (!buf) return;
 
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
@@ -700,6 +695,9 @@ export class AudioManager {
     priority = 5,
     volume = 0.85
   ): void {
+    if (!this.ctx || !this.sfxGain || this.settings.muted) {
+      return;
+    }
     const dx = x - this.listenerPos.x;
     const dy = y - this.listenerPos.y;
     const dz = z - this.listenerPos.z;
@@ -707,18 +705,14 @@ export class AudioManager {
     const maxDist = ORDNANCE_SOUNDS.has(id) ? 180 : 120;
     if (dist > maxDist) return;
 
+    const buf = this.getOrCreateBuffer(id);
+    if (!buf) return;
+
     const category = classifySoundCategory(id, true);
     if (!this.ensureVoiceSlot(category, priority)) return;
 
     const seq = ++this.voiceSeq;
     const voiceId = `${id}_sp_${seq}`;
-
-    if (!this.ctx || !this.sfxGain || this.settings.muted) {
-      return;
-    }
-
-    const buf = this.getOrCreateBuffer(id);
-    if (!buf) return;
 
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
@@ -973,9 +967,6 @@ export class AudioManager {
     this.cancelScheduledPrewarm();
     this.stopMissionLoops();
     this.musicController.dispose();
-    if (AudioManager.activeInstance === this) {
-      AudioManager.activeInstance = null;
-    }
     for (const v of this.voices) {
       v.stop();
     }

@@ -1,12 +1,19 @@
 import * as THREE from 'three';
-import { PhysicsWorld } from '@/src/engine/physics/PhysicsWorld';
-import { PHYSICS_MASKS } from '@/src/engine/physics/PhysicsLayers';
+import { PhysicsWorld } from '@/src/physics/PhysicsWorld';
+import { PHYSICS_MASKS } from '@/src/physics/contracts/PhysicsLayers';
 import {
   VAULT_MAX_PROBE_DISTANCE,
   VAULT_PROBE_LAYER_MASK,
   VaultProbeResult,
-} from '@/src/engine/physics/CollisionSystem';
-import { CharacterMoveResult, VehicleMoveResult } from '@/src/engine/physics/PhysicsTypes';
+} from '@/src/physics/solvers/CollisionSystem';
+import {
+  CharacterMoveResult,
+  PhysicsBodyInspectorRow,
+  PhysicsWorldDiagnosticsSnapshot,
+  TraversalIntegrityFlag,
+  VehicleMoveResult,
+} from '@/src/physics/contracts/PhysicsTypes';
+import type { IColliderRegistry } from '@/src/physics/contracts/IColliderRegistry';
 import {
   createOrientedSlopeRegion,
   OrientedSlopeRegion,
@@ -40,12 +47,93 @@ export type SlopeRegion = OrientedSlopeRegion;
  * Preserves full compatibility with all gameplay systems while routing every movement,
  * capsule, vehicle, ceiling, and swept-ray query through PhysicsWorld.
  */
-export class CollisionWorld {
-  public readonly physicsWorld = new PhysicsWorld();
-  public readonly spatialHash: SpatialHash;
+export class CollisionWorld implements IColliderRegistry {
+  private readonly _physicsWorld = new PhysicsWorld();
+  private readonly _vehicleMoveFacadeScratch: SpatialAABB = {
+    id: '',
+    minX: 0,
+    minY: 0,
+    minZ: 0,
+    maxX: 0,
+    maxY: 0,
+    maxZ: 0,
+    layer: COLLISION_LAYER.VEHICLE,
+  };
 
-  constructor() {
-    this.spatialHash = this.physicsWorld.spatialHash;
+  public get physicsWorld(): PhysicsWorld {
+    return this._physicsWorld;
+  }
+
+  public get spatialHash(): SpatialHash {
+    return this._physicsWorld.spatialHash;
+  }
+
+  registerStaticCollider(box: SpatialAABB): void {
+    this._physicsWorld.registerStaticCollider(box);
+  }
+
+  updateCollider(box: SpatialAABB): void {
+    this._physicsWorld.updateCollider(box);
+  }
+
+  removeCollider(boxOrId: SpatialAABB | string): boolean {
+    return this._physicsWorld.removeCollider(boxOrId);
+  }
+
+  getStaticCollider(id: string): SpatialAABB | undefined {
+    return this._physicsWorld.getStaticCollider(id);
+  }
+
+  getStaticColliderIds(): string[] {
+    return this._physicsWorld.getStaticColliderIds();
+  }
+
+  getWorldBoundLimit(): number {
+    return this._physicsWorld.getWorldBoundLimit();
+  }
+
+  beginFrame(dt: number): void {
+    this._physicsWorld.beginFrame(dt);
+  }
+
+  buildDiagnosticsSnapshot(
+    dynamicBodies: PhysicsBodyInspectorRow[] = []
+  ): PhysicsWorldDiagnosticsSnapshot {
+    return this._physicsWorld.buildDiagnosticsSnapshot(dynamicBodies);
+  }
+
+  registerBvhMesh(mesh: THREE.Mesh): void {
+    this._physicsWorld.registerBvhMesh(mesh);
+  }
+
+  setTraversalIntegrityFlags(flags: TraversalIntegrityFlag[]): void {
+    this._physicsWorld.setTraversalIntegrityFlags(flags);
+  }
+
+  getBvhGeometryCount(): number {
+    return this._physicsWorld.getBvhGeometryCount();
+  }
+
+  setDetailedRecordingEnabled(enabled: boolean): void {
+    this._physicsWorld.debugSystem.setDetailedRecordingEnabled(enabled);
+  }
+
+  recordTunnelingPrevented(
+    projectileId: string,
+    x: number,
+    y: number,
+    z: number,
+    speed: number,
+    blockerId: string
+  ): void {
+    this._physicsWorld.debugSystem.recordTunnelingPrevented(
+      projectileId,
+      x,
+      y,
+      z,
+      speed,
+      blockerId
+    );
   }
 
   addStaticBox(box: SpatialAABB): void {
@@ -269,19 +357,20 @@ export class CollisionWorld {
     clampedBoundary: boolean;
     result: VehicleMoveResult;
   } {
-    const selfCol: SpatialAABB =
-      typeof selfColliderOrId === 'string'
-        ? {
-            id: selfColliderOrId,
-            minX: pos.x - halfWidth,
-            minY: pos.y,
-            minZ: pos.z - halfLength,
-            maxX: pos.x + halfWidth,
-            maxY: pos.y + 2.35,
-            maxZ: pos.z + halfLength,
-            layer: COLLISION_LAYER.VEHICLE,
-          }
-        : selfColliderOrId;
+    let selfCol: SpatialAABB;
+    if (typeof selfColliderOrId === 'string') {
+      selfCol = this._vehicleMoveFacadeScratch;
+      selfCol.id = selfColliderOrId;
+      selfCol.minX = pos.x - halfWidth;
+      selfCol.minY = pos.y;
+      selfCol.minZ = pos.z - halfLength;
+      selfCol.maxX = pos.x + halfWidth;
+      selfCol.maxY = pos.y + 2.35;
+      selfCol.maxZ = pos.z + halfLength;
+      selfCol.layer = COLLISION_LAYER.VEHICLE;
+    } else {
+      selfCol = selfColliderOrId;
+    }
     const res = this.physicsWorld.resolveVehicleMovement(
       vehicleId,
       pos,

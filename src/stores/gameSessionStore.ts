@@ -5,14 +5,14 @@ import {
   CombatDebugSnapshot,
   DamageTelemetryRecord,
   FatalDamageAttribution,
-} from '@/src/gameplay/CombatTelemetryRecorder';
+} from '@/src/gameplay/combat/CombatTelemetryRecorder';
 import { PlaytestExperienceReport } from '@/src/gameplay/diagnostics/PlaytestTelemetrySummary';
 import { AssetLoadProgress } from '@/src/schemas/asset.schema';
 import { DamageArc, HitFeedback, HitKind, HudSnapshot, KillFeedItem } from '@/src/schemas/events.schema';
 import {
   CampaignEventDraft,
   CampaignRebaseDiff,
-} from '@/src/gameplay/campaign/CampaignEventLedger';
+} from '@/src/campaign/CampaignEventLedger';
 import { DeploymentMode, ReplayMode } from '@/src/schemas/campaign.schema';
 import { MissionResultPayload, SquadOperatorMissionReport } from './progressionStore';
 

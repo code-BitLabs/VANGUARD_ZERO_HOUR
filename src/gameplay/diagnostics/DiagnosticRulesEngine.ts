@@ -1,7 +1,7 @@
 import {
   CombatDebugSnapshot,
   DiagnosticWarning,
-} from '@/src/gameplay/CombatTelemetryRecorder';
+} from '@/src/gameplay/combat/CombatTelemetryRecorder';
 
 export class DiagnosticRulesEngine {
   private seq = 0;

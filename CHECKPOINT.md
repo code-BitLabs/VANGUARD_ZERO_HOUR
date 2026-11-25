@@ -1,195 +1,87 @@
-# VANGUARD: ZERO HOUR — V1 & TRANSFORMATION CONTINUOUS EXECUTION CHECKPOINT
+# VANGUARD: ZERO HOUR — Pre-Release Restructuring Checkpoint
 
-## A. Project Objective
-1. **Completed V1 Baseline (`REP-01`–`REP-16`, `FND-01`–`FND-19`):** Resolved all V1 production-readiness defects and real player feedback issues (`FND-14`–`FND-19`), verified across 14 Vitest test files (92 tests) and 7 Playwright multi-viewport E2E tests.
-2. **Active Masterplan Objective (Controlled Transformation):** Transform VANGUARD: ZERO HOUR into a deeper, tactically smarter, visually richer, and higher-immersion military FPS by preserving verified architectural strengths (`CollisionWorld` → `PhysicsWorld` → `CollisionSystem` + `SpatialHash`, `ResourceManager`, `CombatEngagementCoordinator`, `BallisticSolver`, mobile/desktop HUD) and executing the prioritized `TRN-01` through `TRN-11` transformation roadmap (`Stage 1`–`Stage 4`) documented in `docs/V1-PRODUCTION-READINESS-AUDIT.md` and `docs/V1-IMPROVEMENT-ROADMAP.md`.
-
----
-
-## B. Current Project State, Provenance & Recovery Baseline
-- **Phase:** **Stage 1 (`TRN-01`, `TRN-03`, `TRN-04`), Stage 2 (`TRN-05`, `TRN-06`, `TRN-02A`, `TRN-02B`), Stage 3 (`TRN-07`, `TRN-08`, `TRN-09`), Stage 4A (`TRN-12`, `TRN-10`, `TRN-11`), Stage 4B (`TRN-13`, `TRN-14`), Stage 5A (`TRN-15`, `TRN-16`, `TRN-17`), Stage 5B (`TRN-18`–`TRN-22`), Stage 5C (`TRN-23`–`TRN-29`), and Stage 11 (Codebase Purification, Dead-Code Elimination & Algorithmic Optimization) Complete & Verified**
-- **Repository Provenance:** Workspace `/app/applet` has no persistent `.git` directory inside `/app/applet`; an external git worktree tracker (`/var/tmp/vanguard.git`) and the read-only recovery baseline (`/var/tmp/vanguard-v1-recovery-baseline`) track all changes without fabricating historical commits.
-- **Verified Project Recovery Baseline (`/var/tmp/vanguard-v1-recovery-baseline`):**
-  - **Protected Archive:** `/var/tmp/vanguard-v1-recovery-baseline/vanguard-v1-baseline.tar.gz` (`chmod 0444` — local accidental-modification protection, not tamper-proof immutability)
-  - **Protected SHA-256 Manifest:** `/var/tmp/vanguard-v1-recovery-baseline/MANIFEST.sha256` (`chmod 0444`)
-  - **Integrity Audit Command:** `sha256sum -c /var/tmp/vanguard-v1-recovery-baseline/MANIFEST.sha256`
-  - **Clean Staged Rollback Procedure:** Extract to a clean staging directory (`/tmp/vanguard-stage`), verify `(cd /tmp/vanguard-stage && sha256sum -c /var/tmp/vanguard-v1-recovery-baseline/MANIFEST.sha256)`, remove any post-baseline files added in `/app/applet` outside `MANIFEST.sha256` (preserving `node_modules/`), sync verified files into `/app/applet`, and re-verify `sha256sum -c /var/tmp/vanguard-v1-recovery-baseline/MANIFEST.sha256`.
-- **Dependency Hygiene & Engine Decomposition (`TRN-02A` & `TRN-02B` Verified):**
-  - `TRN-02A`: Direct production dependencies reduced `38 → 35` (`-3`: `@google/genai`, `dotenv`, `express`); direct `devDependencies` reduced `10 → 9` (`-1`: `@types/express`); `bun.lock` (`Bun 1.4.4`) pruned by `238` lines (`113,294 B → 89,411 B`, `-21.1%`, `313` total locked packages, verified reproducible via `bun install --frozen-lockfile` in `23ms`).
-  - `TRN-02B`: Extracted `HudSnapshotPublisher` (`src/engine/HudSnapshotPublisher.ts`) and `CombatDamageResolver` (`src/gameplay/CombatDamageResolver.ts`) out of `src/engine/GameEngine.ts` while preserving all public facades and test hooks.
-- **Stage 4A Survivability, Combat Fairness, Recovery & UX (`TRN-12`, `TRN-10`, `TRN-11` Verified):**
-  - `TRN-12`: Implemented unified difficulty survivability profiles (`Easy 150/150 85%`, `Normal 125/125 78%`, `Hard 100/100 68%`, `Extreme 100/75 55%`), player spawn protection (`6.0s / 4.5s / 2.5s / 1.5s`), starter concrete cover barriers ahead of player spawn across all 5 missions, difficulty-scaled HP regeneration (`14 / 11 / 8 / 6 HP/s` up to `100 / 85 / 65 / 50` cap after `3.2s / 4.0s / 5.0s / 6.5s` delay without regenerating armor), sniper/rocket telegraph windup (`1.4s / 1.0s / 0.65s / 0.4s`) with 3D laser sight + HUD warning banner, contiguous 3-zone enemy hitboxes (`0..0.75m`, `0.75..1.45m`, head sphere at `1.65m` scaled by `1.12× / 1.08× / 1.0×` and `1.10× / 1.22×` rig silhouette), 50% reduced near-miss suppression shake, and expanded `CombatTelemetryRecorder` + `[F4]` Combat Debug Overlay (`damageLast2s`, `survivalBucket`, `timeBelowCriticalHpSec`, `lastFiveDamageEvents`, `fatalDamageSource`, `totalHealthRegenerated`, `playerEnemyZoneRatios`).
-  - **Death / Downed & Mission Clarity UX:** Implemented a ~`2.4s` tactical downed / kill-cam overlay identifying fatal attacker archetype/name, weapon, distance, and last-5-hits damage breakdown before presenting recovery actions (`Retry Last Checkpoint`, `Restart Mission`, inline `Change Difficulty`, `Return to Base`), plus projected 3D-to-screen floating objective markers with distance readouts.
-  - `TRN-10`: Verified player-local forward/right directional incoming-damage threat arcs (`Math.atan2(rightProj, forwardProj)`) and expanded post-mission debriefing with shots fired/hit, accuracy %, headshot %, death count, damage received, survival time, deterministic `S / A / B / C` ranking, and persisted best rank + fastest completion time on `CampaignScreen.tsx`.
-  - `TRN-11`: Added optional user-controlled Mobile Aim Assist (`mobileAimAssist` toggle and `mobileAimAssistStrength` slider `10%–75%` in `SettingsPanel.tsx`) applying LOS-verified rotational friction (`0.55×–1.0×`) exclusively to touch look deltas, never desktop mouse input.
-- **Stage 4B Mission Lifecycle, Stage-Gated Objective Director, Target-Bound Demolition & Three-Tier Tactical Guidance (`TRN-13`, `TRN-14` Verified):**
-  - `TRN-13`: Hardened `EngineLifecycle.ts` so `SELECT_MISSION` is accepted across `boot`, `menu`, `preloading`, `initializingWorld`, `gameover`, `victory`, and `error` states, ensuring zero dropped transitions across repeated mission starts, checkpoint retries, difficulty changes, and debrief continuations.
-  - `TRN-14`: Implemented stage-gated objective progression (`stageIndex`, `stageTitle`, `prerequisiteIds`, `status`: `'locked' | 'available' | 'active' | 'completed' | 'bypassed' | 'failed' | 'blocked'`) across all 5 missions with retroactive credit (`getRetroactiveCreditedObjectiveIds()`, `getNeutralizedTargetIds()`) for early target neutralization; separated physical target destruction from mission-action validation for `plant_charge` objectives (`demolitionPolicy: 'charge_or_c4_only'`, accepting `[E]` interaction or C4 within `6.5m` as `'completed'` `+400` pts while marking unauthorized RPG/grenade/gunfire destruction as `'bypassed'` `+125` pts with an `'uncalibrated blast'` radio warning); added extraction prerequisite lock feedback (`extractionBlockReason`); and added anti-stall wave reinforcement progression (`evaluateWaveProgression`, `waveStatusText`).
-  - **Three-Tier Tactical Guidance System:** Implemented `TacticalGuidanceSystem.ts` providing Tier 1 non-blocking HUD hints (`RELOAD`, `FIND COVER`, `DEMOLITION ZONE`, `EXTRACTION LOCKED`, `AIR THREAT ACTIVE`) with priority/cooldown/deduplication/dismissal persistence, Tier 2 tactical radio subtitles, Tier 3 pause-accessible mechanic cards (`HowToPlayModal.tsx`), and Settings toggles (`Contextual Tactical HUD Hints` and `Tactical Radio Subtitles`).
-- **Stage 5A Vertical Tactical World, Multi-Elevation Navigation & Vertical Combat (`TRN-15`, `TRN-16`, `TRN-17` Verified):**
-  - `TRN-15`: Implemented `OrientedSlopeRegion` (`src/physics/OrientedSlope.ts`) supporting arbitrary compass orientations (`0°`, `45°`, `90°`, `180°`), reference-elevation vertical raycast/support filtering (`CollisionWorld.getGroundHeightAt(x, z, referenceFeetY)`), headroom ceiling clamping (`CollisionSystem.resolveCharacterCapsule`), multi-story walkable building interiors, exterior switchback stairs, catwalks, watchtowers, and an authoritative multi-stop `CargoLiftManager` (`src/gameplay/CargoLiftManager.ts`: generalized arbitrary floors, `8`-state FSM, `1` player + `2` AI occupant capacity, fixed-step platform displacement carry, swept shaft boundary/ceiling clamping, `[E]` boarding/floor cycling, and safe checkpoint normalization). Selective `three-mesh-bvh` caching (`bvhGeometries`) cleanly disposes on `PhysicsWorld.clear()`.
-  - `TRN-16`: Implemented Hierarchical Hybrid Multi-Elevation Navigation (`src/workers/navigationCore.ts`, `src/navigation/AgentTraversalProfile.ts`, `src/workers/navigation.worker.ts`, `src/workers/WorkerBridge.ts`, `src/schemas/worker.schema.ts`): preserved the `160×160` (`25,600`-cell) ground grid (`Surface 0`) paired with bounded sparse elevated walkable surfaces connected by typed directional/bidirectional portals (`ramp`, `stair`, `cargo_lift`, `bridge`), hierarchical A* over intra-surface + portal graphs, dynamic portal wait/occupancy rerouting, 4 agent traversal profiles (`ground_infantry`, `heavy_trooper`, `flanker_elite`, `drone_hybrid`), and dual-buffer `Float32Array` + `Int32Array` IPC returning `[wx, wy, wz]` + `[surfaceId, portalId, traversalFlags, targetFloorIndex]`.
-  - `TRN-17` & **Campaign Missions 1–5 Integration:** Added 3D anatomical crouch-vs-standing rooftop parapet cover validation (`EnemyManager.findTacticalCover` testing chest `0.72m`, crouch head `1.08m`, and stand head `1.58m` via `sweptSegmentTest`), HUD objective elevation delta badges (`▲+XM` / `▼XM`) + live cargo lift telemetry pill (`hud-lift-status`), multi-floor checkpoint validation (`MissionCheckpoint.ts`), and elevated structures/waves across all 5 missions (`Missions 1–5` in `VerticalStructuresBuilder.ts`, `MapBuilder.ts`, `missions.ts`) with verified `0` `ResourceManager` leaks across full campaign cycling.
-- **Stage 5B AAA Visual Experience, Asset Pipeline & Tactical HUD (`TRN-18`–`TRN-22` Verified):**
-  - `TRN-18`: Established `VisualBible.ts` (distinct 5-mission art direction palettes, lighting, and architectural standards) and `StructureReconciliationRegistry.ts` preserving authoritative Stage 5A collision/navigation elevations including `+9.0m` watchtowers across `MapBuilder.ts` and `VerticalStructuresBuilder.ts`.
-  - `TRN-19`: Implemented `OperatorArmRig.ts` (2-bone analytical shoulder/elbow/wrist IK + 10 articulated fingers), `FirstPersonAnimationGraph.ts` (interruptible equip/reload/fire/ADS/sprint/vault states + per-weapon optic eye-relief across all 9 weapons), `WeaponViewModels.ts` (`slideRestZ === -0.14` preserved), `EnemyRigBuilder.ts` (7 faction silhouettes/palettes), and `VehicleRigBuilder.ts` (4 detailed multi-part vehicle rigs).
-  - `TRN-20`: Implemented GLSL Rayleigh/Mie atmospheric `skyDome` (`LightingRig.ts` with `camera.far >= 520` across all tiers), `TacticalLightBudgetManager` + WebGL2/WebGPU vertical slice evaluator (`RenderingBenchmarkSlice.ts`), and 60/90/120 Hz display refresh budget calibration (`PerformanceGovernor.ts`), plus Chromium pointer-lock cursor-warp spike guarding (`InputManager.ts`) and Frame 0 camera alignment (`GameEngine.ts`).
-  - `TRN-21`: Rebuilt `GameHUD.tsx` as a context-adaptive tactical HUD with clean zero-overlap top-bar spacing (desktop & mobile `844×390`), `WeaponSilhouette.tsx` vector silhouettes, non-pausing `[TAB]` Tactical Overview Drawer (`uiStore.ts`), LOS/stale/elevation radar intelligence (`EnemyManager.ts`), and preserved `[N] TRIDENT-X` + zero `backdrop-filter` over the active 3D viewport.
-  - `TRN-22`: Built `AssetPipeline.ts` 5-layer production domain model (`32` canonical asset definitions, provenance/license tracking, content-addressed hashing, build-time compression strategy selection, and `AssetQualityGate.validateCatalog()`).
-- **Stage 5C Deep Stabilization, Screenshot Defect Elimination (`SC-01`–`SC-10`) & God-File Decomposition (`TRN-23`–`TRN-29` Verified):**
-  - `TRN-23` (`SC-02`, `SC-03`): Tightened elevated slab foot-base support radius (`max(0.14, radius * 0.48)` in `CollisionResponseSystem.ts` and `0.18m` in `PhysicsWorld.getSupportHeightAt`), added anti-tunneling slanted lateral side-rail containment on railed stairs/ramps (`OrientedSlope.ts`, `CollisionResponseSystem.ts`, `VerticalStructuresBuilder.ts`), and eliminated edge-cantilever hovering.
-  - `TRN-24` (`SC-02`, `SC-03`, `SC-07`): Extracted `EnemyLocomotionSolver.ts` (`21.5 m/s²` continuous gravity for stationary & moving units, 3-ray chest whiskers, 3D elevation-gated separation `|dy| <= 1.65m`, deterministic stuck recovery), `EnemyAnimationSync.ts` (`computeGroundedHipY` deep tactical crouch with `0.000m` boot sink, real-displacement walk phase, raycast-occluded sniper laser), `EnemyTelemetryMapper.ts` (real `grounded ? 'GROUNDED' : 'AIRBORNE'` telemetry), and built the 10-scenario deterministic `AiStressArena.ts` (10/10 passing).
-  - `TRN-25` & `TRN-28` (`SC-10`): Added smooth stair step-up camera damping (`eyeStepOffset`, exponential `18/s` decay in `PlayerController.ts`), audited reload interruption on vehicle entry/death/switch (`WeaponSystem.ts`), removed `backdrop-blur-[2px]` from `TacticalOverlays.tsx` so zero `backdrop-filter` exists over the active WebGL canvas.
-  - `TRN-26` (`SC-09`): Decomposed 4 largest god-files: `EnemyManager.ts` (`2,465 → 1,961` LOC via `EnemyAnimationSync.ts`, `EnemyLocomotionSolver.ts`, `EnemyTelemetryMapper.ts`), `MapBuilder.ts` (`2,179 → 1,227` LOC via `WorldPropsAndLandmarks.ts`), `GameHUD.tsx` (`1,463 → 1,229` LOC via `TacticalMiniMap.tsx` + `TacticalOverlays.tsx`), and `VehicleManager.ts` (`1,443 → 1,259` LOC via `VehicleKinematics.ts`).
-  - `TRN-27` (`SC-04`, `SC-05`): Fixed `VFXPool.ts` recycled particle scale resets (eliminating giant translucent red spheres), replaced 64.8m static yellow tracer beams with slim `1.8cm` traveling streaks (`<= 3.8m`), and replaced the floating green M1 rectangle with a grounded steel box-truss highway portal (`WorldPropsAndLandmarks.ts`).
-  - `TRN-29` (`SC-01`, `SC-06`, `SC-08`): Fixed menu diorama & `HealthPickupManager` scope leaks (`mission:0` + active scope cleanup in `GameEngine.ts`, `0` remaining mission resources across all 6 scopes), deduplicated & TTL-expired warnings in `DiagnosticRulesEngine.ts` (live HUD verified `0 WARN` / green `DIAG`), and added `isSoftwareGl` software-WebGL detection + `4ms` frame yield (`Renderer.ts`, `GameLoop.ts`).
-- **Tests (`Vitest`):** 25 test files, 181 tests passing (`npx vitest run`, including 6 Stage 5C integration/stress tests in `src/tests/stage5cPhysicsAiAndIntegrity.test.ts`)
-- **Typecheck (`tsc --noEmit`):** 0 errors
-- **Build (`Vite 8.3.8`):** Clean production build (`npm run build` in `1.70s`, `2,014` modules transformed)
-- **Playwright E2E:** 8 / 8 tests passed in headless Chromium (`chrome-headless-shell`, SwiftShader WebGL) across Desktop (`1920×1080`, `1366×768`), Tablet (`1024×768`), and Mobile Landscape/Portrait (`844×390`, `915×412`, `390×844`) (`0` page/console errors), plus visually inspected live CDP screenshots of Mission 1 Desktop (`1280×720`) and Mobile Landscape (`844×390`) confirming `0 WARN`, zero `RESOURCE_LEAK_SUSPECTED`, grounded box-truss highway gantry, zero HUD overlaps, and zero `backdrop-filter` over the active WebGL canvas.
-- **Measured Benchmarks & Budgets:**
-  - `TRN-01` (`src/tests/tacticalNavigation.test.ts`): Open `160×160` A* = `0.0689 ms/query`, Jungle River Bridge Detour (`919` expansions) = `0.3786 ms/query`, Sealed Unreachable Partial Recovery = `2.3758 ms/query`, 15-Enemy `EnemyManager.update()` = `0.9370 ms/tick` (full parallel Vitest run).
-  - `TRN-06` (`src/tests/weaponAndEnemyAnimation.test.ts`): `WeaponSystem.update()` = `0.0111 ms/tick`; articulated `EnemyManager` kinematics = `0.0562 ms/tick` (`5` units), `0.1425 ms/tick` (`15` units), `0.9162 ms/tick` (`30` units).
-  - `TRN-07` (`src/tests/stage2And3Batch.test.ts`): 8 procedural PBR surface profiles × 4 channels (`albedoMap` in `SRGBColorSpace`, `normalMap`, `roughnessMap`, `metalnessMap` in `NoColorSpace`); GPU VRAM footprint = `42.67 MiB` on `high`/`ultra` (`512×512`), `10.67 MiB` on `medium` (`256×256`), `2.67 MiB` on `low` (`128×128`), strictly below the `45 MiB` budget; shared architectural building trim geometries disposed cleanly on mission reset.
-  - `TRN-08` (`src/tests/stage2And3Batch.test.ts`): 4-layer stereo weapon/ordnance synthesis + shared `ConvolverNode` impulse reverb bus + 32-voice priority pool (`combat_spatial <= 8`, `reload_foley <= 2`) + stage-synchronized reload Foley with immediate interrupt cancellation.
-  - `TRN-09` (`src/tests/stage2And3Batch.test.ts`): Sub-stepped (`120 Hz`) 3D vehicle chassis & 4/6-wheel suspension solver (`30/60/120 FPS` timestep-invariant within `0.015 rad`) with perspective-specific camera filtering (`driver_fpv` horizon-stabilized within `pitch <= ±0.045 rad`, `roll <= ±0.038 rad`, `heave <= ±0.055m`; `chase`/`orbit` damped tracking) and un-tilted authoritative turret ballistics.
-  - `TRN-16` (`src/tests/stage5MultiLayerNavAndCombat.test.ts`): `groundBytes = 25,600 B`, `elevatedBytes = 900 B` (**`98.2%` memory saved vs duplicate `160×160` full grids**), `portalBytes = 1,424 B`, `avgMultiLayerQuery = 0.1027 ms/query` (strictly `< 1.0 ms`).
+**Last Updated:** 2026-11-25
+**Current Phase:** Phase 2 Complete (Ready for Phase 3: Core Simulation Contracts & Mathematical Invariants)
 
 ---
 
-## C. Completed V1 Task-by-Task Verification Matrix (`REP-01`–`REP-16` / `FND-01`–`FND-19`)
+## Restructuring Progress Summary
 
-| Item | Priority | Description & Primary Files | Status | Verification Evidence |
-|---|---|---|---|---|
-| **REP-01** | **P0** | View-model slide/bolt `slideRestZ` spring return (`src/gameplay/WeaponViewModels.ts`, `src/gameplay/WeaponSystem.ts`) | **COMPLETE AND VERIFIED** | Code inspection + `combat.test.ts` (Test N) |
-| **REP-02** | **P0** | `sprintToFireSec` weapon handling timer (`src/schemas/weapon.schema.ts`, `src/data/weapons.ts`, `src/gameplay/WeaponSystem.ts`) | **COMPLETE AND VERIFIED** | Code inspection + `combat.test.ts` (Test N) |
-| **REP-03** | **P0** | Gate 60Hz debug inspector rows behind `devActive` + zero-alloc LOS check (`src/engine/GameEngine.ts`) | **COMPLETE AND VERIFIED** | Code inspection + `devModeAndLeaks.test.tsx` |
-| **REP-04** | **P0** | Remove idle Rapier WASM stepping & dispose `bvhGeometries` (`src/engine/physics/PhysicsWorld.ts`) | **COMPLETE AND VERIFIED** | `physicsOverhaul.test.ts` (Test K) + Vite bundle (`vendor-physics` absent) |
-| **REP-05** | **P1** | Scratch vector & slot-pooled `fill*()` target reuse (`WeaponSystem.ts`, `GameEngine.ts`, `EnemyManager.ts`, `AirCombatManager.ts`, `VehicleManager.ts`, `MissionDirector.ts`) | **COMPLETE AND VERIFIED** | `v1RepairsVerification.test.ts` + code inspection |
-| **REP-06** | **P1** | Procedural `bumpMap` + `bumpScale` on patterned PBR materials (`src/core/AssetManager.ts`) | **COMPLETE AND VERIFIED** | `combat.test.ts` (Test O) |
-| **REP-07** | **P1** | Fixed `playbackRate = 1.0` on UI/hit/lock/C4/nuke tactical audio cues (`src/audio/AudioManager.ts`) | **COMPLETE AND VERIFIED** | Code inspection + `adaptiveGraphicsAndLifecycle.test.ts` |
-| **REP-08** | **P2** | Texel-snapped player-following directional shadow frustum (`src/world/LightingRig.ts`, `src/engine/GameEngine.ts`) | **COMPLETE AND VERIFIED** | `v1RepairsVerification.test.ts` |
-| **REP-09** | **P2** | Remove `howler`, unify native Web Audio lifecycle (`package.json`, `vite.config.ts`, `src/audio/AudioManager.ts`) | **COMPLETE AND VERIFIED** | `adaptiveGraphicsAndLifecycle.test.ts` + Vite bundle (`vendor-audio` absent) |
-| **REP-10** | **P3** | Extract procedural rig builders + zero-leak mission cycling (`src/world/rigs/*`, manager classes) | **COMPLETE AND VERIFIED** | `v1RepairsVerification.test.ts` (12-cycle `ResourceManager` stress test) |
-| **FND-09–13d** | **P1–P3** | Scratch reuse, non-mutating `ignoreColliderId`, lifecycle mute sync, honest `solverBackend` label, checkpoint `AbortController` cleanup, zero-alloc `BallisticSolver`, idempotent `'mission:audio'` cleanup | **COMPLETE AND VERIFIED** | `v1RepairsVerification.test.ts` + `adaptiveGraphicsAndLifecycle.test.ts` |
-| **FND-14 / REP-11** | **P0** | **Player Movement Problems (`"Left right kaj kore na, movement problem."`)**: Immediate 8-direction joystick response inside `1.45×` ring, deduplicated `TouchEvent` edge-swipe recovery, `ArrowLeft/Right/Up/Down` + non-QWERTY key normalization, diagonal sprint (`W+A`/`W+D`), lateral slide steering, and `onVirtualInputsCleared` cleanup (`InputManager.ts`, `PlayerController.ts`, `MobileTouchControls.tsx`) | **COMPLETE AND VERIFIED** | `playerFeedbackRepairs.test.ts` + `mobileTouchAndInput.test.tsx` + Playwright E2E |
-| **FND-15 / REP-12** | **P0** | **Vehicle Only Moves Forward (`"Car only forward jai."`)**: Unified `getVehicleControls()`, PUBG Mobile-inspired Vehicle Driving HUD (`STEER LEFT`/`RIGHT` or `WHEEL`, `GAS`, `BRAKE/REV`, `HANDBRAKE`, `EXIT`), progressive speed-sensitive steering, `160ms` brake-to-reverse hysteresis, Chase Camera heading follow (`VehicleCameraRig.ts`), first-time vehicle control hint, and Vehicle HUD Editor mode | **COMPLETE AND VERIFIED** | `playerFeedbackRepairs.test.ts` + Playwright E2E |
-| **FND-16 / REP-13** | **P1** | **Poor Mission Instructions (`"Mission e kora lagbe eta aro valo kore bola lagbe."`)**: Structured `actionMeta` on every mission objective (`mission.schema.ts`, `missions.ts`) and live platform-aware `getActiveActionDirective()` (`MissionDirector.ts`) rendered in `GameHUD.tsx` (`hud-action-directive`) | **COMPLETE AND VERIFIED** | `playerFeedbackRepairs.test.ts` + Playwright E2E |
-| **FND-17 / REP-14** | **P1** | **Missing Pre-Mission Instructions (`"Mission start hower age kora lagbe eta add koro."`)**: Versioned briefing persistence (`seenMissionBriefings` in `missionSelectionStore.ts`), `TitleScreen` first-time/updated briefing routing, `CampaignScreen` Pre-Deployment Mission Briefing panel (`mission-briefing-panel`), platform controls guide, and `Full Briefing Dossier` modal (`mission-briefing-modal`) | **COMPLETE AND VERIFIED** | `playerFeedbackRepairs.test.ts` + Playwright E2E |
-| **FND-18 / REP-15** | **P1** | **Collectible 3D Heart ❤️ Health Pickups**: `HealthPickupManager.ts` with shared `'mission:world'` geometries/materials, 4 curated map med-stations per mission + single-evaluation enemy drops (`healthDropEvaluated` guard, max 3 active drops), and `< 2.25m` proximity auto-collect restoring `+35 HP` (clamped at `maxHealth`) | **COMPLETE AND VERIFIED** | `playerFeedbackRepairs.test.ts` |
-| **FND-19 / REP-16** | **P1** | **Slot 7 Bazooka / RPG (`"Can you add Baduka? RPG"`)**: Upgraded Slot 7 `rocket_launcher` (`AT-4X / RPG-7V Bazooka`) 3D view-model with conical PG-7V warhead (`WeaponViewModels.ts`), 1-tap `RPG` quick-equip button (`touch-btn-rpg` / `desktop-btn-rpg`), `45 HP` self-damage cap, and solid-wall blast occlusion (`ExplosiveManager.ts`) | **COMPLETE AND VERIFIED** | `playerFeedbackRepairs.test.ts` + Playwright E2E |
+| Phase | Description | Status | Verification Evidence |
+|---|---|---|---|
+| **Phase 0** | Baseline, Triage & 5 Live Bugfixes | **100% COMPLETE** | 52/52 test files, 392 tests pass, build clean |
+| **Phase 1** | Move-Only Domain Consolidation & Strict Layer Fitness Gates | **100% COMPLETE** | 144 files relocated, 632 imports updated, 6/6 architecture rules pass |
+| **Phase 2** | Leaf Schema Purity, Persistence Hardening & Reliability | **100% COMPLETE** | Schema allowlist = 0, 7/7 arch rules, 52/52 test files, 396/396 tests pass, build clean |
+| **Phase 3** | Core Simulation Contracts & Mathematical Invariants | *Pending* | - |
+| **Phase 4** | Subsystem Decomposition (Physics, AI, World, Combat, Weapons) | *Pending* | - |
+| **Phase 5** | Engine Host Modularization (GameEngine & GameLoop Retirement) | *Pending* | - |
+| **Phase 6** | React 19 Component Decomposition & Store Unification | *Pending* | - |
+| **Phase 7** | Dead Code Removal, Tree Shaking & Final Bundle Optimization | *Pending* | - |
+| **Phase 8** | Release Candidate Gate, Full Soak & Multi-Platform Sign-off | *Pending* | - |
 
 ---
 
-## D. Authoritative Transformation Backlog (`TRN-01`–`TRN-12`)
+## Phase 2 Completed Work & Architectural Enhancements
 
-### Priority Scale
-- **`P0`:** Critical correctness, progression, or core gameplay defect.
-- **`P1`:** High-impact gameplay or production-quality improvement.
-- **`P2`:** Significant quality, immersion, or performance improvement.
-- **`P3`:** Optional polish or lower-impact enhancement.
+### 1. Leaf Schema Purification (`Rule A` Allowlist: 2 -> 0)
+- Created `src/data/defaultProgressionSave.ts`: extracted factory `createDefaultProgressionSave()` and `DEFAULT_PROGRESSION_SAVE`, importing core squad roster and default role presets into data layer.
+- Purified `src/schemas/save.schema.ts`: removed all cross-layer imports from `src/data/*`. Changed `squadRoster` and `loadoutPresets` defaults to structural `[]`.
+- Created `src/schemas/replay.schema.ts`: formalized `CompactInputFrameSchema` and `ReplayLogSchema`.
+- Emptied `SCHEMA_TO_DATA_ALLOWLIST = new Set<string>([])` in `architectureFitness.test.ts`.
 
-| ID | Authoritative Title | Priority | Stage | Classification | Target Files | Status |
-|---|---|---|---|---|---|---|
-| **`TRN-01`** | **Tactical AI Navigation and Cover Intelligence** (`TRN-01A`–`TRN-01F`) | **P0** | **Stage 1** | `IMPROVE` / `REFACTOR` | `src/workers/navigationCore.ts`, `src/workers/navigation.worker.ts`, `src/workers/WorkerBridge.ts`, `src/schemas/worker.schema.ts`, `src/gameplay/EnemyManager.ts`, `src/world/DestructionSystem.ts`, `src/physics/CollisionWorld.ts`, `src/engine/GameEngine.ts` | **COMPLETE & VERIFIED** (`tacticalNavigation.test.ts` + measured benchmarks) |
-| **`TRN-04`** | **Mid-Mission Checkpoints** (Deterministic Objective-Boundary Snapshots) | **P0** | **Stage 1** | `IMPROVE` | `src/gameplay/MissionCheckpoint.ts`, `src/gameplay/MissionDirector.ts`, `src/engine/GameEngine.ts`, `src/world/DestructionSystem.ts`, `src/gameplay/WeaponSystem.ts`, `src/gameplay/PlayerController.ts`, `src/engine/EngineLifecycle.ts`, `src/stores/gameSessionStore.ts`, `src/ui/screens/Overlays.tsx`, `src/App.tsx` | **COMPLETE & VERIFIED** (`missionCheckpoints.test.ts`) |
-| **`TRN-03`** | **Rendering and Vignette** (`EffectComposer` All-Tier Pass) | **P1** | **Stage 1** | `IMPROVE` | `src/engine/Renderer.ts` | **COMPLETE & VERIFIED** (`adaptiveGraphicsAndLifecycle.test.ts`) |
-| **`TRN-05`** | **Player Vaulting and Traversal** (`0.46m–1.15m` Low-Cover Mantle & Damped Landing Spring) | **P1** | **Stage 2** | `IMPROVE` | `src/engine/physics/CollisionSystem.ts`, `src/engine/physics/PhysicsWorld.ts`, `src/engine/physics/PhysicsTypes.ts`, `src/physics/CollisionWorld.ts`, `src/gameplay/PlayerController.ts`, `src/gameplay/WeaponSystem.ts`, `src/gameplay/CombatTelemetryRecorder.ts`, `src/schemas/events.schema.ts`, `src/stores/gameSessionStore.ts`, `src/engine/GameEngine.ts`, `src/ui/hud/GameHUD.tsx`, `src/ui/hud/MobileTouchControls.tsx`, `src/tests/vaultTraversal.test.ts` | **COMPLETE & VERIFIED** (`vaultTraversal.test.ts` — 7/7 tests + Playwright E2E) |
-| **`TRN-06`** | **Weapon and Enemy Animation** (Multi-Stage Reloads, Muzzle Light & Articulated Enemy Kinematics) | **P1** | **Stage 2** | `IMPROVE` | `src/gameplay/WeaponSystem.ts`, `src/gameplay/WeaponViewModels.ts`, `src/world/rigs/EnemyRigBuilder.ts`, `src/gameplay/EnemyManager.ts`, `src/effects/VFXPool.ts`, `src/tests/weaponAndEnemyAnimation.test.ts` | **COMPLETE & VERIFIED** (`weaponAndEnemyAnimation.test.ts` — 7/7 tests + live WebGL screenshot QA + Playwright E2E) |
-| **`TRN-02`** | **Dependency Hygiene (`TRN-02A`) and `GameEngine` Decomposition (`TRN-02B`)** | **P2** | **Stage 2** | `REMOVE` / `REFACTOR` | `package.json`, `bun.lock`, `src/engine/GameEngine.ts`, `src/engine/HudSnapshotPublisher.ts`, `src/gameplay/CombatDamageResolver.ts`, `src/tests/stage2And3Batch.test.ts` | **COMPLETE & VERIFIED** (`TRN-02A` & `TRN-02B`) |
-| **`TRN-07`** | **PBR Materials and Architectural Detail** | **P2** | **Stage 3** | `IMPROVE` | `src/core/AssetManager.ts`, `src/world/MapBuilder.ts`, `src/tests/stage2And3Batch.test.ts`, `src/tests/combat.test.ts` | **COMPLETE & VERIFIED** (`stage2And3Batch.test.ts` + live WebGL verification) |
-| **`TRN-08`** | **Layered Audio** (4-Layer Synthesis + Shared Impulse Reverb + Stage-Synced Reload Foley + 32-Voice Priority Pool) | **P2** | **Stage 3** | `IMPROVE` | `src/audio/AudioManager.ts`, `src/gameplay/WeaponSystem.ts`, `src/tests/stage2And3Batch.test.ts` | **COMPLETE & VERIFIED** (`stage2And3Batch.test.ts` + `adaptiveGraphicsAndLifecycle.test.ts`) |
-| **`TRN-09`** | **Vehicle Suspension and Camera-Specific Response** (Sub-Stepped 3D Chassis/Wheel Rig + FPV/Chase Camera Filtering) | **P2** | **Stage 3** | `IMPROVE` | `src/gameplay/VehicleManager.ts`, `src/world/rigs/VehicleRigBuilder.ts`, `src/gameplay/VehicleCameraRig.ts`, `src/tests/stage2And3Batch.test.ts` | **COMPLETE & VERIFIED** (`stage2And3Batch.test.ts` + `v1RepairsVerification.test.ts`) |
-| **`TRN-12`** | **Player Survivability, Combat Fairness, Hit Registration & Readability + Tactical Downed / Kill-Cam Recovery** | **P0 / P1** | **Stage 4A** | `IMPROVE` | `src/schemas/combat.schema.ts`, `src/gameplay/PlayerController.ts`, `src/gameplay/CombatEngagementCoordinator.ts`, `src/gameplay/EnemyManager.ts`, `src/gameplay/BallisticSolver.ts`, `src/gameplay/CombatTelemetryRecorder.ts`, `src/world/rigs/EnemyRigBuilder.ts`, `src/world/MapBuilder.ts`, `src/engine/GameEngine.ts`, `src/ui/hud/GameHUD.tsx`, `src/ui/screens/Overlays.tsx`, `src/ui/debug/CombatDebugOverlay.tsx`, `src/tests/stage4SurvivabilityAndUx.test.ts` | **COMPLETE & VERIFIED** (`stage4SurvivabilityAndUx.test.ts` + Playwright E2E) |
-| **`TRN-10`** | **Directional Threat Arcs and Post-Mission Debriefing** | **P1** | **Stage 4A** | `IMPROVE` | `src/gameplay/PlayerController.ts`, `src/gameplay/MissionDirector.ts`, `src/ui/hud/GameHUD.tsx`, `src/ui/screens/Overlays.tsx`, `src/ui/screens/CampaignScreen.tsx`, `src/tests/stage4SurvivabilityAndUx.test.ts` | **COMPLETE & VERIFIED** (`stage4SurvivabilityAndUx.test.ts` + Playwright E2E) |
-| **`TRN-11`** | **Mobile Aim Assistance and Physical Hardware QA** | **P1** *(Feature)* / **Release Gate** *(Hardware QA)* | **Stage 4A** | `IMPROVE` | `src/schemas/settings.schema.ts`, `src/engine/InputManager.ts`, `src/gameplay/PlayerController.ts`, `src/engine/GameEngine.ts`, `src/ui/components/SettingsPanel.tsx`, `src/tests/stage4SurvivabilityAndUx.test.ts`, `CHECKPOINT.md` | **FEATURE COMPLETE & VERIFIED** (`stage4SurvivabilityAndUx.test.ts`); **HARDWARE QA MATRIX DOCUMENTED** (Physical devices not attached in container) |
-| **`TRN-13`** | **Mission Lifecycle & Campaign Reliability** | **P0** | **Stage 4B** | `IMPROVE` | `src/engine/EngineLifecycle.ts`, `src/engine/GameEngine.ts`, `src/stores/missionSelectionStore.ts`, `src/ui/screens/CampaignScreen.tsx`, `src/ui/screens/Overlays.tsx`, `src/tests/stage4bCampaignAndProgression.test.ts` | **COMPLETE & VERIFIED** (`stage4bCampaignAndProgression.test.ts` + Playwright E2E) |
-| **`TRN-14`** | **Stage-Gated Objective Progression, Target-Bound Demolition & Three-Tier Tactical Guidance** | **P0 / P1** | **Stage 4B** | `IMPROVE` | `src/schemas/mission.schema.ts`, `src/schemas/events.schema.ts`, `src/schemas/settings.schema.ts`, `src/data/missions.ts`, `src/gameplay/MissionDirector.ts`, `src/gameplay/TacticalGuidanceSystem.ts`, `src/gameplay/CombatDamageResolver.ts`, `src/gameplay/ExplosiveManager.ts`, `src/gameplay/MissionCheckpoint.ts`, `src/engine/HudSnapshotPublisher.ts`, `src/ui/hud/GameHUD.tsx`, `src/ui/screens/HowToPlayModal.tsx`, `src/ui/components/SettingsPanel.tsx`, `src/tests/stage4bCampaignAndProgression.test.ts` | **COMPLETE & VERIFIED** (`stage4bCampaignAndProgression.test.ts` + Playwright E2E) |
-| **`TRN-15`** | **Vertical Tactical World, Oriented Slopes & Multi-Stop Cargo Lifts** | **P0** | **Stage 5A** | `IMPROVE` | `src/physics/OrientedSlope.ts`, `src/engine/physics/CollisionResponseSystem.ts`, `src/engine/physics/PhysicsWorld.ts`, `src/physics/CollisionWorld.ts`, `src/gameplay/CargoLiftManager.ts`, `src/world/VerticalStructuresBuilder.ts`, `src/world/MapBuilder.ts`, `src/tests/stage5VerticalPhysicsAndLifts.test.ts` | **COMPLETE & VERIFIED** (`stage5VerticalPhysicsAndLifts.test.ts` — 5/5 tests) |
-| **`TRN-16`** | **Hierarchical Hybrid Multi-Elevation Navigation & Dual-Buffer Worker IPC** | **P0** | **Stage 5A** | `IMPROVE` / `REFACTOR` | `src/navigation/AgentTraversalProfile.ts`, `src/workers/navigationCore.ts`, `src/workers/navigation.worker.ts`, `src/workers/WorkerBridge.ts`, `src/schemas/worker.schema.ts`, `src/tests/stage5MultiLayerNavAndCombat.test.ts` | **COMPLETE & VERIFIED** (`stage5MultiLayerNavAndCombat.test.ts` — 98.2% memory saved, `0.1027ms`/query) |
-| **`TRN-17`** | **3D Vertical Combat, Parapet Cover & Campaign Missions 1–5 Integration** | **P1** | **Stage 5A** | `IMPROVE` | `src/gameplay/EnemyManager.ts`, `src/gameplay/MissionCheckpoint.ts`, `src/data/missions.ts`, `src/engine/HudSnapshotPublisher.ts`, `src/engine/GameEngine.ts`, `src/ui/hud/GameHUD.tsx`, `src/tests/stage5MultiLayerNavAndCombat.test.ts` | **COMPLETE & VERIFIED** (`stage5MultiLayerNavAndCombat.test.ts` + live WebGL HUD/Missions 1–5 QA) |
-| **`TRN-18`** | **Five Mission World Transformations & Structure Reconciliation** | **P0** | **Stage 5B** | `IMPROVE` | `src/world/VisualBible.ts`, `src/world/StructureReconciliationRegistry.ts`, `src/world/MapBuilder.ts`, `src/world/VerticalStructuresBuilder.ts`, `src/tests/stage5bVisualAndAssetPipeline.test.ts` | **COMPLETE & VERIFIED** (`+9.0m` watchtower height & collision parity preserved) |
-| **`TRN-19`** | **First-Person Operator Arm IK, Interruptible Animation Graph, 9 ViewModels, 7 Factions & 4 Vehicle Rigs** | **P0** | **Stage 5B** | `IMPROVE` | `src/gameplay/OperatorArmRig.ts`, `src/gameplay/FirstPersonAnimationGraph.ts`, `src/gameplay/WeaponViewModels.ts`, `src/world/rigs/EnemyRigBuilder.ts`, `src/world/rigs/VehicleRigBuilder.ts`, `src/tests/stage5bVisualAndAssetPipeline.test.ts` | **COMPLETE & VERIFIED** (`slideRestZ === -0.14` preserved) |
-| **`TRN-20`** | **Atmospheric GLSL SkyDome, `TacticalLightBudgetManager` & 60/90/120 Hz Refresh Calibration** | **P1** | **Stage 5B** | `IMPROVE` | `src/world/LightingRig.ts`, `src/engine/RenderingBenchmarkSlice.ts`, `src/engine/Renderer.ts`, `src/engine/PerformanceGovernor.ts`, `src/engine/InputManager.ts`, `src/engine/GameEngine.ts`, `src/tests/stage5bVisualAndAssetPipeline.test.ts` | **COMPLETE & VERIFIED** (`camera.far >= 520` + pointer-lock warp & Frame 0 fixes) |
-| **`TRN-21`** | **Context-Adaptive Tactical HUD, `[TAB]` Tactical Overview & Radar Intelligence** | **P0** | **Stage 5B** | `IMPROVE` / `REFACTOR` | `src/ui/hud/GameHUD.tsx`, `src/ui/hud/WeaponSilhouette.tsx`, `src/engine/HudSnapshotPublisher.ts`, `src/gameplay/EnemyManager.ts`, `src/stores/uiStore.ts`, `e2e/responsive-and-gameplay.spec.ts` | **COMPLETE & VERIFIED** (Playwright Tests 7 & 8 + Mobile/Desktop zero-overlap) |
-| **`TRN-22`** | **Production Asset Pipeline, 5-Layer Domain Model & `AssetQualityGate`** | **P0** | **Stage 5B** | `IMPROVE` | `src/assets/AssetPipeline.ts`, `src/core/AssetManager.ts`, `src/tests/stage5bVisualAndAssetPipeline.test.ts` | **COMPLETE & VERIFIED** (`32` canonical assets validated cleanly) |
-| **`TRN-23`** | **Physics, Foot-Base Support, Anti-Tunneling Stair Side-Rails & Slope Descent (`SC-02`, `SC-03`)** | **P0** | **Stage 5C** | `IMPROVE` | `src/physics/OrientedSlope.ts`, `src/engine/physics/CollisionResponseSystem.ts`, `src/engine/physics/PhysicsWorld.ts`, `src/world/VerticalStructuresBuilder.ts`, `src/tests/stage5cPhysicsAiAndIntegrity.test.ts` | **COMPLETE & VERIFIED** (`0` rail escapes, zero roof-edge cantilevering) |
-| **`TRN-24`** | **AI Locomotion Gravity, 3D Separation, Animation Sync, Occluded Laser & 10-Scenario Stress Arena (`SC-02`, `SC-03`, `SC-07`)** | **P0** | **Stage 5C** | `IMPROVE` / `REFACTOR` | `src/gameplay/ai/EnemyLocomotionSolver.ts`, `src/gameplay/ai/EnemyAnimationSync.ts`, `src/gameplay/ai/EnemyTelemetryMapper.ts`, `src/gameplay/ai/AiStressArena.ts`, `src/gameplay/EnemyManager.ts` | **COMPLETE & VERIFIED** (`10/10` stress arena invariants passed) |
-| **`TRN-25`** | **Whole-Game Gameplay State Integrity (Weapons, Reload Cancellation, Vehicles, Lifts, Checkpoints)** | **P1** | **Stage 5C** | `IMPROVE` | `src/gameplay/WeaponSystem.ts`, `src/gameplay/VehicleManager.ts`, `src/gameplay/vehicle/VehicleKinematics.ts`, `src/gameplay/CargoLiftManager.ts` | **COMPLETE & VERIFIED** (`181/181` Vitest regression pass) |
-| **`TRN-26`** | **God-File Elimination & LLD Modularization (`SC-09`)** | **P1** | **Stage 5C** | `REFACTOR` | `src/gameplay/EnemyManager.ts`, `src/world/MapBuilder.ts`, `src/world/builders/WorldPropsAndLandmarks.ts`, `src/ui/hud/GameHUD.tsx`, `src/ui/hud/TacticalMiniMap.tsx`, `src/ui/hud/TacticalOverlays.tsx`, `src/gameplay/VehicleManager.ts`, `src/gameplay/vehicle/VehicleKinematics.ts` | **COMPLETE & VERIFIED** (`4` god-files decomposed cleanly) |
-| **`TRN-27`** | **Visual, VFX Pool & World Landmark Integrity (`SC-04`, `SC-05`)** | **P0** | **Stage 5C** | `IMPROVE` | `src/effects/VFXPool.ts`, `src/world/builders/WorldPropsAndLandmarks.ts`, `src/tests/stage5cPhysicsAiAndIntegrity.test.ts` | **COMPLETE & VERIFIED** (Verified via live M1 screenshots) |
-| **`TRN-28`** | **HUD, Camera Stair-Step Damping, Audio & Zero Backdrop-Filter Audit (`SC-10`)** | **P1** | **Stage 5C** | `IMPROVE` | `src/gameplay/PlayerController.ts`, `src/ui/hud/GameHUD.tsx`, `src/ui/hud/TacticalOverlays.tsx` | **COMPLETE & VERIFIED** (`hasBackdropOverCanvas: false` verified live) |
-| **`TRN-29`** | **Memory/Resource Leak Elimination, Diagnostic Deduplication & Software-GL Pacing (`SC-01`, `SC-06`, `SC-08`)** | **P0** | **Stage 5C** | `IMPROVE` | `src/engine/GameEngine.ts`, `src/gameplay/HealthPickupManager.ts`, `src/gameplay/diagnostics/DiagnosticRulesEngine.ts`, `src/engine/Renderer.ts`, `src/engine/GameLoop.ts`, `src/ui/debug/CombatDebugOverlay.tsx` | **COMPLETE & VERIFIED** (`0` mission leaks across all 6 scopes, live `0 WARN`) |
+### 2. Persistence Hardening & Defensive Quarantine (`PERSIST-01`, `PERSIST-02`)
+- Extended `sanitizeAndQuarantine()` in `src/storage/migrations/saveMigrationPipeline.ts`:
+  - Upgrades: clamped all weapon upgrade levels strictly `0..5`. Unknown weapon upgrade keys quarantined.
+  - Active Loadout: validated against `MissionLoadoutConfigSchema`; malformed configs quarantined with fallback.
+  - Presets: validated against `NamedLoadoutPresetSchema`; invalid presets quarantined with fallback.
+  - Saved Builds: validated against `SavedWeaponBuildSchema`; capped at 30 items.
+  - Campaign Ledger: validated against `CampaignLedgerSchema`; events capped at 200 items.
+  - Squad Roster: validated against `SquadOperatorRecordSchema`; invalid operators quarantined, minimum 5 core operators preserved.
+  - Customization: validated against `OperatorCustomizationSchema` with clean default fallback.
+  - Archive Bound: capped `unknownArchiveFields` keys to 64 to prevent unbounded payload expansion.
+- Debounce Buffer Race Fix: overhauled `src/storage/SettingsDraftBuffer.ts` to accumulate partial category patches and merge them onto `SettingsManager.getCachedOrLoad()` at flush time. Preserved synchronous audio changes from trailing draft overwrites.
+- Synchronous UI Flush: added `defaultSettingsDraftBuffer.flushNow()` to `SettingsPanel.tsx:handleApplyAndSave()`.
+- Benchmark Size Limit: enforced 64 KB maximum payload limit on `SaveManager.saveBenchmarkSnapshot()`.
 
----
+### 3. Ambient Test Shim Removal (`ARCH-02`) & Rule G Fitness Gate
+- Deleted 4 global static backdoors in `src/gameplay/`:
+  - `WeaponSystem.defaultProgressionPort`
+  - `CombatFeedbackDirector.defaultSettingsQuery`
+  - `CombatFeedbackDirector.defaultOnHitTrigger`
+  - `TacticalGuidanceSystem.defaultDismissalQuery`
+- Removed all static assignments from `src/tests/setup.ts`.
+- Wired ports explicitly in production host (`GameEngine.ts`) and tests (`auditGapClosureVerification.test.ts`, `stage4bCampaignAndProgression.test.ts`, `tacticalCombatAndEngineMilestone.test.ts`).
+- Added **Rule G** to `architectureFitness.test.ts`: strictly prohibits `static default*` fields across `src/gameplay/**`.
 
-## E. Verification Layers & Scope Distinction
+### 4. Store Isolation & Cycle Elimination
+- Removed module-level `settingsStore.subscribe(...)` listeners from `src/stores/uiStore.ts`.
+- Wired explicit `uiStore.getState().syncDevModePolicy()` call to `SettingsPanel.tsx` master developer toggle.
 
-1. **Automated Unit & Integration Tests (Verified):**
-   - `npx vitest run` → **25 test files passed, 181 tests passed (0 failed)**.
-   - `npx tsc --noEmit` → **0 errors**.
-   - `npm run build` (`compile_applet`) + `lint_applet` → **clean production bundle (`1.70s`, `2,014` modules)**.
-2. **Automated Browser Verification & Visual Inspection (Verified in Headless Chromium):**
-   - `npx playwright test e2e/responsive-and-gameplay.spec.ts` → **8 / 8 passed** using SwiftShader WebGL in `chrome-headless-shell`.
-   - Live Mission 1 CDP screenshots captured and visually verified at Desktop (`1280×720`) and Mobile Landscape (`844×390`) confirming `0 WARN`, zero `RESOURCE_LEAK_SUSPECTED`, grounded box-truss highway gantry, zero HUD overlaps, and `0` console/page errors.
-3. **Physical Hardware Verification (NOT Verified in Container):**
-   - No physical iOS or Android devices are attached in this container environment. Glass-to-photon touch latency, sustained thermal GPU throttling, real OS-level safe-area notches, non-PWA iOS Safari URL-bar dynamics, and audio-focus phone interruptions require physical device QA using the matrix below.
-
----
-
-## F. TRN-11 Physical-Device Verification Matrix (Pre-Distribution Release Gate)
-
-Execute on physical **iOS Safari (iPhone 13/14/15/16)**, **Android Chrome (Pixel / Galaxy S-Series)**, and **Instagram / Meta In-App WebView**:
-
-| # | Verification Area | Test Scenario & Pass Criteria | Automated Emulation Status | Physical Device Status |
-|---|---|---|---|---|
-| **1** | **Portrait-to-Landscape Orientation Gate** | Launch in portrait (`390×844`), verify orientation blocker overlay appears cleanly, rotate device to landscape (`844×390`), verify 3D canvas and HUD resize with zero clipping. | `VERIFIED` (Playwright Test 1) | `UNVERIFIED ON HARDWARE` |
-| **2** | **Safe-Area Notch & Home-Indicator Clearance** | Inspect left floating joystick, top compact telemetry bar, bottom weapon switch bar, and right action cluster in both landscape left/right orientations (`env(safe-area-inset-*)`). | `VERIFIED` (Playwright CSS/Bounds) | `UNVERIFIED ON HARDWARE` |
-| **3** | **First-Gesture Web Audio Unlock** | Tap `Deploy` / `Start Mission` on iOS Safari with hardware ringer on and off; confirm `AudioContext` transitions to `running` on the first tap and gunshots/Foley play immediately. | `VERIFIED` (`AudioManager` unit tests) | `UNVERIFIED ON HARDWARE` |
-| **4** | **3-Finger Claw Multitouch & Edge-Swipe Recovery** | Hold Left Fire + drag Left Joystick + sweep Right-thumb 360° look + tap ADS/Vault simultaneously; trigger an OS edge-swipe and confirm `TouchEvent` deduplication prevents stuck movement. | `VERIFIED` (`mobileTouchAndInput.test.tsx`) | `UNVERIFIED ON HARDWARE` |
-| **5** | **TRN-11 Rotational Friction Aim Assist** | Toggle `Mobile Aim Assist` ON/OFF and adjust `Mobile Aim Assist Strength` (`10%–75%`) in Settings → Controls; sweep touch reticle across visible enemies at `15m–45m` and verify smooth slowdown without camera snapping or pull through walls. | `VERIFIED` (`stage4SurvivabilityAndUx.test.ts`) | `UNVERIFIED ON HARDWARE` |
-| **6** | **Vehicle Driving HUD & Suspension Comfort** | Drive Jeep/APC across terrain slopes in `Chase` and `Driver FPV` modes; verify steering/brake-reverse responsiveness and horizon-stabilized FPV comfort. | `VERIFIED` (`stage2And3Batch.test.ts`) | `UNVERIFIED ON HARDWARE` |
-| **7** | **Sustained 10-Minute Thermal & Frame Pacing** | Play Missions 1, 3, and 5 continuously for 10+ minutes; verify `PerformanceGovernor` maintains playable FPS without WebGL context loss or thermal stalls. | `PARTIALLY VERIFIED` (Headless benchmark) | `UNVERIFIED ON HARDWARE` |
-| **8** | **Backgrounding, Lock-Screen & Call Interruption** | Lock screen or switch apps mid-firefight; verify `AudioManager` silences immediately, game auto-pauses, and audio/touch state resumes cleanly on return. | `VERIFIED` (`lifecycle.test.ts`) | `UNVERIFIED ON HARDWARE` |
+### 5. WebGL Context Loss, Audio & Worker Reliability
+- Context Loss:
+  - Added `!gl.isContextLost()` guard and `try/catch` around `gl.clientWaitSync` in `GameLoop.ts`.
+  - Re-queried `gpuTimerExt` on `webglcontextrestored` and exposed `isContextLost()` in `Renderer.ts`.
+  - Disposed and nulled stale `light.shadow.map` in `ShadowCascadeController.ts:forceUpdateAllCascades()`.
+  - Added `markAllTexturesNeedsUpdate()` in `AssetManager.ts`.
+  - Guarded 3D render loops in `ArmoryWeaponStage3D.tsx` against lost context and re-rendered immediately on restore.
+- Audio Lifecycle:
+  - Removed `screen === 'playing'` guard around `audio.resume()` in `GameEngine.ts` visibility handlers so audio resumes cleanly across title/armory/campaign screens.
+  - Resolved buffer before `ensureVoiceSlot` in `AudioManager.ts` to prevent evicting active voices on missing sound assets.
+  - Added `!this.settings.muted` check before radio ducking in `AudioManager.ts:playOperatorRadioVoice()`.
+  - Converted recursive track retry in `MusicPlayerController.ts` into a bounded iterative loop.
+  - Added input validation and seamless fallback to synchronous synthesis on worker error in `MusicSynthWorkerClient.ts`.
+- Workers:
+  - Added buffer-size-bounded `safeCount` checks to `WorkerBridge.ts` and `navigation.worker.ts` preventing out-of-bounds reads.
+  - Implemented 3-strike watchdog timeout recovery in `WorkerBridge.ts`.
 
 ---
 
-## G. Stage 5A Implemented Vertical Architecture & Campaign Integration (`TRN-15`, `TRN-16`, `TRN-17`)
-
-1. **Multi-Orientation Analytical Slopes & Shaft-Clamped Lifts (`TRN-15`):** `OrientedSlopeRegion` (`src/physics/OrientedSlope.ts`) handles arbitrary compass orientations and ceiling headroom checks; `CargoLiftManager` (`src/gameplay/CargoLiftManager.ts`) orchestrates multi-floor platforms with an 8-state FSM, `1` player + `2` AI capacity, fixed-step carry, and checkpoint floor normalization.
-2. **Hierarchical Hybrid Multi-Elevation Navigation (`TRN-16`):** Preserves the `160×160` ground grid (`Surface 0`) while adding sparse elevated navigation surfaces linked by directional/bidirectional portals (`ramp`, `stair`, `cargo_lift`, `bridge`) inside `navigationCore.ts`, saving **`98.2%` memory** vs duplicate full `160×160` grids (`900 B` elevated vs `51,200 B`) at `0.1027 ms` average multi-surface query latency.
-3. **3D Vertical Combat & Missions 1–5 Rollout (`TRN-17`):** Multi-story buildings, exterior switchback stairs, watchtowers, elevated catwalks, cargo lifts, anatomical crouch/standing parapet cover checks, elevated enemy waves, and elevation HUD telemetry are deployed across all 5 missions (`Mission 1` through `Mission 5`) with `0` `ResourceManager` disposal leaks.
-
----
-
-## H. Stage 5B AAA Visual Experience, Asset Pipeline & Tactical HUD (`TRN-18`–`TRN-22`)
-
-1. **World Transformation & Structure Reconciliation (`TRN-18`):** `VisualBible.ts` establishes distinct art direction profiles across all 5 missions (`OP. IRON DAWN`, desert convoy, nightfall infiltration, jungle canopy extract, molten foundry finale), while `StructureReconciliationRegistry.ts` binds every decorative facade strictly to authoritative Stage 5A collision/navigation elevations (preserving `+9.0m` watchtowers).
-2. **First-Person Operator IK Rig, Weapons, Factions & Vehicles (`TRN-19`):** `OperatorArmRig.ts` (2-bone shoulder/elbow/wrist IK + 10 articulated fingers) pairs with `FirstPersonAnimationGraph.ts` (deterministic interruptible states + optic configs), all 9 weapon viewmodels (`slideRestZ === -0.14`), 7 enemy faction rigs (`EnemyRigBuilder.ts`), and 4 multi-part vehicle rigs (`VehicleRigBuilder.ts`).
-3. **Atmospheric Rendering, Lighting Budget & Camera Stability (`TRN-20`):** GLSL Rayleigh/Mie `skyDome` (`LightingRig.ts`) renders across all graphics presets (`camera.far >= 520` in `Renderer.ts`), governed by `TacticalLightBudgetManager` (`RenderingBenchmarkSlice.ts`), 60/90/120 Hz budget scaling (`PerformanceGovernor.ts`), immediate Frame 0 `syncCamera` alignment (`GameEngine.ts`), and Chromium pointer-lock cursor-warp spike rejection (`InputManager.ts`).
-4. **Context-Adaptive HUD & Radar Intelligence (`TRN-21`):** `GameHUD.tsx` + `WeaponSilhouette.tsx` provide compact desktop & mobile landscape HUDs with zero top-bar overlap, non-pausing `[TAB]` Tactical Overview (`uiStore.ts`), preserved `[N] TRIDENT-X`, and LOS/stale/elevation radar blips (`EnemyManager.ts`) without `backdrop-filter` over the active 3D scene.
-5. **Production Asset Pipeline (`TRN-22`):** `AssetPipeline.ts` implements the 5-layer domain model across `32` canonical assets with provenance/license metadata, content-addressed hashing, compression selection, and `AssetQualityGate.validateCatalog()` enforcement.
-
----
-
-## I. Stage 5C Stabilization, Screenshot Defect Elimination & Modularization (`TRN-23`–`TRN-29`)
-
-Full 14-section technical report published in `docs/STAGE-5C-ENGINEERING-REPORT.md`. All 10 screenshot-identified defects (`SC-01`–`SC-10`) were eliminated and verified across `181/181` Vitest tests, `8/8` Playwright E2E tests, and visually inspected live Desktop (`1280×720`) and Mobile Landscape (`844×390`) renders (`0 WARN`, `0` console errors, `0` mission resource leaks).
-
----
-
-## J. Stage 11 Codebase Purification, Dead-Code Elimination & Algorithmic Optimization
-
-Full cleanup inventory and benchmark progression published in `docs/STAGE-11-CLEANUP-CHECKLIST.md`. Executed in prioritized batches (`P0`–`P3`):
-1. **Dead Code, Test Harnesses & Orphaned Assets:** Deleted abandoned experimental modules (`AssetPipeline.ts`, `CharacterLocomotionIK.ts`, `commandShellMachine.ts`), dead UI/event files (`EventBus.ts`, `Dialog.tsx`, `OperationsPlanningPanel.tsx`), dead stubs (`isRapierInitialized()`, `setupMenuDiorama()`, `isPointOccluded()`, `Checkbox`/`TooltipProvider`, legacy allocating `get*` array duplicates), and ~1.8 MB of orphaned `public/assets/aistudio/*.png` files; relocated benchmark harnesses (`FrontierBenchmarkSuite.ts`, `AiStressArena.ts`, `PhysicsBenchmark.ts`) into `src/tests/harnesses/`.
-2. **Algorithmic Optimization (`ALG-01`–`ALG-10`):** Replaced `O(N²)` enemy separation with a flat 2D `EnemySeparationGrid` (shared with `ProjectileManager`), added squad-indexed Top-K `findTacticalCover`, unified `SpatialHash` with per-instance `SpatialEntry` `visitStamp` isolation, added a 2D slope spatial index in `PhysicsWorld`, replaced `SurfaceDecalManager` `splice(0,1)` with an `O(1)` ring buffer, keyed `BattlefieldIntelligenceBoard` relays in a `Map`, switched `NavigationSolver` `applyCellUpdates()` to lazy dirty-surface recomputation, and eliminated per-tick closures/vector clones across `GameEngine`, `FriendlySquadManager`, `VehicleManager`, and `BattlefieldVfxSystem`.
-3. **GPU Instancing & Canonical v2 Consolidation:** Converted `VFXPool`'s 248 particle/tracer `THREE.Mesh` objects into 7 `THREE.InstancedMesh` batches, added stale-tier pixel eviction in `AssetManager`, removed legacy v1 settings/save keys and dual writes (`SettingsManager` `patchAndSave` cache, strict `AtomicSaveEnvelope` in `SaveManager`), removed 6 duplicated `accessibility.*` shadow fields, and removed `TerrainSlopeRegion`.
-4. **Dependency & Build Purification:** Uninstalled 9 unused packages, moved 7 build/test packages to `devDependencies` (`34 → 19` runtime dependencies, `bun.lock` `-16` packages to `71,968 B`), and verified `38/38` Vitest suites (`284/284` tests) + `7/7` `stage11PurificationBenchmark` tests (`tsc --noEmit` = 0 errors, `vite build` in `1.96s`, `dist/` = `5.5M`, `dist/assets/` = `3.8M`). Interactive Playwright E2E WebGL QA was not re-executed during Stage 11 CLI purification.
-
----
-
-## K. Last Updated
-- **Timestamp:** 2026-11-22T09:34:00Z
-- **Author:** Stage 11 (Codebase Purification, Dead-Code Elimination, Algorithmic Optimization & Canonical v2 Storage Consolidation) Completed & Verified (Vitest + TypeScript + Vite Build)
-
-
+## Verification State
+- `bun run lint`: **PASS (0 errors)**
+- `bun run test:arch`: **PASS (7/7 rules in 520ms)**
+- `bun run test:physics`: **PASS (5/5 files, 36/36 tests in 10.49s)**
+- `bun run test:sim`: **PASS (11/11 files, 87/87 tests in 4.51s)**
+- `bun run test:lifecycle`: **PASS (5/5 files, 22/22 tests in 2.55s)**
+- `bun run test:ui`: **PASS (10/10 files, 61/61 tests in 7.67s)**
+- `bun run test`: **PASS (52/52 test files, 396/396 tests in 37.29s)**
+- `bun run build`: **PASS (Vite production bundle built in 1.12s)**

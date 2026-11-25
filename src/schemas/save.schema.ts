@@ -1,7 +1,4 @@
 import { z } from 'zod';
-import { DEFAULT_ROLE_LOADOUT_PRESETS } from '@/src/data/attachments';
-import { createDefaultCoreRoster } from '@/src/data/squadRoster';
-import { synthesizeLegacyCampaignLedger } from '@/src/gameplay/campaign/CampaignEventLedger';
 import {
   CampaignLedgerSchema,
   EquippedWeaponAttachmentsSchema,
@@ -11,18 +8,14 @@ import {
   SavedWeaponBuildSchema,
   SquadOperatorRecordSchema,
 } from './campaign.schema';
-import { DifficultySchema, GradeSchema } from './common.schema';
+import { DifficultySchema, GradeSchema, ReplayModifierIdSchema, ReplayModifierId } from './common.schema';
 import { WeaponIdSchema, WeaponUpgradeKeySchema } from './weapon.schema';
 
 export const WeaponUpgradeStateSchema = z.record(WeaponUpgradeKeySchema, z.number().int().min(0).max(5));
 export type WeaponUpgradeState = z.infer<typeof WeaponUpgradeStateSchema>;
 
-export const ReplayModifierIdSchema = z.enum([
-  'scarce_supply',
-  'precision_doctrine',
-  'high_lethality',
-  'iron_operator',
-]);
+export { ReplayModifierIdSchema };
+export type { ReplayModifierId };
 
 export const MissionRecordSchema = z.object({
   missionId: z.number().int().min(1).max(5),
@@ -68,7 +61,7 @@ export const ProgressionSaveSchema = z.object({
     timelineRevision: 1,
     shiftedDownstreamMissions: [],
   }),
-  squadRoster: z.array(SquadOperatorRecordSchema).default(() => createDefaultCoreRoster()),
+  squadRoster: z.array(SquadOperatorRecordSchema).default([]),
   activeMissionLoadout: MissionLoadoutConfigSchema.default({
     primaryWeapon: 'assault_rifle',
     secondaryWeapon: 'pistol',
@@ -77,22 +70,11 @@ export const ProgressionSaveSchema = z.object({
     squadIds: ['vanguard_2', 'bulwark_3', 'lifeline_6'],
     initialFormation: 'WEDGE',
   }),
-  loadoutPresets: z
-    .array(NamedLoadoutPresetSchema)
-    .default(() =>
-      DEFAULT_ROLE_LOADOUT_PRESETS.map((p) => ({
-        ...p,
-        config: {
-          ...p.config,
-          squadIds: [...p.config.squadIds],
-          initialFormation: p.config.initialFormation ?? 'WEDGE',
-        },
-      }))
-    ),
+  loadoutPresets: z.array(NamedLoadoutPresetSchema).default([]),
   unlockedAttachments: z.array(z.string()).default([]),
   weaponAttachments: z.record(z.string(), EquippedWeaponAttachmentsSchema).default({}),
-  savedWeaponBuilds: z.array(SavedWeaponBuildSchema).default([]),
-  creditedOperationRunIds: z.array(z.string()).default([]),
+  savedWeaponBuilds: z.array(SavedWeaponBuildSchema).max(30).default([]),
+  creditedOperationRunIds: z.array(z.string()).max(100).default([]),
   unlockedCosmetics: z
     .array(z.string())
     .default(['camo:obsidian_ops', 'helmet:standard_ops', 'patch:task_force_zero']),
@@ -102,6 +84,12 @@ export const ProgressionSaveSchema = z.object({
     patchId: 'task_force_zero',
   }),
   ironmanSquadEnabled: z.boolean().default(false),
+  unknownArchiveFields: z
+    .record(z.string(), z.unknown())
+    .refine((obj) => !obj || Object.keys(obj).length <= 64, {
+      message: 'unknownArchiveFields exceeds maximum of 64 entries',
+    })
+    .optional(),
   updatedAt: z.number().int().nonnegative().default(() => Date.now()),
 });
 export type ProgressionSave = z.infer<typeof ProgressionSaveSchema>;
@@ -125,54 +113,3 @@ export type CombatLogEntry = z.infer<typeof CombatLogEntrySchema>;
 
 export const DEFAULT_PROGRESSION_SAVE: ProgressionSave = ProgressionSaveSchema.parse({});
 
-function extractCompletedMissionIds(records: Record<string, MissionRecord>): number[] {
-  return Object.values(records)
-    .filter((r) => r.completed)
-    .map((r) => r.missionId)
-    .sort((a, b) => a - b);
-}
-
-function backfillStage7Fields(save: ProgressionSave): ProgressionSave {
-  const completedIds = extractCompletedMissionIds(save.missionRecords);
-  const needsLegacyLedger =
-    save.campaignLedger.events.length === 0 && completedIds.length > 0;
-  const roster =
-    save.squadRoster && save.squadRoster.length >= 5
-      ? save.squadRoster
-      : createDefaultCoreRoster();
-  const presets =
-    save.loadoutPresets && save.loadoutPresets.length > 0
-      ? save.loadoutPresets
-      : DEFAULT_ROLE_LOADOUT_PRESETS.map((p) => ({
-          ...p,
-          config: { ...p.config, squadIds: [...p.config.squadIds] },
-        }));
-
-  return {
-    ...save,
-    schemaRevision: Math.max(4, save.schemaRevision ?? 4),
-    campaignLedger: needsLegacyLedger
-      ? synthesizeLegacyCampaignLedger(completedIds)
-      : save.campaignLedger,
-    squadRoster: roster,
-    loadoutPresets: presets,
-  };
-}
-
-export function migrateProgressionSave(raw: unknown): {
-  save: ProgressionSave;
-  recoveredFromCorruption: boolean;
-} {
-  const v2 = ProgressionSaveSchema.safeParse(raw);
-  if (v2.success) {
-    return {
-      save: backfillStage7Fields(v2.data),
-      recoveredFromCorruption: false,
-    };
-  }
-
-  return {
-    save: ProgressionSaveSchema.parse({}),
-    recoveredFromCorruption: raw !== null && raw !== undefined,
-  };
-}

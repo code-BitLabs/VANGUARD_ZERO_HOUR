@@ -4,16 +4,19 @@ import {
   resolveDeployableFireteam,
   SQUAD_ARCHETYPE_FLYWEIGHTS,
 } from '@/src/data/squadRoster';
-import type { CharacterMoveResult } from '@/src/engine/physics/PhysicsTypes';
-import { PHYSICS_MASKS } from '@/src/engine/physics/PhysicsLayers';
+import type { CharacterMoveResult } from '@/src/physics/contracts/PhysicsTypes';
+import { PHYSICS_MASKS } from '@/src/physics/contracts/PhysicsLayers';
 import {
-  EnemyLocomotionUnit,
+  BipedLocomotionUnit,
   stepEnemyLocomotion,
 } from '@/src/gameplay/ai/EnemyLocomotionSolver';
 import { CollisionWorld, RayHit } from '@/src/physics/CollisionWorld';
-import { SquadOperatorRecord, SquadRoleId } from '@/src/schemas/campaign.schema';
+import {
+  SquadOperatorMissionReport,
+  SquadOperatorRecord,
+  SquadRoleId,
+} from '@/src/schemas/campaign.schema';
 import { Difficulty } from '@/src/schemas/common.schema';
-import { SquadOperatorMissionReport } from '@/src/stores/progressionStore';
 import {
   FriendlyOperatorRig,
   FriendlySquadVisualPalette,
@@ -134,7 +137,7 @@ export interface SquadFrameOutput {
   telemetryEvents: SquadTelemetryEventBatch;
 }
 
-export interface FriendlyOperatorRuntime extends EnemyLocomotionUnit {
+export interface FriendlyOperatorRuntime extends BipedLocomotionUnit {
   record: SquadOperatorRecord;
   isReserve: boolean;
   role: SquadRoleId;

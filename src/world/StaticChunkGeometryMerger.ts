@@ -121,7 +121,7 @@ export function mergeStaticChunkGeometry(
             ? solo.geometry.index.count / 3
             : solo.geometry.getAttribute('position').count / 3;
           if (triCount > MIN_BVH_TRIANGLES) {
-            collisionWorld.physicsWorld.registerBvhMesh(solo);
+            collisionWorld.registerBvhMesh(solo);
             chunkBvhsRegistered++;
           }
         }
@@ -192,7 +192,7 @@ export function mergeStaticChunkGeometry(
 
       const triCount = mergedGeo.getAttribute('position').count / 3;
       if (bucket.anyBvhCandidate && triCount > MIN_BVH_TRIANGLES) {
-        collisionWorld.physicsWorld.registerBvhMesh(mergedMesh);
+        collisionWorld.registerBvhMesh(mergedMesh);
         chunkBvhsRegistered++;
       }
     }

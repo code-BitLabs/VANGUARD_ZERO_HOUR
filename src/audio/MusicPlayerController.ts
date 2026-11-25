@@ -228,57 +228,70 @@ export class MusicPlayerController {
     this.isPlaying = true;
     this.isPausedByLifecycle = false;
 
-    const track = this.getCurrentTrack();
-    if (!this.ctx || !this.duckGainNode) {
-      // Headless / pre-unlock state: remember playing intent and advance deterministically in tick()
+    let attempts = 0;
+    const maxAttempts = Math.max(1, this.tracks.length);
+
+    while (attempts < maxAttempts) {
+      attempts++;
+      const track = this.getCurrentTrack();
+      if (!this.ctx || !this.duckGainNode) {
+        // Headless / pre-unlock state: remember playing intent and advance deterministically in tick()
+        this.emit();
+        return true;
+      }
+
+      if (this.ctx.state === 'suspended') {
+        try {
+          await this.ctx.resume();
+        } catch {
+          // Browser autoplay policy may hold context suspended until user gesture
+        }
+      }
+      if (epoch !== this.playbackEpoch) return false;
+
+      const buffer = await this.loadBufferForTrack(track);
+      if (epoch !== this.playbackEpoch) return false;
+
+      if (!buffer) {
+        this.errorTrackIds.add(track.id);
+        this.lastError = `Track unavailable: ${track.title}`;
+        const fallback = this.findNextPlayableTrackId(track.id);
+        if (fallback && fallback !== track.id) {
+          this.currentTrackId = fallback;
+          this.currentTimeSec = 0;
+          this.persistPreferences();
+          this.emit();
+          continue;
+        }
+        this.isPlaying = false;
+        this.emit();
+        return false;
+      }
+
+      this.errorTrackIds.delete(track.id);
+      this.lastError = null;
+      this.startBufferSource(buffer, epoch);
       this.emit();
       return true;
     }
 
-    if (this.ctx.state === 'suspended') {
-      try {
-        await this.ctx.resume();
-      } catch {
-        // Browser autoplay policy may hold context suspended until user gesture
-      }
-    }
-    if (epoch !== this.playbackEpoch) return false;
-
-    const buffer = await this.loadBufferForTrack(track);
-    if (epoch !== this.playbackEpoch) return false;
-
-    if (!buffer) {
-      this.errorTrackIds.add(track.id);
-      this.lastError = `Track unavailable: ${track.title}`;
-      const fallback = this.findNextPlayableTrackId(track.id);
-      if (fallback && fallback !== track.id) {
-        this.currentTrackId = fallback;
-        this.currentTimeSec = 0;
-        this.persistPreferences();
-        this.emit();
-        return this.play({ resetToStart: true });
-      }
-      this.isPlaying = false;
-      this.emit();
-      return false;
-    }
-
-    this.errorTrackIds.delete(track.id);
-    this.lastError = null;
-    this.startBufferSource(buffer, epoch);
+    this.isPlaying = false;
     this.emit();
-    return true;
+    return false;
   }
 
   private async loadBufferForTrack(track: MusicTrackMetadata): Promise<AudioBuffer | null> {
     if (!this.ctx) return null;
+    const epoch = this.playbackEpoch;
     const cached = this.bufferLruCache.get(track.id);
     if (cached) {
       // Refresh LRU recency so recon <-> combat mood switches are 0ms
       this.bufferLruCache.delete(track.id);
       this.bufferLruCache.set(track.id, cached);
-      this.activeBufferTrackId = track.id;
-      this.activeBuffer = cached;
+      if (this.playbackEpoch === epoch) {
+        this.activeBufferTrackId = track.id;
+        this.activeBuffer = cached;
+      }
       return cached;
     }
 
@@ -309,14 +322,20 @@ export class MusicPlayerController {
           break;
         }
       }
-      this.activeBufferTrackId = track.id;
-      this.activeBuffer = buf;
+      if (this.playbackEpoch === epoch) {
+        this.activeBufferTrackId = track.id;
+        this.activeBuffer = buf;
+      }
       return buf;
     } catch (err) {
-      this.lastError = err instanceof Error ? err.message : 'Failed to load audio track';
+      if (this.playbackEpoch === epoch) {
+        this.lastError = err instanceof Error ? err.message : 'Failed to load audio track';
+      }
       return null;
     } finally {
-      this.isLoading = false;
+      if (this.playbackEpoch === epoch) {
+        this.isLoading = false;
+      }
     }
   }
 
@@ -457,8 +476,8 @@ export class MusicPlayerController {
     if (opts?.fromUser) {
       this.userEnabled = true;
       this.userTrackLocked = true;
+      this.persistPreferences();
     }
-    this.persistPreferences();
     this.emit();
 
     if (opts?.autoPlay ?? wasPlaying) {

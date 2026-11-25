@@ -9,7 +9,7 @@ import { WorkerJobRequestSchema, WorkerJobResponseSchema } from '@/src/schemas/w
 import {
   ElevatedNavSurfaceInput,
   NAV_GRID_DEFAULTS,
-  NavPortalInput,
+  NavigationSolver,
   TRAVERSAL_FLAGS,
 } from './navigationCore';
 
@@ -48,18 +48,12 @@ export interface PathWaypoint3D {
   targetFloorIndex: number;
 }
 
-export interface ElevatedNavSurfaceDescriptor {
-  surfaceId: number;
-  name: string;
-  minX: number;
-  maxX: number;
-  minZ: number;
-  maxZ: number;
-  elevationY: number;
-  cellSize?: number;
-  /** Optional explicit perimeter check: cells outside walkable slab are blocked */
-  walkableBounds?: Array<{ minX: number; maxX: number; minZ: number; maxZ: number }>;
-}
+import {
+  ElevatedNavSurfaceDescriptor,
+  NavPortalInput,
+} from '@/src/navigation/NavContracts';
+
+export type { ElevatedNavSurfaceDescriptor, NavPortalInput };
 
 const NAV_OBSTACLE_MASK =
   COLLISION_LAYER.WORLD |
@@ -131,6 +125,8 @@ export class WorkerBridge {
   private portalMetaById = new Map<number, NavPortalInput>();
   private portalIdByKey = new Map<string, number>();
   private elevatedDescriptors: ElevatedNavSurfaceDescriptor[] = [];
+  private synchronousMode = false;
+  private syncSolver: NavigationSolver | null = null;
 
   private pendingResolvers = new Map<
     number,
@@ -143,6 +139,7 @@ export class WorkerBridge {
     }
   >();
   private healthy = true;
+  private consecutiveTimeouts = 0;
   private workerRecoveryAttempts = 0;
   private static readonly MAX_RECOVERY_ATTEMPTS = 2;
   private static readonly MAX_PENDING_JOBS = 64;
@@ -159,7 +156,33 @@ export class WorkerBridge {
     this.initWorker();
   }
 
+  /**
+   * Enables or disables synchronous execution via NavigationSolver.
+   * In synchronous mode, path queries bypass Web Workers for deterministic headless replay tests.
+   */
+  public setSynchronousMode(enabled: boolean): void {
+    this.synchronousMode = enabled;
+    if (enabled && !this.syncSolver) {
+      this.syncSolver = new NavigationSolver();
+    }
+  }
+
+  public isSynchronousMode(): boolean {
+    return this.synchronousMode;
+  }
+
   private initWorker(): void {
+    if (this.worker) {
+      try {
+        this.worker.terminate();
+      } catch {
+        // ignore
+      }
+      this.worker = null;
+    }
+    const workerKey = `nav_worker_${this.scope}`;
+    this.resourceManager.release(workerKey);
+
     if (typeof Worker === 'undefined') {
       this.healthy = false;
       return;
@@ -179,7 +202,7 @@ export class WorkerBridge {
       };
       this.worker = worker;
       this.healthy = true;
-      this.resourceManager.registerWorker(worker, this.scope, `nav_worker_${this.scope}`);
+      this.resourceManager.registerWorker(worker, this.scope, workerKey);
     } catch {
       this.healthy = false;
     }
@@ -202,7 +225,6 @@ export class WorkerBridge {
     this.elevatedDescriptors = [];
     this.portalMetaById.clear();
     this.portalIdByKey.clear();
-    if (!this.worker || !this.healthy) return;
 
     const gridWidth = NAV_GRID_DEFAULTS.width;
     const gridHeight = NAV_GRID_DEFAULTS.height;
@@ -220,6 +242,13 @@ export class WorkerBridge {
         }
       }
     }
+
+    if (this.synchronousMode) {
+      if (!this.syncSolver) this.syncSolver = new NavigationSolver();
+      this.syncSolver.initGrid(gridWidth, gridHeight, cellSize, originX, originZ, blocked);
+    }
+
+    if (!this.worker || !this.healthy) return;
 
     const header = WorkerJobRequestSchema.parse({
       jobId: this.nextJobId++,
@@ -255,10 +284,9 @@ export class WorkerBridge {
       this.portalIdByKey.set(p.portalKey, p.portalId);
     }
 
-    if (!this.worker || !this.healthy) {
+    if (!this.synchronousMode && (!this.worker || !this.healthy)) {
       if (!this.tryRecoverWorker()) return;
     }
-    if (!this.worker || !this.healthy) return;
 
     const gridWidth = NAV_GRID_DEFAULTS.width;
     const gridHeight = NAV_GRID_DEFAULTS.height;
@@ -307,6 +335,7 @@ export class WorkerBridge {
 
     const transferables: Transferable[] = [blocked.buffer];
     const wireSurfaces: Array<Omit<ElevatedNavSurfaceInput, 'blocked'> & { blockedBuffer: ArrayBuffer }> = [];
+    const syncSurfaces: ElevatedNavSurfaceInput[] = [];
 
     for (let i = 0; i < elevatedDescriptors.length; i++) {
       const d = elevatedDescriptors[i];
@@ -368,7 +397,41 @@ export class WorkerBridge {
         maxY: d.elevationY + 2.0,
         blockedBuffer: sBlocked.buffer,
       });
+
+      if (this.synchronousMode) {
+        syncSurfaces.push({
+          surfaceId: d.surfaceId,
+          name: d.name,
+          width: sWidth,
+          height: sHeight,
+          cellSize: sCell,
+          originX: d.minX,
+          originZ: d.minZ,
+          elevationY: d.elevationY,
+          minY: d.elevationY - 0.6,
+          maxY: d.elevationY + 2.0,
+          blocked: sBlocked,
+        });
+      }
     }
+
+    if (this.synchronousMode) {
+      if (!this.syncSolver) this.syncSolver = new NavigationSolver();
+      this.syncSolver.initMultiSurfaceNavigation(
+        {
+          width: gridWidth,
+          height: gridHeight,
+          cellSize,
+          originX,
+          originZ,
+          blocked,
+        },
+        syncSurfaces,
+        portals
+      );
+    }
+
+    if (!this.worker || !this.healthy) return;
 
     const header = WorkerJobRequestSchema.parse({
       jobId: this.nextJobId++,
@@ -411,6 +474,10 @@ export class WorkerBridge {
       if (activeOccupants !== undefined) meta.activeOccupants = activeOccupants;
     }
 
+    if (this.synchronousMode && this.syncSolver) {
+      this.syncSolver.updatePortalState(portalId, enabled, dynamicWaitCost, activeOccupants);
+    }
+
     if (!this.worker || !this.healthy) return;
     const header = WorkerJobRequestSchema.parse({
       jobId: this.nextJobId++,
@@ -429,7 +496,7 @@ export class WorkerBridge {
    * updates during the current frame and flushed once via flushCollisionRegionUpdates().
    */
   scheduleCollisionRegionUpdate(minX: number, minZ: number, maxX: number, maxZ: number): void {
-    if (!this.worker || !this.healthy) return;
+    if (!this.synchronousMode && (!this.worker || !this.healthy)) return;
     if (!this.pendingRegionDirty) {
       this.pendingRegionDirty = true;
       this.pendingMinX = minX;
@@ -474,7 +541,7 @@ export class WorkerBridge {
     maxX: number,
     maxZ: number
   ): void {
-    if (!this.worker || !this.healthy) return;
+    if (!this.synchronousMode && (!this.worker || !this.healthy)) return;
 
     const gridWidth = NAV_GRID_DEFAULTS.width;
     const gridHeight = NAV_GRID_DEFAULTS.height;
@@ -494,37 +561,111 @@ export class WorkerBridge {
     const czMax = Math.max(0, Math.min(gridHeight - 1, Math.floor((maxZ - originZ) / cellSize)));
 
     const cellCount = (cxMax - cxMin + 1) * (czMax - czMin + 1);
-    if (cellCount <= 0) return;
+    if (cellCount > 0) {
+      const updates = new Uint16Array(cellCount * 2);
+      let ptr = 0;
+      for (let cz = czMin; cz <= czMax; cz++) {
+        const wz = originZ + (cz + 0.5) * cellSize;
+        for (let cx = cxMin; cx <= cxMax; cx++) {
+          const wx = originX + (cx + 0.5) * cellSize;
+          updates[ptr++] = cz * gridWidth + cx;
+          updates[ptr++] = isNavCellBlockedAtElevation(
+            spatialHash,
+            wx,
+            wz,
+            0,
+            this.cellQueryScratch,
+            this.groundHeightFn
+          );
+        }
+      }
 
-    const updates = new Uint16Array(cellCount * 2);
-    let ptr = 0;
-    for (let cz = czMin; cz <= czMax; cz++) {
-      const wz = originZ + (cz + 0.5) * cellSize;
-      for (let cx = cxMin; cx <= cxMax; cx++) {
-        const wx = originX + (cx + 0.5) * cellSize;
-        updates[ptr++] = cz * gridWidth + cx;
-        updates[ptr++] = isNavCellBlockedAtElevation(
-          spatialHash,
-          wx,
-          wz,
-          0,
-          this.cellQueryScratch,
-          this.groundHeightFn
-        );
+      if (this.synchronousMode && this.syncSolver) {
+        this.syncSolver.applyCellUpdates(updates, 0);
+      }
+
+      if (this.worker && this.healthy) {
+        const header = WorkerJobRequestSchema.parse({
+          jobId: this.nextJobId++,
+          jobVersion: this.currentVersion,
+          type: 'update_cells',
+        });
+
+        this.worker.postMessage({ ...header, cellUpdatesBuffer: updates.buffer }, [updates.buffer]);
       }
     }
 
-    const header = WorkerJobRequestSchema.parse({
-      jobId: this.nextJobId++,
-      jobVersion: this.currentVersion,
-      type: 'update_cells',
-    });
+    // LIFE-10: Synchronize any elevated navigation surfaces overlapping the modified region
+    if (this.elevatedDescriptors.length > 0) {
+      for (let i = 0; i < this.elevatedDescriptors.length; i++) {
+        const d = this.elevatedDescriptors[i];
+        if (maxX < d.minX || minX > d.maxX || maxZ < d.minZ || minZ > d.maxZ) {
+          continue;
+        }
 
-    this.worker.postMessage({ ...header, cellUpdatesBuffer: updates.buffer }, [updates.buffer]);
+        const sCell = Math.max(0.75, d.cellSize ?? 1.25);
+        const sWidth = Math.max(2, Math.ceil((d.maxX - d.minX) / sCell));
+        const sHeight = Math.max(2, Math.ceil((d.maxZ - d.minZ) / sCell));
+
+        const sCxMin = Math.max(0, Math.min(sWidth - 1, Math.floor((minX - d.minX) / sCell)));
+        const sCxMax = Math.max(0, Math.min(sWidth - 1, Math.floor((maxX - d.minX) / sCell)));
+        const sCzMin = Math.max(0, Math.min(sHeight - 1, Math.floor((minZ - d.minZ) / sCell)));
+        const sCzMax = Math.max(0, Math.min(sHeight - 1, Math.floor((maxZ - d.minZ) / sCell)));
+        const sCellCount = (sCxMax - sCxMin + 1) * (sCzMax - sCzMin + 1);
+        if (sCellCount <= 0) continue;
+
+        const sUpdates = new Uint16Array(sCellCount * 2);
+        let sPtr = 0;
+        for (let cz = sCzMin; cz <= sCzMax; cz++) {
+          const wz = d.minZ + (cz + 0.5) * sCell;
+          for (let cx = sCxMin; cx <= sCxMax; cx++) {
+            const wx = d.minX + (cx + 0.5) * sCell;
+            sUpdates[sPtr++] = cz * sWidth + cx;
+            sUpdates[sPtr++] = isNavCellBlockedAtElevation(
+              spatialHash,
+              wx,
+              wz,
+              d.elevationY,
+              this.cellQueryScratch,
+              undefined,
+              d.walkableBounds
+            );
+          }
+        }
+
+        if (this.synchronousMode && this.syncSolver) {
+          this.syncSolver.applyCellUpdates(sUpdates, d.surfaceId);
+        }
+
+        if (this.worker && this.healthy) {
+          const sHeader = WorkerJobRequestSchema.parse({
+            jobId: this.nextJobId++,
+            jobVersion: this.currentVersion,
+            type: 'update_surface_cells',
+            surfaceId: d.surfaceId,
+          });
+
+          this.worker.postMessage({ ...sHeader, cellUpdatesBuffer: sUpdates.buffer }, [sUpdates.buffer]);
+        }
+      }
+    }
   }
 
   requestPaths(queries: PathQuery[]): Promise<PathWaypoint[] | null> {
-    if (!this.worker || !this.healthy || queries.length === 0) {
+    if (queries.length === 0) {
+      return Promise.resolve(null);
+    }
+
+    if (this.synchronousMode && this.syncSolver) {
+      const out: PathWaypoint[] = [];
+      for (let i = 0; i < queries.length; i++) {
+        this.syncSolver.computeNextWaypoint(queries[i].sx, queries[i].sz, queries[i].tx, queries[i].tz);
+        out.push({ wx: this.syncSolver.outWaypoint[0], wz: this.syncSolver.outWaypoint[1] });
+      }
+      return Promise.resolve(out);
+    }
+
+    if (!this.worker || !this.healthy) {
       return Promise.resolve(null);
     }
     if (this.pendingResolvers.size >= WorkerBridge.MAX_PENDING_JOBS) {
@@ -551,6 +692,10 @@ export class WorkerBridge {
       const timerId = window.setTimeout(() => {
         if (this.pendingResolvers.has(jobId)) {
           this.pendingResolvers.delete(jobId);
+          this.consecutiveTimeouts++;
+          if (this.consecutiveTimeouts >= 3) {
+            this.healthy = false;
+          }
           resolve(null);
         }
       }, 250);
@@ -568,7 +713,35 @@ export class WorkerBridge {
   }
 
   requestPaths3D(queries: PathQuery3D[]): Promise<PathWaypoint3D[] | null> {
-    if (!this.worker || !this.healthy || queries.length === 0) {
+    if (queries.length === 0) {
+      return Promise.resolve(null);
+    }
+
+    if (this.synchronousMode && this.syncSolver) {
+      const out: PathWaypoint3D[] = [];
+      for (let i = 0; i < queries.length; i++) {
+        const q = queries[i];
+        const profileCode = getAgentProfileCode(q.profileId ?? 'standard_infantry');
+        this.syncSolver.computeNextWaypoint3D(q.sx, q.sy, q.sz, q.tx, q.ty, q.tz, profileCode);
+        const portalId = this.syncSolver.outMeta3D[1];
+        const portal = portalId >= 0 ? this.portalMetaById.get(portalId) ?? null : null;
+        out.push({
+          wx: this.syncSolver.outWaypoint3D[0],
+          wy: this.syncSolver.outWaypoint3D[1],
+          wz: this.syncSolver.outWaypoint3D[2],
+          surfaceId: this.syncSolver.outMeta3D[0],
+          portalId,
+          portalKey: portal?.portalKey ?? null,
+          portalKind: portal?.kind ?? null,
+          liftId: portal?.liftId ?? null,
+          traversalFlags: this.syncSolver.outMeta3D[2] ?? TRAVERSAL_FLAGS.NONE,
+          targetFloorIndex: this.syncSolver.outMeta3D[3] ?? -1,
+        });
+      }
+      return Promise.resolve(out);
+    }
+
+    if (!this.worker || !this.healthy) {
       return Promise.resolve(null);
     }
     if (this.pendingResolvers.size >= WorkerBridge.MAX_PENDING_JOBS) {
@@ -601,6 +774,10 @@ export class WorkerBridge {
       const timerId = window.setTimeout(() => {
         if (this.pendingResolvers.has(jobId)) {
           this.pendingResolvers.delete(jobId);
+          this.consecutiveTimeouts++;
+          if (this.consecutiveTimeouts >= 3) {
+            this.healthy = false;
+          }
           resolve(null);
         }
       }, 250);
@@ -650,6 +827,7 @@ export class WorkerBridge {
     this.portalMetaById.clear();
     this.portalIdByKey.clear();
     this.elevatedDescriptors = [];
+    this.syncSolver = null;
     if (this.worker) {
       this.worker.terminate();
       this.worker = null;
@@ -691,10 +869,13 @@ export class WorkerBridge {
       raw.resultMetaBuffer &&
       raw.resultCount
     ) {
+      const maxCoords = Math.floor(raw.resultCoordsBuffer.byteLength / (3 * Float32Array.BYTES_PER_ELEMENT));
+      const maxMeta = Math.floor(raw.resultMetaBuffer.byteLength / (4 * Int32Array.BYTES_PER_ELEMENT));
+      const safeCount = Math.max(0, Math.min(raw.resultCount, maxCoords, maxMeta));
       const coords = new Float32Array(raw.resultCoordsBuffer);
       const meta = new Int32Array(raw.resultMetaBuffer);
       const out: PathWaypoint3D[] = [];
-      for (let i = 0; i < raw.resultCount; i++) {
+      for (let i = 0; i < safeCount; i++) {
         const portalId = meta[i * 4 + 1];
         const portal = portalId >= 0 ? this.portalMetaById.get(portalId) ?? null : null;
         out.push({
@@ -710,6 +891,7 @@ export class WorkerBridge {
           targetFloorIndex: meta[i * 4 + 3] ?? -1,
         });
       }
+      this.consecutiveTimeouts = 0;
       pending.resolve3d?.(out);
       return;
     }
@@ -720,11 +902,14 @@ export class WorkerBridge {
       raw.resultBuffer &&
       raw.resultCount
     ) {
+      const maxEntries = Math.floor(raw.resultBuffer.byteLength / (2 * Float32Array.BYTES_PER_ELEMENT));
+      const safeCount = Math.max(0, Math.min(raw.resultCount, maxEntries));
       const arr = new Float32Array(raw.resultBuffer);
       const out: PathWaypoint[] = [];
-      for (let i = 0; i < raw.resultCount; i++) {
+      for (let i = 0; i < safeCount; i++) {
         out.push({ wx: arr[i * 2], wz: arr[i * 2 + 1] });
       }
+      this.consecutiveTimeouts = 0;
       pending.resolve2d?.(out);
       return;
     }

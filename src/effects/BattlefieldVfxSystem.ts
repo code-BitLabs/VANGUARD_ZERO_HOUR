@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { ResourceManager } from '@/src/core/ResourceManager';
+import type { IResettable } from '@/src/core/contracts/IResettable';
 import { ImpactSurfaceMaterial } from './SurfaceDecalManager';
 
 export type BattlefieldVfxType =
@@ -95,7 +96,7 @@ function createSoftParticleTexture(kind: 'puff' | 'spark'): THREE.CanvasTexture 
  *   surface-material awareness, shared wind field, and indoor rain occlusion.
  * - Zero per-shot heap allocations; bounded densities driven by RenderingQualityDirector.
  */
-export class BattlefieldVfxSystem {
+export class BattlefieldVfxSystem implements IResettable {
   private readonly root = new THREE.Group();
   private readonly batches: Record<
     VfxBatchKind,
@@ -208,6 +209,15 @@ export class BattlefieldVfxSystem {
   public setDensityScales(particleScale: number, rainScale: number): void {
     this.densityScale = Math.max(0.2, Math.min(1.0, particleScale));
     this.rainDensityScale = Math.max(0.15, Math.min(1.0, rainScale));
+  }
+
+  public markTexturesNeedUpdate(): void {
+    for (const tex of this.textures) {
+      tex.needsUpdate = true;
+    }
+    for (const mat of this.materials) {
+      mat.needsUpdate = true;
+    }
   }
 
   public setEnvironmentWeather(
@@ -680,6 +690,10 @@ export class BattlefieldVfxSystem {
       batch.mesh.count = 0;
       batch.mesh.visible = false;
     }
+  }
+
+  public reset(): void {
+    this.clearAll();
   }
 
   public dispose(): void {

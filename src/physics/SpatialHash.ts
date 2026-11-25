@@ -137,8 +137,32 @@ export class SpatialHash {
     this.entries.delete(id);
   }
 
-  remove(box: SpatialAABB): void {
-    this.removeById(box.id);
+  remove(boxOrId: SpatialAABB | string): boolean {
+    const id = typeof boxOrId === 'string' ? boxOrId : boxOrId.id;
+    const entry = this.entries.get(id);
+    if (!entry) return false;
+    this.removeById(id);
+    return true;
+  }
+
+  getBox(id: string): SpatialAABB | undefined {
+    return this.entries.get(id)?.box;
+  }
+
+  registerStaticCollider(box: SpatialAABB): void {
+    this.insert(box);
+  }
+
+  updateCollider(box: SpatialAABB): void {
+    this.update(box);
+  }
+
+  removeCollider(boxOrId: SpatialAABB | string): boolean {
+    return this.remove(boxOrId);
+  }
+
+  getStaticCollider(id: string): SpatialAABB | undefined {
+    return this.getBox(id);
   }
 
   update(box: SpatialAABB): void {

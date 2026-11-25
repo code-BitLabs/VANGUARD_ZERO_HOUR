@@ -1,7 +1,7 @@
 import { createStore } from 'zustand/vanilla';
 import { useStore } from 'zustand';
 import { subscribeWithSelector } from 'zustand/middleware';
-import { isDeveloperModeActiveForSetting } from '@/src/config/devMode';
+import { isDeveloperModeActiveForSetting } from '@/src/data/devMode';
 import { settingsStore } from './settingsStore';
 
 export type ScreenState =
@@ -184,6 +184,9 @@ export const uiStore = createStore<UIStoreState>()(
     syncDevModePolicy: () => {
       if (!isDeveloperModeActive()) {
         set({ combatDebugOpen: false, diagnosticsOpen: false, debugSimPaused: false });
+      } else {
+        const wantOpen = settingsStore.getState().developer.combatDebugOverlay;
+        set({ combatDebugOpen: wantOpen });
       }
     },
     setContextLost: (contextLost) => set({ contextLost }),
@@ -191,45 +194,6 @@ export const uiStore = createStore<UIStoreState>()(
       set({ toast: { id: ++toastSeq, title, description, variant } }),
     clearToast: () => set({ toast: null }),
   }))
-);
-
-// Keep uiStore synchronized if settingsStore.developer debug flags change directly
-settingsStore.subscribe(
-  (s) => s.developer.combatDebugOverlay,
-  (combatDebugOverlay) => {
-    const allowed = isDeveloperModeActive();
-    const targetOpen = allowed ? combatDebugOverlay : false;
-    if (uiStore.getState().combatDebugOpen !== targetOpen) {
-      uiStore.setState(
-        targetOpen
-          ? { combatDebugOpen: true }
-          : { combatDebugOpen: false, debugSimPaused: false }
-      );
-    }
-  }
-);
-settingsStore.subscribe(
-  (s) => s.developer.combatDebugCollapsed,
-  (combatDebugCollapsed) => {
-    if (uiStore.getState().combatDebugCollapsed !== combatDebugCollapsed) {
-      uiStore.setState({ combatDebugCollapsed });
-    }
-  }
-);
-settingsStore.subscribe(
-  (s) => s.developer.devModeEnabled,
-  (devModeEnabled) => {
-    if (!isDeveloperModeActiveForSetting(devModeEnabled)) {
-      uiStore.setState({
-        combatDebugOpen: false,
-        diagnosticsOpen: false,
-        debugSimPaused: false,
-      });
-    } else {
-      const wantOpen = settingsStore.getState().developer.combatDebugOverlay;
-      uiStore.setState({ combatDebugOpen: wantOpen });
-    }
-  }
 );
 
 export function useUIStore<T>(selector: (state: UIStoreState) => T): T {

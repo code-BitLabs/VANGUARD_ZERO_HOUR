@@ -19,6 +19,14 @@ export type MissionGrade = z.infer<typeof GradeSchema>;
 export const ColorblindModeSchema = z.enum(['standard', 'deuteranopia', 'protanopia', 'tritanopia']);
 export type ColorblindMode = z.infer<typeof ColorblindModeSchema>;
 
+export const ReplayModifierIdSchema = z.enum([
+  'scarce_supply',
+  'precision_doctrine',
+  'high_lethality',
+  'iron_operator',
+]);
+export type ReplayModifierId = z.infer<typeof ReplayModifierIdSchema>;
+
 export const MapIdSchema = z.enum(['warzone_city', 'desert_base', 'jungle_zone', 'industrial_complex']);
 export type MapId = z.infer<typeof MapIdSchema>;
 

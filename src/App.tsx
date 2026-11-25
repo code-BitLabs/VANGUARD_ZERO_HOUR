@@ -1,52 +1,53 @@
 import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Smartphone } from 'lucide-react';
 import type { GameEngine } from '@/src/engine/GameEngine';
-import type { InputManager } from '@/src/engine/InputManager';
+import { EngineHostProvider } from '@/src/ui/app/EngineHostContext';
+import type { InputManager } from '@/src/engine/input/InputManager';
 import { DeploymentMode } from '@/src/schemas/campaign.schema';
 import { Difficulty } from '@/src/schemas/common.schema';
 import { WeaponId } from '@/src/schemas/weapon.schema';
 import { SquadCommandSource, SquadOrderType } from '@/src/gameplay/squad/SquadIntentRouter';
 import { missionSelectionStore, useMissionSelectionStore } from '@/src/stores/missionSelectionStore';
-import { isEnvDevModeAllowed } from '@/src/config/devMode';
+import { isEnvDevModeAllowed } from '@/src/data/devMode';
 import { progressionStore, useProgressionStore } from '@/src/stores/progressionStore';
 import { useSettingsStore } from '@/src/stores/settingsStore';
 import { uiStore, useUIStore } from '@/src/stores/uiStore';
-import { resolveTouchControlsVisible, useViewportMode } from '@/src/ui/hooks/useViewportMode';
-import { isFullscreenActive, requestAppFullscreen } from '@/src/utils/fullscreen';
+import { resolveTouchControlsVisible, useViewportMode } from '@/src/ui/app/useViewportMode';
+import { isFullscreenActive, requestAppFullscreen } from '@/src/ui/app/fullscreen';
 import { ErrorBoundary } from '@/src/ui/primitives/ErrorBoundary';
-import { ToastAndRecoveryLayer } from '@/src/ui/screens/ToastAndRecoveryLayer';
-import { TitleScreen } from '@/src/ui/screens/TitleScreen';
+import { ToastAndRecoveryLayer } from '@/src/ui/features/overlays/ToastAndRecoveryLayer';
+import { TitleScreen } from '@/src/ui/features/title/TitleScreen';
 
 const GameHUD = React.lazy(() =>
-  import('@/src/ui/hud/GameHUD').then((m) => ({ default: m.GameHUD }))
+  import('@/src/ui/features/hud/GameHUD').then((m) => ({ default: m.GameHUD }))
 );
 const MissionIntroOverlay = React.lazy(() =>
-  import('@/src/ui/components/MissionIntroOverlay').then((m) => ({ default: m.MissionIntroOverlay }))
+  import('@/src/ui/features/overlays/MissionIntroOverlay').then((m) => ({ default: m.MissionIntroOverlay }))
 );
 
 const LoadingOverlay = React.lazy(() =>
-  import('@/src/ui/screens/Overlays').then((m) => ({ default: m.LoadingOverlay }))
+  import('@/src/ui/features/overlays/Overlays').then((m) => ({ default: m.LoadingOverlay }))
 );
 const PauseOverlay = React.lazy(() =>
-  import('@/src/ui/screens/Overlays').then((m) => ({ default: m.PauseOverlay }))
+  import('@/src/ui/features/overlays/Overlays').then((m) => ({ default: m.PauseOverlay }))
 );
 const DebriefScreen = React.lazy(() =>
-  import('@/src/ui/screens/Overlays').then((m) => ({ default: m.DebriefScreen }))
+  import('@/src/ui/features/overlays/Overlays').then((m) => ({ default: m.DebriefScreen }))
 );
 const CombatDebugOverlay = React.lazy(() =>
-  import('@/src/ui/debug/CombatDebugOverlay').then((m) => ({ default: m.CombatDebugOverlay }))
+  import('@/src/ui/features/debug/CombatDebugOverlay').then((m) => ({ default: m.CombatDebugOverlay }))
 );
 const CampaignScreen = React.lazy(() =>
-  import('@/src/ui/screens/CampaignScreen').then((m) => ({ default: m.CampaignScreen }))
+  import('@/src/ui/features/campaign/CampaignScreen').then((m) => ({ default: m.CampaignScreen }))
 );
 const ArmoryScreen = React.lazy(() =>
-  import('@/src/ui/screens/ArmoryScreen').then((m) => ({ default: m.ArmoryScreen }))
+  import('@/src/ui/features/armory/ArmoryScreen').then((m) => ({ default: m.ArmoryScreen }))
 );
 const SettingsPanel = React.lazy(() =>
-  import('@/src/ui/components/SettingsPanel').then((m) => ({ default: m.SettingsPanel }))
+  import('@/src/ui/features/settings/SettingsPanel').then((m) => ({ default: m.SettingsPanel }))
 );
 const HowToPlayModal = React.lazy(() =>
-  import('@/src/ui/screens/HowToPlayModal').then((m) => ({ default: m.HowToPlayModal }))
+  import('@/src/ui/features/overlays/HowToPlayModal').then((m) => ({ default: m.HowToPlayModal }))
 );
 
 function MenuSuspenseFallback() {
@@ -61,6 +62,7 @@ export default function App() {
   const canvasContainerRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<GameEngine | null>(null);
   const [inputManager, setInputManager] = useState<InputManager | null>(null);
+  const [activeEngine, setActiveEngine] = useState<GameEngine | null>(null);
   const [engineError, setEngineError] = useState<string | null>(null);
 
   const screen = useUIStore((s) => s.screen);
@@ -110,6 +112,7 @@ export default function App() {
 
   const enginePromiseRef = useRef<Promise<GameEngine | null> | null>(null);
   const ensureEngineRef = useRef<(() => Promise<GameEngine | null>) | null>(null);
+  const deployTokenRef = useRef(0);
 
   useEffect(() => {
     const container = canvasContainerRef.current;
@@ -149,9 +152,11 @@ export default function App() {
           const engine = new EngineCtor(canvasContainerRef.current);
           mountedEngine = engine;
           engineRef.current = engine;
+          setActiveEngine(engine);
           setInputManager(engine.getInputManager());
           return engine;
         } catch (err) {
+          enginePromiseRef.current = null;
           if (!cancelled) {
             setEngineError(err instanceof Error ? err.message : 'WebGL initialization failed.');
           }
@@ -198,6 +203,7 @@ export default function App() {
       setInputManager(null);
       mountedEngine?.dispose();
       engineRef.current = null;
+      setActiveEngine(null);
       enginePromiseRef.current = null;
       ensureEngineRef.current = null;
     };
@@ -212,7 +218,7 @@ export default function App() {
 
   useEffect(() => {
     if (devModeActive && diagnosticsOpen) {
-      void import('@/src/ui/widgets/VanguardPerfPanel');
+      void import('@/src/ui/features/debug/VanguardPerfPanel');
     }
   }, [devModeActive, diagnosticsOpen]);
 
@@ -247,6 +253,7 @@ export default function App() {
       }
       const resolvedMode =
         mode ?? missionSelectionStore.getState().getDeploymentModeForMission(missionId);
+      const currentDeployToken = ++deployTokenRef.current;
       setDeploymentKey((k) => k + 1);
       if (engineRef.current) {
         void engineRef.current.startMission(missionId, diff, weaponId, resolvedMode);
@@ -256,7 +263,9 @@ export default function App() {
           : enginePromiseRef.current;
         if (loader) {
           void loader.then((eng) => {
-            if (eng) void eng.startMission(missionId, diff, weaponId, resolvedMode);
+            if (eng && deployTokenRef.current === currentDeployToken) {
+              void eng.startMission(missionId, diff, weaponId, resolvedMode);
+            }
           });
         }
       }
@@ -310,7 +319,8 @@ export default function App() {
 
   return (
     <ErrorBoundary>
-      <div className="relative w-full h-[100dvh] overflow-hidden bg-[#0B0E11] select-none">
+      <EngineHostProvider engine={activeEngine}>
+        <div className="relative w-full h-[100dvh] overflow-hidden bg-[#0B0E11] select-none">
           {/* Isolated WebGL Three.js Canvas Sibling */}
           <div
             ref={canvasContainerRef}
@@ -532,7 +542,8 @@ export default function App() {
               </div>
             </div>
           )}
-      </div>
+        </div>
+      </EngineHostProvider>
     </ErrorBoundary>
   );
 }

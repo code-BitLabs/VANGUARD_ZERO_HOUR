@@ -50,32 +50,9 @@ export interface ElevatedNavSurfaceInput {
   blocked: Uint8Array;
 }
 
-export interface NavPortalInput {
-  portalId: number;
-  portalKey: string;
-  kind: PortalKind;
-  liftId?: string;
-  fromSurfaceId: number;
-  toSurfaceId: number;
-  fromX: number;
-  fromY: number;
-  fromZ: number;
-  toX: number;
-  toY: number;
-  toZ: number;
-  fromFloorIndex: number;
-  toFloorIndex: number;
-  width: number;
-  clearanceHeight: number;
-  slopeDeg: number;
-  baseCost: number;
-  dynamicWaitCost: number;
-  allowedProfilesMask: number;
-  maxConcurrentOccupants: number;
-  activeOccupants: number;
-  enabled: boolean;
-  bidirectional: boolean;
-}
+import { NavPortalInput } from '@/src/navigation/NavContracts';
+
+export type { NavPortalInput };
 
 export interface NavSurfaceState extends NavGridState {
   surfaceId: number;

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { PbrMaterialLibrary, PbrMaterialProfileId } from '@/src/assets/PbrMaterialLibrary';
+import { PbrMaterialLibrary, PbrMaterialProfileId } from '@/src/core/resources/PbrMaterialLibrary';
 import { AcousticSpaceProfileId } from '@/src/audio/SpatialAcousticEngine';
 
 export interface MissionAtmosphereDirectives {

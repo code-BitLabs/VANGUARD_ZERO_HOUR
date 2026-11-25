@@ -1,14 +1,13 @@
 import * as THREE from 'three';
 import { AssetManager } from '@/src/core/AssetManager';
 import { ResourceManager, ResourceScope } from '@/src/core/ResourceManager';
-import { stripCsmMaterialPatches } from '@/src/engine/ShadowCascadeController';
-import { CargoLiftDefinition } from '@/src/gameplay/CargoLiftManager';
-import { SustainmentStationKind } from '@/src/gameplay/SustainmentEconomyManager';
+import { stripCsmMaterialPatches } from '@/src/core/materials/materialUtils';
+import { SustainmentStationKind } from '@/src/schemas/worldBlueprint.schema';
+import { CargoLiftDefinition } from '@/src/world/contracts/CargoLiftTypes';
 import { CollisionWorld } from '@/src/physics/CollisionWorld';
 import { COLLISION_LAYER } from '@/src/physics/SpatialHash';
 import { MapId } from '@/src/schemas/common.schema';
-import { ElevatedNavSurfaceDescriptor } from '@/src/workers/WorkerBridge';
-import { NavPortalInput } from '@/src/workers/navigationCore';
+import { ElevatedNavSurfaceDescriptor, NavPortalInput } from '@/src/navigation/NavContracts';
 import { createDestructibleCollider, DestructionSystem } from './DestructionSystem';
 import { globalStructureReconciliation } from './StructureReconciliationRegistry';
 import { mergeStaticChunkGeometry } from './StaticChunkGeometryMerger';

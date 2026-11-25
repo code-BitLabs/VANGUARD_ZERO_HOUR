@@ -34,6 +34,10 @@ export class SettingsManager {
     }
   }
 
+  static getCachedOrLoad(): SettingsBundle {
+    return this.cachedBundle ?? this.load();
+  }
+
   static save(bundle: SettingsBundle): boolean {
     const validated = SettingsBundleSchema.safeParse({ ...bundle, version: 2 });
     if (!validated.success) return false;

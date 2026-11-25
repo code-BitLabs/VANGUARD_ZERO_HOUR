@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { getAgentTraversalProfile } from '@/src/navigation/AgentTraversalProfile';
 import { CollisionWorld, RayHit } from '@/src/physics/CollisionWorld';
-import { SOLID_OBSTRUCTION_MASK } from '@/src/gameplay/BallisticSolver';
+import { SOLID_OBSTRUCTION_MASK } from '@/src/gameplay/combat/BallisticSolver';
 import { DifficultyCombatProfile } from '@/src/schemas/combat.schema';
 import { EnemyArchetype } from '@/src/schemas/enemy.schema';
-import type { EnemyUnit } from '@/src/gameplay/EnemyManager';
+import type { EnemyUnit } from './EnemyTypes';
 
 export interface CoverCandidateSlot {
   node: THREE.Vector3;

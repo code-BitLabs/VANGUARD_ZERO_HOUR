@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { ResourceManager } from '@/src/core/ResourceManager';
-import { TacticalLightBudgetManager } from '@/src/engine/RenderingBenchmarkSlice';
+import { TacticalLightBudgetManager } from './TacticalLightBudgetManager';
 
 interface ParticleState {
   x: number;
@@ -146,7 +146,6 @@ export class VFXPool {
   private readonly sparkBatch: InstancedBatch<ParticleState>;
   private readonly smokeBatch: InstancedBatch<ParticleState>;
   private readonly exhaustBatch: InstancedBatch<ParticleState>;
-  private readonly brassBatch: InstancedBatch<ParticleState>;
   private readonly bloodBatch: InstancedBatch<ParticleState>;
   private readonly particleBatches: ReadonlyArray<InstancedBatch<ParticleState>>;
   private readonly tracerBatch: InstancedBatch<TracerState>;
@@ -154,6 +153,7 @@ export class VFXPool {
   private readonly rootGroup = new THREE.Group();
   private readonly flashLight: THREE.PointLight | null;
   private readonly lightBudgetManager?: TacticalLightBudgetManager;
+  private readonly textures: THREE.Texture[] = [];
   private flashTimer = 0;
   private maxBudgetRatio = 1.0;
 
@@ -175,16 +175,18 @@ export class VFXPool {
 
     const softSpriteTex = createVfxSpriteTexture('soft');
     const sparkSpriteTex = createVfxSpriteTexture('spark');
-    if (softSpriteTex) resourceManager.registerTexture(softSpriteTex, 'shared', 'vfx_soft_tex');
-    if (sparkSpriteTex) resourceManager.registerTexture(sparkSpriteTex, 'shared', 'vfx_spark_tex');
+    if (softSpriteTex) {
+      this.textures.push(softSpriteTex);
+      resourceManager.registerTexture(softSpriteTex, 'shared', 'vfx_soft_tex');
+    }
+    if (sparkSpriteTex) {
+      this.textures.push(sparkSpriteTex);
+      resourceManager.registerTexture(sparkSpriteTex, 'shared', 'vfx_spark_tex');
+    }
 
     const spriteGeo = new THREE.PlaneGeometry(0.56, 0.56);
     resourceManager.registerGeometry(spriteGeo, 'shared', 'vfx_particle_geo');
 
-    // Realistic brass cartridge cylinder (replaces spherical brass orbs)
-    const brassGeo = new THREE.CylinderGeometry(0.24, 0.24, 0.92, 6);
-    brassGeo.rotateZ(Math.PI * 0.5);
-    resourceManager.registerGeometry(brassGeo, 'shared', 'vfx_brass_geo');
 
     // Slim 1.8cm ballistic tracer bolt scaled per-shot to 1.2m-4.2m streak length (never viewport-spanning)
     const tracerGeo = new THREE.BoxGeometry(0.018, 0.018, 1.0);
@@ -232,7 +234,6 @@ export class VFXPool {
       depthWrite: false,
       side: THREE.DoubleSide,
     });
-    const brassMat = new THREE.MeshStandardMaterial({ color: 0xd4a038, metalness: 0.85, roughness: 0.25 });
     const bloodMat = new THREE.MeshStandardMaterial({
       ...(softSpriteTex ? { map: softSpriteTex } : {}),
       color: 0x7f1d1d,
@@ -247,7 +248,6 @@ export class VFXPool {
     resourceManager.registerMaterial(smokeMat, 'shared', 'vfx_smoke_mat');
     resourceManager.registerMaterial(exhaustMat, 'shared', 'vfx_exhaust_mat');
     resourceManager.registerMaterial(sparkMat, 'shared', 'vfx_spark_mat');
-    resourceManager.registerMaterial(brassMat, 'shared', 'vfx_brass_mat');
     resourceManager.registerMaterial(bloodMat, 'shared', 'vfx_blood_mat');
 
     // GPU-instanced batches replacing 200+ individual particle Mesh scene nodes
@@ -255,14 +255,12 @@ export class VFXPool {
     this.sparkBatch = createParticleBatch('vfx_spark_instanced', 30, spriteGeo, sparkMat, this.rootGroup, resourceManager);
     this.smokeBatch = createParticleBatch('vfx_smoke_instanced', 60, spriteGeo, smokeMat, this.rootGroup, resourceManager);
     this.exhaustBatch = createParticleBatch('vfx_exhaust_instanced', 20, spriteGeo, exhaustMat, this.rootGroup, resourceManager);
-    this.brassBatch = createParticleBatch('vfx_brass_instanced', 20, brassGeo, brassMat, this.rootGroup, resourceManager);
     this.bloodBatch = createParticleBatch('vfx_blood_instanced', 20, spriteGeo, bloodMat, this.rootGroup, resourceManager);
     this.particleBatches = [
       this.fireBatch,
       this.sparkBatch,
       this.smokeBatch,
       this.exhaustBatch,
-      this.brassBatch,
       this.bloodBatch,
     ];
 
@@ -342,7 +340,7 @@ export class VFXPool {
       });
     }
 
-    this.rootGroup.userData = { fireMat, smokeMat, exhaustMat, sparkMat, brassMat, bloodMat, tracerMat };
+    this.rootGroup.userData = { fireMat, smokeMat, exhaustMat, sparkMat, bloodMat, tracerMat };
   }
 
   private pushParticle(
@@ -433,6 +431,12 @@ export class VFXPool {
     this.tracerBatch.mesh.instanceMatrix.needsUpdate = true;
   }
 
+  public markTexturesNeedUpdate(): void {
+    for (const tex of this.textures) {
+      tex.needsUpdate = true;
+    }
+  }
+
   spawnMuzzleLight(x: number, y: number, z: number): void {
     if (this.lightBudgetManager) {
       this.lightBudgetManager.requestTransientLight({
@@ -498,23 +502,6 @@ export class VFXPool {
     }
   }
 
-  spawnShellCasing(x: number, y: number, z: number, rx: number, rz: number): void {
-    this.pushParticle(
-      this.brassBatch,
-      x,
-      y,
-      z,
-      rx * (2.6 + Math.random() * 0.9),
-      2.0 + Math.random() * 0.8,
-      rz * (2.6 + Math.random() * 0.9),
-      16,
-      0.48,
-      0.036,
-      0.034,
-      14 + Math.random() * 10,
-      9 + Math.random() * 8
-    );
-  }
 
   spawnExplosion(x: number, y: number, z: number, scale = 1.0): void {
     const clampedScale = Math.min(2.2, Math.max(0.4, scale));
@@ -659,14 +646,13 @@ export class VFXPool {
         continue;
       }
 
-      const isSpinningBatch = batch === this.brassBatch;
       for (let i = 0; i < batch.activeCount; i++) {
         const p = batch.items[i];
         const t = p.life / p.maxLife;
         const s = p.scaleStart + (p.scaleEnd - p.scaleStart) * t;
         _vfxPos.set(p.x, p.y, p.z);
         _vfxScale.set(s, s, s);
-        if (p.spinX !== 0 || p.spinY !== 0 || isSpinningBatch) {
+        if (p.spinX !== 0 || p.spinY !== 0) {
           _vfxEulerSpin.set(p.rotX, p.rotY, 0);
           _vfxQuatSpin.setFromEuler(_vfxEulerSpin);
           _vfxMat4.compose(_vfxPos, _vfxQuatSpin, _vfxScale);

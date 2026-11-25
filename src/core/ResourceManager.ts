@@ -104,6 +104,9 @@ export class ResourceManager {
   }
 
   registerWorker(worker: Worker, scope: ResourceScope, id?: string): string {
+    if (id && this.entries.has(id)) {
+      this.release(id);
+    }
     return this.register('worker', scope, () => worker.terminate(), id);
   }
 

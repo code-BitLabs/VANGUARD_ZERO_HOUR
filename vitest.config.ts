@@ -6,19 +6,12 @@ const alias = {
 };
 
 const JSDOM_TS_FILES = [
-  'src/tests/adaptiveGraphicsAndLifecycle.test.ts',
-  'src/tests/auditStabilization.test.ts',
-  'src/tests/combat.test.ts',
-  'src/tests/performanceBudgets.test.ts',
-  'src/tests/physicsOverhaul.test.ts',
-  'src/tests/playerFeedbackRepairs.test.ts',
-  'src/tests/stage2And3Batch.test.ts',
-  'src/tests/stage4SurvivabilityAndUx.test.ts',
-  'src/tests/stage5dSustainmentMusicVehicles.test.ts',
-  'src/tests/stage7CampaignAndAttachments.test.ts',
-  'src/tests/stores.test.ts',
-  'src/tests/vaultTraversal.test.ts',
-  'src/tests/weaponAndEnemyAnimation.test.ts',
+  'src/tests/rendering/adaptiveGraphicsAndLifecycle.test.ts',
+  'src/tests/stages/auditStabilization.test.ts',
+  'src/tests/rendering/performanceBudgets.test.ts',
+  'src/tests/simulation/playerFeedbackRepairs.test.ts',
+  'src/tests/lifecycle/stores.test.ts',
+  'src/tests/physics/vaultTraversal.test.ts',
 ];
 
 export default defineConfig({
@@ -34,6 +27,7 @@ export default defineConfig({
           name: 'node',
           environment: 'node',
           globals: true,
+          setupFiles: ['src/tests/setup.ts'],
           include: ['src/tests/**/*.test.ts'],
           exclude: JSDOM_TS_FILES,
         },
@@ -44,6 +38,7 @@ export default defineConfig({
           name: 'jsdom',
           environment: 'jsdom',
           globals: true,
+          setupFiles: ['src/tests/setup.ts'],
           include: ['src/tests/**/*.test.tsx', ...JSDOM_TS_FILES],
         },
       },

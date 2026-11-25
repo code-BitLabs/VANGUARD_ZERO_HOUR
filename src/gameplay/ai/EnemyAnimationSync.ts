@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { CollisionWorld, RayHit } from '@/src/physics/CollisionWorld';
-import { SOLID_OBSTRUCTION_MASK } from '@/src/gameplay/BallisticSolver';
+import { SOLID_OBSTRUCTION_MASK } from '@/src/gameplay/combat/BallisticSolver';
 import { EnemyAwarenessState } from '@/src/schemas/combat.schema';
 
 export interface EnemyAnimTarget {
@@ -52,12 +52,8 @@ export interface EnemyAnimTarget {
 const THIGH_LEN = 0.42;
 const SHIN_PLUS_BOOT_LEN = 0.42;
 
-export function normalizeAngleRad(a: number): number {
-  let r = a;
-  while (r > Math.PI) r -= Math.PI * 2;
-  while (r < -Math.PI) r += Math.PI * 2;
-  return r;
-}
+import { normalizeAngleRad } from '@/src/core/math/scalar';
+export { normalizeAngleRad };
 
 /**
  * Computes exact hip height required so the lower boot sole stays flush with y = 0.00m

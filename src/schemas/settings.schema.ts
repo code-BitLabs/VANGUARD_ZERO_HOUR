@@ -21,6 +21,15 @@ export const ControlBindingsSchema = z.object({
   tacticalOverview: z.string().min(1).default('Tab'),
 });
 export type ControlBindings = z.infer<typeof ControlBindingsSchema>;
+export type InputAction = keyof ControlBindings;
+export type ExtendedInputAction =
+  | InputAction
+  | 'fire'
+  | 'ads'
+  | 'c4Detonate'
+  | 'cycleBomb'
+  | 'confirmNuke'
+  | 'cancelNuke';
 
 /** Context pairs that intentionally share keys (infantry vs vehicle) and should not flag as conflicts */
 const SHARED_CONTEXT_BINDING_PAIRS: ReadonlyArray<[keyof ControlBindings, keyof ControlBindings]> = [

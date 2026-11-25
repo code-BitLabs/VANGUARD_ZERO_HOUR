@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { PHYSICS_MASKS } from '@/src/engine/physics/PhysicsLayers';
-import type { CharacterMoveResult } from '@/src/engine/physics/PhysicsTypes';
+import { PHYSICS_MASKS } from '@/src/physics/contracts/PhysicsLayers';
+import type { CharacterMoveResult } from '@/src/physics/contracts/PhysicsTypes';
 import { getAgentTraversalProfile, AgentProfileId } from '@/src/navigation/AgentTraversalProfile';
 import { CollisionWorld, RayHit } from '@/src/physics/CollisionWorld';
 
@@ -22,18 +22,15 @@ export class EnemySeparationGrid {
   private readonly head = new Int32Array(SEP_GRID_CELL_COUNT);
   private next = new Int32Array(128);
   private overflowIndices: number[] = [];
-  private unitToIndex = new Map<EnemyLocomotionUnit, number>();
 
   rebuild(units: readonly EnemyLocomotionUnit[]): void {
     this.head.fill(-1);
     this.overflowIndices.length = 0;
-    this.unitToIndex.clear();
     if (this.next.length < units.length) {
       this.next = new Int32Array(Math.max(128, units.length * 2));
     }
     for (let i = 0; i < units.length; i++) {
       const u = units[i];
-      this.unitToIndex.set(u, i);
       if (!u.alive) continue;
       const cx = Math.floor((u.position.x + SEP_GRID_HALF_EXTENT) * SEP_GRID_INV_CELL);
       const cz = Math.floor((u.position.z + SEP_GRID_HALF_EXTENT) * SEP_GRID_INV_CELL);
@@ -107,7 +104,7 @@ export class EnemySeparationGrid {
 
 const _sepAccumScratch = { vx: 0, vz: 0 };
 
-export interface EnemyLocomotionUnit {
+export interface BipedLocomotionUnit {
   id: string;
   alive: boolean;
   agentProfile: AgentProfileId;
@@ -128,6 +125,8 @@ export interface EnemyLocomotionUnit {
   activeContacts: number;
   maxPenetrationDepth: number;
 }
+
+export type EnemyLocomotionUnit = BipedLocomotionUnit;
 
 export interface EnemyLocomotionStepResult {
   grounded: boolean;

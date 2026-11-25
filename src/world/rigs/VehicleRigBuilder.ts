@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { ResourceManager, ResourceScope } from '@/src/core/ResourceManager';
 import { VehicleType } from '@/src/schemas/mission.schema';
 
+import { ScopedVisualPalette } from './ScopedVisualPalette';
+
 export interface BuiltVehicleRig {
   root: THREE.Group;
   chassisGroup: THREE.Group;
@@ -20,38 +22,9 @@ export interface BuiltVehicleRig {
  * Flyweight geometry & material cache for ground vehicles, scoped to (ResourceManager, ResourceScope).
  * Automatically evicts when ResourceManager.unloadScope(scope) runs.
  */
-class VehicleVisualPalette {
-  private readonly geometries = new Map<string, THREE.BufferGeometry>();
-  private readonly materials = new Map<string, THREE.Material>();
-
-  constructor(
-    private readonly res: ResourceManager,
-    private readonly scope: ResourceScope
-  ) {}
-
-  getOrCreateGeometry(key: string, factory: () => THREE.BufferGeometry): THREE.BufferGeometry {
-    let geo = this.geometries.get(key);
-    if (!geo) {
-      geo = factory();
-      this.res.registerGeometry(geo, this.scope, `veh_geo:${this.scope}:${key}`);
-      this.geometries.set(key, geo);
-    }
-    return geo;
-  }
-
-  getOrCreateMaterial<T extends THREE.Material>(key: string, factory: () => T): T {
-    let mat = this.materials.get(key) as T | undefined;
-    if (!mat) {
-      mat = factory();
-      this.res.registerMaterial(mat, this.scope, `veh_mat:${this.scope}:${key}`);
-      this.materials.set(key, mat);
-    }
-    return mat;
-  }
-
-  clear(): void {
-    this.geometries.clear();
-    this.materials.clear();
+class VehicleVisualPalette extends ScopedVisualPalette {
+  constructor(res: ResourceManager, scope: ResourceScope) {
+    super(res, scope, 'veh');
   }
 }
 

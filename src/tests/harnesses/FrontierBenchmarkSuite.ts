@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { BattlefieldVfxSystem } from '@/src/effects/BattlefieldVfxSystem';
 import { SurfaceDecalManager } from '@/src/effects/SurfaceDecalManager';
-import { PbrMaterialLibrary } from '@/src/assets/PbrMaterialLibrary';
-import { RenderingQualityDirector } from '@/src/engine/RenderingQualityDirector';
+import { PbrMaterialLibrary } from '@/src/core/resources/PbrMaterialLibrary';
+import { RenderingQualityDirector } from '@/src/rendering/RenderingQualityDirector';
 import { HardwareCapabilityProfile } from '@/src/schemas/settings.schema';
 
 export type BenchmarkScenarioId =

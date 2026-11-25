@@ -1,4 +1,5 @@
-import { CombatDebugSnapshot } from '@/src/gameplay/CombatTelemetryRecorder';
+import { CombatDebugSnapshot } from '@/src/gameplay/combat/CombatTelemetryRecorder';
+import { ReplayLogSchema } from '@/src/schemas/replay.schema';
 
 export type ComparisonVerdict = 'Improved' | 'Regressed' | 'Unchanged' | 'Insufficient data';
 
@@ -36,13 +37,26 @@ function toCsv(headers: string[], rows: Array<Array<unknown>>): string {
   return lines.join('\n');
 }
 
-export function buildJsonDiagnosticReport(snapshot: CombatDebugSnapshot): string {
+export function buildJsonDiagnosticReport(
+  snapshot: CombatDebugSnapshot,
+  replayJson?: string
+): string {
   const payload = {
     schemaVersion: 'vanguard.diagnostics.v2',
     generatedAtIso: new Date().toISOString(),
     missionId: snapshot.missionId,
     difficulty: snapshot.coordinator.difficulty,
     snapshot,
+    replayReproduction: (() => {
+      if (!replayJson) return undefined;
+      try {
+        const raw = JSON.parse(replayJson);
+        const res = ReplayLogSchema.safeParse(raw);
+        return res.success ? res.data : undefined;
+      } catch {
+        return undefined;
+      }
+    })(),
   };
   return JSON.stringify(payload, null, 2);
 }

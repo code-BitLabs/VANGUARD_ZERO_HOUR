@@ -26,6 +26,7 @@ import {
   SettingsCategoryId,
 } from '@/src/schemas/settings.schema';
 import { SettingsManager } from '@/src/storage/SettingsManager';
+import { defaultSettingsDraftBuffer } from '@/src/storage/SettingsDraftBuffer';
 
 export interface SettingsStoreState {
   display: DisplaySettings;
@@ -63,13 +64,28 @@ export interface SettingsStoreState {
 
 const initial = SettingsManager.load();
 
+export function flushSettingsDraft(): boolean {
+  return defaultSettingsDraftBuffer.flushNow();
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', () => {
+    defaultSettingsDraftBuffer.flushNow();
+  });
+  window.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') {
+      defaultSettingsDraftBuffer.flushNow();
+    }
+  });
+}
+
 function persistCurrent(
   state: Pick<
     SettingsStoreState,
     'display' | 'graphics' | 'input' | 'gameplay' | 'hud' | 'accessibility' | 'developer'
   >
 ) {
-  SettingsManager.patchAndSave({
+  defaultSettingsDraftBuffer.schedulePatch({
     display: state.display,
     graphics: state.graphics,
     input: state.input,
@@ -420,6 +436,7 @@ export const settingsStore = createStore<SettingsStoreState>()(
     },
 
     resetDefaults: () => {
+      defaultSettingsDraftBuffer.cancel();
       const def = SettingsBundleSchema.parse({});
       set({
         display: def.display,

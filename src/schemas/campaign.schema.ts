@@ -1,5 +1,12 @@
 import { z } from 'zod';
-import { WeaponIdSchema } from './weapon.schema';
+import {
+  DifficultySchema,
+  Difficulty,
+  GradeSchema,
+  MissionGrade,
+  ReplayModifierId,
+} from './common.schema';
+import { WeaponIdSchema, WeaponId } from './weapon.schema';
 
 export const ReplayModeSchema = z.enum(['canonical', 'campaign_replay', 'clean_replay']);
 export type ReplayMode = z.infer<typeof ReplayModeSchema>;
@@ -181,3 +188,75 @@ export const SavedWeaponBuildSchema = z.object({
   createdAt: z.number().int().nonnegative(),
 });
 export type SavedWeaponBuild = z.infer<typeof SavedWeaponBuildSchema>;
+
+export const CampaignEventDraftSchema = z.object({
+  eventId: CampaignEventIdSchema,
+  missionId: z.number().int().min(1).max(5),
+  outcome: z.enum(['achieved', 'failed', 'bypassed']).default('achieved'),
+  operatorId: z.string().optional(),
+  summary: z.string().min(1),
+  synthesizedFromLegacySave: z.boolean().optional(),
+});
+export type CampaignEventDraft = z.infer<typeof CampaignEventDraftSchema>;
+
+export interface CampaignRebaseDiff {
+  missionId: number;
+  addedEvents: CampaignEventDraft[];
+  changedEvents: Array<{ previous: CampaignEvent; next: CampaignEventDraft }>;
+  affectedDownstreamMissions: number[];
+  hasCanonicalDifference: boolean;
+}
+
+export interface SquadOperatorMissionReport {
+  operatorId: string;
+  callsign: string;
+  role: string;
+  deployed: boolean;
+  survived: boolean;
+  becameMia: boolean;
+  timesDowned: number;
+  severeInjury: boolean;
+  kills: number;
+  revivesPerformed: number;
+  vehiclesDisabled: number;
+  spotsMarked: number;
+  suppressionAssists: number;
+}
+
+export interface MissionResultPayload {
+  missionId: number;
+  difficulty: Difficulty;
+  victory: boolean;
+  score: number;
+  grade: MissionGrade;
+  xpEarned: number;
+  requisitionEarned: number;
+  kills: number;
+  headshots: number;
+  airKills: number;
+  durationSec: number;
+  accuracyPct?: number;
+  deathsCount?: number;
+  optionalObjectivesCompleted?: number;
+  killsByWeapon?: Record<string, number>;
+  activeModifiers?: ReplayModifierId[];
+  replayMode?: ReplayMode;
+  deploymentMode?: DeploymentMode;
+  operationRunId?: string;
+  campaignEventDrafts?: CampaignEventDraft[];
+  squadReports?: SquadOperatorMissionReport[];
+}
+
+export interface MissionProgressionOutcome {
+  newAchievements: string[];
+  newChallenges: string[];
+  challengeXpBonus: number;
+  challengeReqBonus: number;
+  modifierReqBonus: number;
+  masteryTierUps: Array<{ weaponId: WeaponId; tier: string }>;
+  committedCampaignEvents: number;
+  stagedRebaseDiff: CampaignRebaseDiff | null;
+  pendingRebaseDrafts: CampaignEventDraft[];
+  recoveredOperatorCallsigns: string[];
+  hqRecoveryProgressedCount: number;
+}

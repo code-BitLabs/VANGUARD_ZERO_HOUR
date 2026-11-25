@@ -146,9 +146,21 @@ export class AssetManager {
       bundle.normalMap.needsUpdate = true;
       bundle.roughnessMap.needsUpdate = true;
     }
+    for (const bundle of this.missionBundles.values()) {
+      bundle.albedoMap.needsUpdate = true;
+      bundle.normalMap.needsUpdate = true;
+      bundle.roughnessMap.needsUpdate = true;
+    }
     for (const mat of this.materials.values()) {
       mat.needsUpdate = true;
     }
+    for (const mat of this.missionMaterials.values()) {
+      mat.needsUpdate = true;
+    }
+  }
+
+  markAllTexturesNeedsUpdate(): void {
+    this.markTexturesNeedUpdate();
   }
 
   getFallbackCount(): number {
@@ -176,8 +188,11 @@ export class AssetManager {
    * populating the shared GPU texture sources before synchronous map assembly runs.
    */
   async prewarmPatternsOffThread(
-    patterns: readonly ProceduralPattern[] = ALL_PROCEDURAL_PATTERNS
+    patterns: readonly ProceduralPattern[] = ALL_PROCEDURAL_PATTERNS,
+    signal?: AbortSignal,
+    timeoutMs = 4000
   ): Promise<void> {
+    if (signal?.aborted) return;
     const size = this.getTargetTexSize();
     const missing = patterns.filter((p) => !this.baseTextureSources.has(`${p}:${size}`));
     if (missing.length === 0) return;
@@ -190,12 +205,14 @@ export class AssetManager {
     const worker = this.ensureSynthWorker();
     if (!worker) return;
 
-    await Promise.all(
+    const synthPromise = Promise.all(
       missing.map(async (pattern) => {
+        if (signal?.aborted) return;
         const baseKey = `${pattern}:${size}`;
         if (this.baseTextureSources.has(baseKey)) return;
         try {
-          const pixels = await this.requestWorkerSynthesis(worker, pattern, size);
+          const pixels = await this.requestWorkerSynthesis(worker, pattern, size, signal);
+          if (signal?.aborted) return;
           if (!this.baseTextureSources.has(baseKey)) {
             this.registerBaseGpuTriple(pattern, size, pixels);
           }
@@ -204,6 +221,17 @@ export class AssetManager {
         }
       })
     );
+
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeoutPromise = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, timeoutMs);
+    });
+
+    try {
+      await Promise.race([synthPromise, timeoutPromise]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
 
   private ensureSynthWorker(): Worker | null {
@@ -214,16 +242,20 @@ export class AssetManager {
         new URL('../workers/pbrTextureSynth.worker.ts', import.meta.url),
         { type: 'module' }
       );
-      worker.onmessage = (ev: MessageEvent<WorkerResponse>) => {
+      worker.onmessage = (ev: MessageEvent<WorkerResponse | { requestId: number; error?: string }>) => {
         const msg = ev.data;
         const job = this.pendingWorkerJobs.get(msg.requestId);
         if (!job) return;
         this.pendingWorkerJobs.delete(msg.requestId);
+        if ('error' in msg && msg.error) {
+          job.reject(new Error(msg.error));
+          return;
+        }
         job.resolve({
-          albedoData: msg.albedoData,
-          normalData: msg.normalData,
-          rmData: msg.rmData,
-          estimatedBytes: msg.estimatedBytes,
+          albedoData: (msg as WorkerResponse).albedoData,
+          normalData: (msg as WorkerResponse).normalData,
+          rmData: (msg as WorkerResponse).rmData,
+          estimatedBytes: (msg as WorkerResponse).estimatedBytes,
         });
       };
       worker.onerror = () => {
@@ -239,11 +271,41 @@ export class AssetManager {
   private requestWorkerSynthesis(
     worker: Worker,
     pattern: ProceduralPattern,
-    size: number
+    size: number,
+    signal?: AbortSignal
   ): Promise<SynthesizedPbrPixels> {
     const requestId = ++this.workerRequestSeq;
     return new Promise((resolve, reject) => {
-      this.pendingWorkerJobs.set(requestId, { resolve, reject });
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const onAbort = () => {
+        if (timer) clearTimeout(timer);
+        this.pendingWorkerJobs.delete(requestId);
+        reject(new DOMException('Synthesis aborted', 'AbortError'));
+      };
+
+      if (signal?.aborted) {
+        return reject(new DOMException('Synthesis aborted', 'AbortError'));
+      }
+      signal?.addEventListener('abort', onAbort, { once: true });
+
+      timer = setTimeout(() => {
+        signal?.removeEventListener('abort', onAbort);
+        this.pendingWorkerJobs.delete(requestId);
+        reject(new Error(`PBR synthesis timed out for ${pattern}:${size}`));
+      }, 3500);
+
+      this.pendingWorkerJobs.set(requestId, {
+        resolve: (val) => {
+          if (timer) clearTimeout(timer);
+          signal?.removeEventListener('abort', onAbort);
+          resolve(val);
+        },
+        reject: (err) => {
+          if (timer) clearTimeout(timer);
+          signal?.removeEventListener('abort', onAbort);
+          reject(err);
+        },
+      });
       worker.postMessage({ requestId, pattern, size });
     });
   }
@@ -275,16 +337,16 @@ export class AssetManager {
 
     try {
       const tex = await new Promise<THREE.Texture>((resolve, reject) => {
-        const timer = window.setTimeout(() => reject(new Error(`Timeout loading ${url}`)), 4500);
+        const timer = setTimeout(() => reject(new Error(`Timeout loading ${url}`)), 4500);
         this.textureLoader.load(
           url,
           (loaded) => {
-            window.clearTimeout(timer);
+            clearTimeout(timer);
             resolve(loaded);
           },
           undefined,
           (err) => {
-            window.clearTimeout(timer);
+            clearTimeout(timer);
             reject(err);
           }
         );
@@ -367,6 +429,15 @@ export class AssetManager {
     const prefix = `${pattern}:`;
     for (const existingKey of Array.from(this.baseTextureSources.keys())) {
       if (existingKey.startsWith(prefix) && existingKey !== baseKey) {
+        const oldTriple = this.baseTextureSources.get(existingKey);
+        if (oldTriple) {
+          this.resourceManager.release(`base:${existingKey}:albedo`);
+          this.resourceManager.release(`base:${existingKey}:normal`);
+          this.resourceManager.release(`base:${existingKey}:rm`);
+          oldTriple.albedoBase.dispose();
+          oldTriple.normalBase.dispose();
+          oldTriple.rmBase.dispose();
+        }
         this.baseTextureSources.delete(existingKey);
       }
     }

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import type { CharacterMoveResult } from '@/src/engine/physics/PhysicsTypes';
-import { CargoLiftManager } from '@/src/gameplay/CargoLiftManager';
+import type { CharacterMoveResult } from '@/src/physics/contracts/PhysicsTypes';
+import { CargoLiftManager } from '@/src/gameplay/interactables/CargoLiftManager';
 import { computeGroundedHipY } from '@/src/gameplay/ai/EnemyAnimationSync';
 import { EnemyLocomotionUnit, stepEnemyLocomotion } from '@/src/gameplay/ai/EnemyLocomotionSolver';
 import { CollisionWorld, RayHit } from '@/src/physics/CollisionWorld';

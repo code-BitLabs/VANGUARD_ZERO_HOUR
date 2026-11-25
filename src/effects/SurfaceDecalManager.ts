@@ -1,15 +1,8 @@
 import * as THREE from 'three';
 import { ResourceManager } from '@/src/core/ResourceManager';
+import type { ImpactSurfaceMaterial } from '@/src/schemas/worldBlueprint.schema';
 
-export type ImpactSurfaceMaterial =
-  | 'concrete'
-  | 'metal'
-  | 'wood'
-  | 'asphalt'
-  | 'sand'
-  | 'mud'
-  | 'glass'
-  | 'industrial';
+export type { ImpactSurfaceMaterial };
 
 export type DecalKind =
   | 'bullet_concrete'
@@ -476,6 +469,16 @@ export class SurfaceDecalManager {
     this.materials.clear();
     this.textures.clear();
     this.scene.remove(this.group);
+  }
+
+  public markTexturesNeedUpdate(): void {
+    for (const tex of this.textures.values()) {
+      tex.needsUpdate = true;
+    }
+    for (const mat of this.materials.values()) {
+      mat.needsUpdate = true;
+      if (mat.map) mat.map.needsUpdate = true;
+    }
   }
 
   private getOrCreateMaterial(kind: DecalKind): THREE.MeshStandardMaterial {
