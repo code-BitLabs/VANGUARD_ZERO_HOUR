@@ -41,11 +41,10 @@ interface PendingDetonation {
   delaySec: number;
 }
 
-interface ActiveStrikeMarker {
-  mesh: THREE.Mesh;
-  resourceId: string | null;
-  remainingSec: number;
-}
+import {
+  StrategicAirstrikeCoordinator,
+  type ActiveStrikeMarker,
+} from './StrategicAirstrikeCoordinator';
 
 interface FalloutZone {
   center: THREE.Vector3;
@@ -69,6 +68,7 @@ export interface ExplosiveCallbacks {
 
 export class ExplosiveManager implements IResettable {
   public static readonly MAX_DEPLOYED_C4 = 4;
+  private readonly airstrikeCoordinator = new StrategicAirstrikeCoordinator();
   public static readonly FALLOUT_RADIUS_METERS = 75;
   public static readonly FALLOUT_DURATION_SEC = 60;
 
@@ -108,9 +108,6 @@ export class ExplosiveManager implements IResettable {
   private readonly _rayDir = new THREE.Vector3();
   private readonly _upAxis = new THREE.Vector3(0, 1, 0);
   private readonly _scratchVec = new THREE.Vector3();
-  private readonly _strikeLaunchOriginScratch = new THREE.Vector3();
-  private readonly _strikeDirScratch = new THREE.Vector3();
-  private readonly _groundTargetScratch = new THREE.Vector3();
   private readonly _damagedIdSetPool: Set<string>[] = [new Set<string>(), new Set<string>()];
   private readonly _rayHit: RayHit = {
     hit: false,
@@ -528,32 +525,16 @@ export class ExplosiveManager implements IResettable {
     this.bombCooldownSec = prof.cooldownSec;
     this.bombStrikesCalled++;
 
-    const dirX = Math.cos(0.45);
-    const dirZ = Math.sin(0.45);
-    this._strikeLaunchOriginScratch.set(target.x - dirX * 22, target.y + 82, target.z - dirZ * 22);
-    this._strikeDirScratch.copy(target).sub(this._strikeLaunchOriginScratch).normalize();
-
-    this.projectiles.spawn({
-      kind: bombId,
-      fromPlayer: true,
-      origin: this._strikeLaunchOriginScratch,
-      direction: this._strikeDirScratch,
-      targetPoint: target,
-      sourceUnitId: 'air_support',
-      sourceSquadId: 'player',
-      sourceDomain: 'air',
-    });
+    this.airstrikeCoordinator.launchConventionalStrike(
+      bombId,
+      target,
+      this.projectiles,
+      this.audio,
+      this.telemetry,
+      onAlert
+    );
 
     this.spawnStrikeMarker(target, 4.2, scope);
-    this.audio.play2D('bomb_whistle', 7, 0.72);
-    onAlert?.(`INBOUND ${prof.shortName} STRIKE ON TARGET`, 2.6);
-    this.telemetry?.recordEvent(
-      'STRIKE_CALLED',
-      bombId,
-      'ordnance',
-      'air',
-      `${prof.shortName} strike designated at (${target.x.toFixed(1)}, ${target.z.toFixed(1)})`
-    );
     return true;
   }
 
@@ -629,29 +610,7 @@ export class ExplosiveManager implements IResettable {
   }
 
   private acquireGroundTarget(camera: THREE.PerspectiveCamera, collision: CollisionWorld): THREE.Vector3 {
-    this._rayOrigin.copy(camera.position);
-    camera.getWorldDirection(this._rayDir);
-    const hit = collision.sweptSegmentTest(
-      this._rayOrigin.x,
-      this._rayOrigin.y,
-      this._rayOrigin.z,
-      this._rayDir.x,
-      this._rayDir.y,
-      this._rayDir.z,
-      140,
-      COLLISION_LAYER.WORLD | COLLISION_LAYER.COVER | COLLISION_LAYER.DESTRUCTIBLE | COLLISION_LAYER.VEHICLE,
-      this._rayHit
-    );
-    if (hit) {
-      return this._groundTargetScratch.set(
-        this._rayHit.pointX,
-        this._rayHit.pointY,
-        this._rayHit.pointZ
-      );
-    }
-    const tx = THREE.MathUtils.clamp(camera.position.x + this._rayDir.x * 55, -96, 96);
-    const tz = THREE.MathUtils.clamp(camera.position.z + this._rayDir.z * 55, -96, 96);
-    return this._groundTargetScratch.set(tx, collision.getGroundHeightAt(tx, tz), tz);
+    return this.airstrikeCoordinator.acquireGroundTarget(camera, collision, this._rayHit);
   }
 
   private spawnStrikeMarker(pos: THREE.Vector3, durationSec: number, scope: ResourceScope | null): void {
@@ -783,22 +742,7 @@ export class ExplosiveManager implements IResettable {
       }
 
       if (this.nukeCountdownSec <= 0) {
-        this._strikeLaunchOriginScratch.set(
-          this.nukeTarget.x - 16,
-          this.nukeTarget.y + 92,
-          this.nukeTarget.z - 16
-        );
-        this._strikeDirScratch.copy(this.nukeTarget).sub(this._strikeLaunchOriginScratch).normalize();
-        this.projectiles.spawn({
-          kind: 'strategic_nuclear_weapon',
-          fromPlayer: true,
-          origin: this._strikeLaunchOriginScratch,
-          direction: this._strikeDirScratch,
-          targetPoint: this.nukeTarget,
-          sourceUnitId: 'strategic_command',
-          sourceSquadId: 'player',
-          sourceDomain: 'air',
-        });
+        this.airstrikeCoordinator.launchStrategicNuke(this.nukeTarget, this.projectiles);
       }
     }
 

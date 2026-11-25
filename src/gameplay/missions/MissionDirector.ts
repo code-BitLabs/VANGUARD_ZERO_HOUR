@@ -1,5 +1,5 @@
 import { DIFFICULTY_COMBAT_PROFILES } from '@/src/schemas/combat.schema';
-import { Difficulty, MissionGrade } from '@/src/schemas/common.schema';
+import { Difficulty } from '@/src/schemas/common.schema';
 import { MiniMapBlip, ObjectiveStatus } from '@/src/schemas/events.schema';
 import {
   AirUnitType,
@@ -17,32 +17,16 @@ import {
 
 export type DemolitionCause = 'interact_charge' | 'c4' | 'explosion' | 'weapon';
 
-export interface MissionCombatMetricsInput {
-  shotsFired?: number;
-  shotsHit?: number;
-  deathsCount?: number;
-  damageReceived?: number;
-  survivalTimeSec?: number;
-}
+import {
+  MissionSummaryCalculator,
+  type MissionCombatMetricsInput,
+  type MissionRuntimeSummary,
+} from './MissionSummaryCalculator';
 
-export interface MissionRuntimeSummary {
-  victory: boolean;
-  score: number;
-  grade: MissionGrade;
-  xpEarned: number;
-  requisitionEarned: number;
-  kills: number;
-  headshots: number;
-  airKills: number;
-  durationSec: number;
-  shotsFired: number;
-  shotsHit: number;
-  accuracyPct: number;
-  headshotPct: number;
-  deathsCount: number;
-  damageReceived: number;
-  survivalTimeSec: number;
-}
+export type {
+  MissionCombatMetricsInput,
+  MissionRuntimeSummary,
+};
 
 export interface WaveProgressionStatus {
   hasActiveWaveObjective: boolean;
@@ -82,6 +66,7 @@ interface InternalObjectiveState {
 }
 
 export class MissionDirector {
+  private readonly summaryCalculator = new MissionSummaryCalculator();
   private objectives: InternalObjectiveState[] = [];
   private activeStageIndex = 1;
   private totalStages = 1;
@@ -974,82 +959,19 @@ export class MissionDirector {
     victory: boolean,
     combatStats?: MissionCombatMetricsInput
   ): MissionRuntimeSummary {
-    const diffBonus: Record<Difficulty, number> = {
-      easy: 0.85,
-      normal: 1.0,
-      hard: 1.35,
-      extreme: 1.75,
-    };
-
-    const shotsFired = Math.max(0, Math.round(combatStats?.shotsFired ?? 0));
-    const shotsHit = Math.max(
-      0,
-      Math.min(shotsFired, Math.round(combatStats?.shotsHit ?? 0))
-    );
-    const accuracyPct = shotsFired > 0 ? Math.round((shotsHit / shotsFired) * 100) : 0;
-    const headshotPct =
-      this.kills > 0 ? Math.round((this.headshots / this.kills) * 100) : 0;
-    const deathsCount = Math.max(
-      0,
-      Math.round(combatStats?.deathsCount ?? this.getCheckpointDeathsCount())
-    );
-    const damageReceived = Math.max(0, Math.round(combatStats?.damageReceived ?? 0));
-    const survivalTimeSec = Math.max(
-      0,
-      Math.round(combatStats?.survivalTimeSec ?? this.elapsedSec)
-    );
-
-    const timeBonus = victory
-      ? Math.max(0, Math.round((this.config.parTimeSec - this.elapsedSec) * 6))
-      : 0;
-    const accuracyBonus = victory && shotsFired >= 5 ? Math.round(accuracyPct * 4) : 0;
-    const deathPenalty = deathsCount * 350;
-    const rawTotal = Math.max(0, this.score + timeBonus + accuracyBonus - deathPenalty);
-    const totalScore = Math.round(rawTotal * diffBonus[this.difficulty]);
-
-    let grade: MissionGrade = 'C';
-    if (victory) {
-      const meetsAccuracyForS = shotsFired === 0 || accuracyPct >= 20;
-      if (
-        totalScore >= 2600 &&
-        this.elapsedSec <= this.config.parTimeSec * 1.15 &&
-        deathsCount === 0 &&
-        meetsAccuracyForS
-      ) {
-        grade = 'S';
-      } else if (totalScore >= 1800 && deathsCount <= 1) {
-        grade = 'A';
-      } else if (totalScore >= 1100 && deathsCount <= 3) {
-        grade = 'B';
-      }
-    }
-
-    const xpEarned = victory
-      ? Math.round(
-          (this.config.baseXpReward + totalScore * 0.25) * diffBonus[this.difficulty]
-        )
-      : Math.round(this.kills * 22);
-    const requisitionEarned = victory
-      ? Math.round(140 + totalScore * 0.08)
-      : Math.round(25 + this.kills * 4);
-
-    return {
+    return this.summaryCalculator.calculateSummary(
       victory,
-      score: totalScore,
-      grade,
-      xpEarned,
-      requisitionEarned,
-      kills: this.kills,
-      headshots: this.headshots,
-      airKills: this.airKills,
-      durationSec: Math.round(this.elapsedSec),
-      shotsFired,
-      shotsHit,
-      accuracyPct,
-      headshotPct,
-      deathsCount,
-      damageReceived,
-      survivalTimeSec,
-    };
+      {
+        difficulty: this.difficulty,
+        config: this.config,
+        elapsedSec: this.elapsedSec,
+        score: this.score,
+        kills: this.kills,
+        headshots: this.headshots,
+        airKills: this.airKills,
+        checkpointDeathsCount: this.getCheckpointDeathsCount(),
+      },
+      combatStats
+    );
   }
 }
