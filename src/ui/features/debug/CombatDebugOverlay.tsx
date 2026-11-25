@@ -1,4 +1,5 @@
 import React, { useCallback, useDeferredValue, useMemo, useState } from 'react';
+import { z } from 'zod';
 import {
   Activity,
   AlertTriangle,
@@ -82,6 +83,25 @@ export interface CombatDebugOverlayProps {
   onRequestPointerLock?: () => void;
 }
 
+const BaselineSnapshotSchema = z
+  .object({
+    missionId: z.number().optional(),
+    metrics: z
+      .object({
+        totalShotsFired: z.number().nonnegative(),
+        totalHits: z.number().nonnegative(),
+        overallAccuracyPct: z.number().min(0).max(100),
+      })
+      .passthrough(),
+    performance: z
+      .object({
+        fpsP50: z.number().nonnegative(),
+        frameTimeP95Ms: z.number().nonnegative(),
+      })
+      .passthrough(),
+  })
+  .passthrough();
+
 export function CombatDebugOverlay({ onRequestPointerLock }: CombatDebugOverlayProps) {
   const screen = useUIStore((s) => s.screen);
   const pointerLocked = useUIStore((s) => s.pointerLocked);
@@ -146,12 +166,13 @@ export function CombatDebugOverlay({ onRequestPointerLock }: CombatDebugOverlayP
     reader.onload = () => {
       try {
         const parsed = JSON.parse(String(reader.result));
-        const candidate: CombatDebugSnapshot = parsed?.snapshot ?? parsed;
-        if (!candidate?.metrics || !candidate?.performance) {
-          setBaselineError('Invalid diagnostic JSON schema.');
+        const candidate = parsed?.snapshot ?? parsed;
+        const res = BaselineSnapshotSchema.safeParse(candidate);
+        if (!res.success) {
+          setBaselineError('Invalid diagnostic JSON schema: missing or invalid metrics/performance.');
           return;
         }
-        setBaselineSnapshot(candidate);
+        setBaselineSnapshot(res.data as unknown as CombatDebugSnapshot);
         setBaselineError(null);
       } catch {
         setBaselineError('Failed to parse baseline JSON file.');

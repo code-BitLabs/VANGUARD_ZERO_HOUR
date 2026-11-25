@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { AudioManager } from '@/src/audio/AudioManager';
-import { isDeveloperModeActiveForSetting } from '@/src/data/devMode';
+import { isDeveloperModeActiveForSetting, isEnvDevModeAllowed } from '@/src/data/devMode';
 import { AssetManager } from '@/src/core/AssetManager';
 import { ResourceManager, ResourceScope } from '@/src/core/ResourceManager';
 import { getMissionById } from '@/src/data/missions';
@@ -119,8 +119,6 @@ import type { DirectorTelemetrySnapshot } from '@/src/rendering/RenderingQuality
 import { EngineRenderer } from '@/src/rendering/Renderer';
 import type { GameCommandPort, MusicCommandPort } from './contracts/GameCommandPort';
 import { AudioPresentationAdapter } from './adapters/AudioPresentationAdapter';
-import { ScenePresentationAdapter } from './adapters/ScenePresentationAdapter';
-import { UiTelemetryAdapter } from './adapters/UiTelemetryAdapter';
 
 export class GameEngine implements GameCommandPort {
   private readonly resourceManager = new ResourceManager();
@@ -254,8 +252,6 @@ export class GameEngine implements GameCommandPort {
   };
   private _sustainmentCtxScratch: SustainmentContext | null = null;
   public readonly audioAdapter: AudioPresentationAdapter;
-  public readonly sceneAdapter: ScenePresentationAdapter;
-  public readonly uiAdapter = new UiTelemetryAdapter();
   private readonly playtestTracker = new PlaytestExperienceTracker();
   private readonly hudPublisher = new HudSnapshotPublisher();
   private readonly combatFeedback: CombatFeedbackDirector;
@@ -556,7 +552,6 @@ export class GameEngine implements GameCommandPort {
       this.surfaceDecals.clearDecalsForDestructible(id);
     });
     this.audioAdapter = new AudioPresentationAdapter(this.audio);
-    this.sceneAdapter = new ScenePresentationAdapter(this.vfx, this.battlefieldVfx, this.surfaceDecals);
     this.audio.setSpatialOcclusionProbe((lx, ly, lz, sx, sy, sz) => {
       const dx = sx - lx;
       const dy = sy - ly;
@@ -2597,10 +2592,11 @@ export class GameEngine implements GameCommandPort {
             o.type === 'plant_charge')
       );
       if (
-        requiresHeavyOrdnance &&
-        !this.sustainment.hasAvailableAmmoStation() &&
-        !this.weapons.hasAnyHeavyOrdnanceAmmo() &&
-        this.explosives.getC4Inventory() === 0
+        this.sustainment.canDeployEmergencyOrdnancePod({
+          requiresHeavyOrdnance,
+          weapons: this.weapons,
+          explosives: this.explosives,
+        })
       ) {
         const dropY = this.collisionWorld.getGroundHeightAt(
           this.player.position.x + 2.4,
@@ -3209,7 +3205,11 @@ export class GameEngine implements GameCommandPort {
   };
 
   private registerOptInPerfProbe(): void {
-    if (typeof window === 'undefined' || !window.location?.search?.includes('perfProbe=1')) {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    const searchParams = new URLSearchParams(window.location?.search ?? '');
+    if (!isEnvDevModeAllowed() || searchParams.get('perfProbe') !== '1') {
       return;
     }
     const win = window as unknown as Record<string, unknown>;

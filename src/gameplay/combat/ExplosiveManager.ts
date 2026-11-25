@@ -211,6 +211,8 @@ export class ExplosiveManager implements IResettable {
     this.previewMesh.visible = false;
     this.previewValid = false;
     this.c4Priming = false;
+    this.c4Seq = 0;
+    this.previewHitColliderId = null;
   }
 
   dispose(): void {
@@ -878,11 +880,15 @@ export class ExplosiveManager implements IResettable {
     airCombat: AirCombatManager,
     destruction: DestructionSystem,
     reducedMotion: boolean,
-    callbacks: ExplosiveCallbacks
+    callbacks: ExplosiveCallbacks,
+    cascadeDamagedIds?: Set<string>
   ): number {
     const explosionId = this.telemetry?.nextExplosionId() ?? this.rng.nextInt(1, 1e6);
-    const damagedIds = this._damagedIdSetPool.pop() ?? new Set<string>();
-    damagedIds.clear();
+    const isRootExplosion = !cascadeDamagedIds;
+    const damagedIds = cascadeDamagedIds ?? (this._damagedIdSetPool.pop() ?? new Set<string>());
+    if (isRootExplosion) {
+      damagedIds.clear();
+    }
     try {
     const isStrategic = ev.explosiveId === 'strategic_nuclear_weapon';
 
@@ -1162,7 +1168,8 @@ export class ExplosiveManager implements IResettable {
             airCombat,
             destruction,
             reducedMotion,
-            callbacks
+            callbacks,
+            damagedIds
           );
         },
         (destroyedEnt) =>
@@ -1202,9 +1209,11 @@ export class ExplosiveManager implements IResettable {
 
     return explosionId;
     } finally {
-      damagedIds.clear();
-      if (this._damagedIdSetPool.length < 6) {
-        this._damagedIdSetPool.push(damagedIds);
+      if (isRootExplosion) {
+        damagedIds.clear();
+        if (this._damagedIdSetPool.length < 6) {
+          this._damagedIdSetPool.push(damagedIds);
+        }
       }
     }
   }

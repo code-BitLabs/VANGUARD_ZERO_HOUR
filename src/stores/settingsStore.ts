@@ -438,7 +438,7 @@ export const settingsStore = createStore<SettingsStoreState>()(
     resetDefaults: () => {
       defaultSettingsDraftBuffer.cancel();
       const def = SettingsBundleSchema.parse({});
-      set({
+      const nextNonAudio = {
         display: def.display,
         graphics: def.graphics,
         input: def.input,
@@ -446,8 +446,14 @@ export const settingsStore = createStore<SettingsStoreState>()(
         hud: def.hud,
         accessibility: def.accessibility,
         developer: def.developer,
+      };
+      set(nextNonAudio);
+      const existing = SettingsManager.load();
+      SettingsManager.save({
+        version: 2,
+        ...nextNonAudio,
+        audio: existing.audio,
       });
-      SettingsManager.save(def);
     },
   }))
 );

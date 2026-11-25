@@ -11,6 +11,7 @@ import {
 } from '@/src/schemas/campaign.schema';
 import {
   MissionRecord,
+  MissionRecordSchema,
   ProgressionSave,
   ProgressionSaveSchema,
 } from '@/src/schemas/save.schema';
@@ -111,13 +112,29 @@ export function backfillStage7Fields(save: ProgressionSave): ProgressionSave {
   };
 }
 
+function stripPrototypePollutionKeys<T>(obj: T): T {
+  if (!obj || typeof obj !== 'object') return obj;
+  if (Array.isArray(obj)) {
+    return obj.map(stripPrototypePollutionKeys) as unknown as T;
+  }
+  const clean: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (k === '__proto__' || k === 'constructor' || k === 'prototype') {
+      continue;
+    }
+    clean[k] = stripPrototypePollutionKeys(v);
+  }
+  return clean as T;
+}
+
 /**
  * Executes ordered migrations and isolates unrecognized weapons/missions/modifiers into unknownArchiveFields.
  */
-function sanitizeAndQuarantine(input: Record<string, unknown>): {
+function sanitizeAndQuarantine(rawInput: Record<string, unknown>): {
   sanitized: Record<string, unknown>;
   hasFatalCorruption: boolean;
 } {
+  const input = stripPrototypePollutionKeys(rawInput);
   // Check fatal version or numeric bounds
   const ver = input.version;
   if (ver !== undefined && ver !== 1 && ver !== 2) {
@@ -196,13 +213,20 @@ function sanitizeAndQuarantine(input: Record<string, unknown>): {
     raw.weaponAttachments = attachments;
   }
 
-  // Quarantine unknown missionRecords (missionId > 5 or < 1)
+  // Quarantine unknown or invalid missionRecords (missionId > 5 or < 1, or schema violation)
   if (raw.missionRecords && typeof raw.missionRecords === 'object' && !Array.isArray(raw.missionRecords)) {
     const records = { ...(raw.missionRecords as Record<string, unknown>) };
     const quarantinedMissions: string[] = [];
     for (const key of Object.keys(records)) {
-      const rec = records[key] as Record<string, unknown> | undefined;
-      if (rec && typeof rec.missionId === 'number' && (rec.missionId < 1 || rec.missionId > 5)) {
+      if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
+        delete records[key];
+        continue;
+      }
+      const rec = records[key];
+      const parsed = MissionRecordSchema.safeParse(rec);
+      if (parsed.success) {
+        records[key] = parsed.data;
+      } else {
         unknownArchive[`missionRecord_${key}`] = rec;
         quarantinedMissions.push(key);
         delete records[key];
@@ -326,9 +350,9 @@ function sanitizeAndQuarantine(input: Record<string, unknown>): {
     }
   }
 
-  // Quarantine invalid squadRoster & ensure valid core roster
+  // Quarantine invalid squadRoster & ensure valid core roster with per-operator quarantine
   if (Array.isArray(raw.squadRoster)) {
-    const validOps: unknown[] = [];
+    const validOps: any[] = [];
     const quarantinedOps: unknown[] = [];
     for (const op of raw.squadRoster) {
       const parsed = SquadOperatorRecordSchema.safeParse(op);
@@ -341,7 +365,20 @@ function sanitizeAndQuarantine(input: Record<string, unknown>): {
     if (quarantinedOps.length > 0) {
       unknownArchive['quarantinedSquadRoster'] = quarantinedOps;
     }
-    raw.squadRoster = validOps.length >= 5 ? validOps : createDefaultCoreRoster();
+    if (validOps.length >= 5) {
+      raw.squadRoster = validOps;
+    } else {
+      // Per-item quarantine: merge valid operators with default roster for any missing operators
+      const defaultRoster = createDefaultCoreRoster();
+      const existingIds = new Set(validOps.map((o) => o.id));
+      const mergedRoster = [...validOps];
+      for (const defOp of defaultRoster) {
+        if (!existingIds.has(defOp.id)) {
+          mergedRoster.push(defOp);
+        }
+      }
+      raw.squadRoster = mergedRoster;
+    }
   }
 
   // Quarantine invalid playerCustomization

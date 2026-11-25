@@ -23,6 +23,6 @@ export const ReplayLogSchema = z.object({
   seed: z.number().optional(),
   difficulty: DifficultySchema.optional(),
   deploymentMode: DeploymentModeSchema.optional(),
-  frames: z.array(CompactInputFrameSchema).default([]),
+  frames: z.array(CompactInputFrameSchema).max(216_000).default([]),
 });
 export type ReplayLog = z.infer<typeof ReplayLogSchema>;

@@ -319,6 +319,7 @@ export class WeaponSystem implements IResettable {
   }
 
   public reset(): void {
+    this.animGraph.reset();
     this.resetLoadout();
   }
 
@@ -507,6 +508,7 @@ export class WeaponSystem implements IResettable {
   hasAnyHeavyOrdnanceAmmo(): boolean {
     const heavyIds: WeaponId[] = ['rocket_launcher', 'guided_missile', 'grenade_launcher'];
     for (const id of heavyIds) {
+      if (!this.isWeaponEquippedInMissionKit(id)) continue;
       const st = this.weapons.get(id);
       if (st && st.ammoInMag + st.reserveAmmo > 0) {
         return true;
@@ -767,38 +769,7 @@ export class WeaponSystem implements IResettable {
     const state = this.getActiveState();
     const cfg = state.config;
 
-    // Weapon slot hotkeys 1..9 or queued virtual slot
-    const queuedSlot = input.consumeQueuedWeaponSlot();
-    if (queuedSlot !== null && !inVehicle) {
-      const w = WEAPON_CATALOG.find((x) => x.slot === queuedSlot);
-      if (w && w.id !== this.activeWeaponId) {
-        this.selectWeapon(w.id);
-        this.updateViewModelTransform(dt, player);
-        return;
-      }
-    }
-    for (let i = 1; i <= 9; i++) {
-      if (input.wasKeyPressed?.(`Digit${i}`)) {
-        const w = WEAPON_CATALOG.find((x) => x.slot === i);
-        if (w && w.id !== this.activeWeaponId) {
-          this.selectWeapon(w.id);
-          this.updateViewModelTransform(dt, player);
-          return;
-        }
-      }
-    }
-
-    // Mouse wheel or virtual touch weapon cycle
-    const wheel = input.consumeWheelDelta();
-    if (wheel !== 0 && !inVehicle) {
-      const idx = WEAPON_CATALOG.findIndex((w) => w.id === this.activeWeaponId);
-      const step = wheel > 0 ? 1 : -1;
-      const nextIdx = (idx + step + WEAPON_CATALOG.length) % WEAPON_CATALOG.length;
-      this.selectWeapon(WEAPON_CATALOG[nextIdx].id);
-      this.updateViewModelTransform(dt, player);
-      return;
-    }
-
+    // Life safety: dead player cannot cycle, fire, or reload weapons
     if (!player.alive) {
       if (this.isReloading || this.lastReloadStage !== 'READY') {
         this.isReloading = false;
@@ -807,6 +778,41 @@ export class WeaponSystem implements IResettable {
         this.audio.cancelReloadFoley();
       }
       this.viewModelMuzzleLight.intensity = 0;
+      return;
+    }
+
+    // Weapon slot hotkeys 1..9 or queued virtual slot
+    const queuedSlot = input.consumeQueuedWeaponSlot();
+    if (queuedSlot !== null && !inVehicle) {
+      const w = WEAPON_CATALOG.find((x) => x.slot === queuedSlot);
+      if (w && this.isWeaponEquippedInMissionKit(w.id) && w.id !== this.activeWeaponId) {
+        this.selectWeapon(w.id);
+        this.updateViewModelTransform(dt, player);
+        return;
+      }
+    }
+    if (!inVehicle) {
+      for (let i = 1; i <= 9; i++) {
+        if (input.wasKeyPressed?.(`Digit${i}`)) {
+          const w = WEAPON_CATALOG.find((x) => x.slot === i);
+          if (w && this.isWeaponEquippedInMissionKit(w.id) && w.id !== this.activeWeaponId) {
+            this.selectWeapon(w.id);
+            this.updateViewModelTransform(dt, player);
+            return;
+          }
+        }
+      }
+    }
+
+    // Mouse wheel or virtual touch weapon cycle (constrained strictly to carried mission kit)
+    const wheel = input.consumeWheelDelta();
+    const carriedSlots = this.getCarriedMissionSlots();
+    if (wheel !== 0 && !inVehicle && carriedSlots.length > 0) {
+      const idx = carriedSlots.indexOf(this.activeWeaponId);
+      const step = wheel > 0 ? 1 : -1;
+      const nextIdx = (idx + step + carriedSlots.length) % carriedSlots.length;
+      this.selectWeapon(carriedSlots[nextIdx]);
+      this.updateViewModelTransform(dt, player);
       return;
     }
 
@@ -1039,7 +1045,7 @@ export class WeaponSystem implements IResettable {
       if (!c.alive) continue;
       const to = this._hitPoint.subVectors(c.position, camera.position);
       const dist = to.length();
-      if (dist > cfg.rangeMeters) continue;
+      if (dist <= 1e-4 || dist > cfg.rangeMeters) continue;
       to.divideScalar(dist);
       const dot = to.dot(this._rayDir);
       if (dot > bestDot) {
@@ -1628,7 +1634,7 @@ export class WeaponSystem implements IResettable {
       reloadStage,
       reloadProgress: reloadProg,
       equipProgress01: equipProg,
-      landingSpringOffset: 0,
+      landingSpringOffset: player.getLandingSpringOffset(),
       rightGripLocal: rig.rightGripLocal,
       leftForegripLocal: rig.leftForegripLocal,
       magazineSocketLocal: rig.magazineSocketLocal,

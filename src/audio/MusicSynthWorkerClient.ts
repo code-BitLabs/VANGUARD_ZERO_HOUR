@@ -94,6 +94,8 @@ export class MusicSynthWorkerClient {
           msg.error ||
           !(msg.left instanceof Float32Array) ||
           !(msg.right instanceof Float32Array) ||
+          msg.left.length === 0 ||
+          msg.left.length !== msg.right.length ||
           typeof msg.sampleRate !== 'number'
         ) {
           try {
@@ -132,9 +134,17 @@ export class MusicSynthWorkerClient {
     this.pending.clear();
   }
 
+  private rejectAllPending(reason: Error): void {
+    for (const job of this.pending.values()) {
+      clearTimeout(job.timerId);
+      job.reject(reason);
+    }
+    this.pending.clear();
+  }
+
   public dispose(): void {
     this.terminateWorker();
-    this.fallbackAllPendingToSync();
+    this.rejectAllPending(new DOMException('Synth worker client disposed', 'AbortError'));
   }
 
   private terminateWorker(): void {

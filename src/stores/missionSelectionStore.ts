@@ -61,6 +61,7 @@ function loadPersistedPref(): PersistedCampaignPref {
     const modeMap: Record<string, DeploymentMode> = {};
     if (parsed.missionDeploymentModes && typeof parsed.missionDeploymentModes === 'object') {
       for (const [k, v] of Object.entries(parsed.missionDeploymentModes)) {
+        if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
         const res = DeploymentModeSchema.safeParse(v);
         if (res.success) {
           modeMap[k] = res.data;
@@ -70,6 +71,7 @@ function loadPersistedPref(): PersistedCampaignPref {
     const seenMap: Record<string, string> = {};
     if (parsed.seenMissionBriefings && typeof parsed.seenMissionBriefings === 'object') {
       for (const [k, v] of Object.entries(parsed.seenMissionBriefings)) {
+        if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
         if (typeof v === 'string' && v.length > 0) {
           seenMap[k] = v;
         }
@@ -78,6 +80,7 @@ function loadPersistedPref(): PersistedCampaignPref {
     const dismissedMap: Record<string, boolean> = {};
     if (parsed.dismissedHintIds && typeof parsed.dismissedHintIds === 'object') {
       for (const [k, v] of Object.entries(parsed.dismissedHintIds)) {
+        if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
         if (Boolean(v)) {
           dismissedMap[k] = true;
         }

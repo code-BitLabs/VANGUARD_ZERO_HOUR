@@ -1,4 +1,5 @@
 const memoryStorageFallback = new Map<string, string>();
+const memoryFallbackActiveKeys = new Set<string>();
 
 function resolveBrowserLocalStorage(): Storage | null {
   try {
@@ -23,6 +24,10 @@ function isStorageQuotaError(err: unknown): boolean {
 }
 
 export function safeGetItem(key: string): string | null {
+  // If this key is actively routed to RAM fallback, read from memory to ensure coherent read-after-write
+  if (memoryFallbackActiveKeys.has(key)) {
+    return memoryStorageFallback.get(key) ?? null;
+  }
   const storage = resolveBrowserLocalStorage();
   if (storage) {
     try {
@@ -40,23 +45,27 @@ export function safeSetItem(
 ): { ok: boolean; quotaExceeded: boolean; usedMemoryFallback: boolean } {
   const storage = resolveBrowserLocalStorage();
   if (!storage) {
+    memoryFallbackActiveKeys.add(key);
     memoryStorageFallback.set(key, value);
     return { ok: true, quotaExceeded: false, usedMemoryFallback: true };
   }
   try {
     storage.setItem(key, value);
+    memoryFallbackActiveKeys.delete(key);
     memoryStorageFallback.delete(key);
     return { ok: true, quotaExceeded: false, usedMemoryFallback: false };
   } catch (err) {
-    memoryStorageFallback.set(key, value);
     if (isStorageQuotaError(err)) {
+      // Do not cache failed quota writes into memory as valid state
       return {
         ok: false,
         quotaExceeded: true,
-        usedMemoryFallback: true,
+        usedMemoryFallback: false,
       };
     }
     // SecurityError / private browsing restriction: keep session alive via in-memory store
+    memoryFallbackActiveKeys.add(key);
+    memoryStorageFallback.set(key, value);
     return {
       ok: true,
       quotaExceeded: false,
@@ -66,6 +75,7 @@ export function safeSetItem(
 }
 
 export function safeRemoveItem(key: string): void {
+  memoryFallbackActiveKeys.delete(key);
   memoryStorageFallback.delete(key);
   const storage = resolveBrowserLocalStorage();
   if (!storage) return;
@@ -77,5 +87,6 @@ export function safeRemoveItem(key: string): void {
 }
 
 export function clearMemoryStorageFallbackForTests(): void {
+  memoryFallbackActiveKeys.clear();
   memoryStorageFallback.clear();
 }

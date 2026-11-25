@@ -1,33 +1,10 @@
-import { AudioManager, SoundId } from '@/src/audio/AudioManager';
-import { PresentationCueBuffer } from '@/src/gameplay/simulation/PresentationCueBuffer';
+import { AudioManager } from '@/src/audio/AudioManager';
 import { MusicCommandPort } from '../contracts/GameCommandPort';
 import { MusicPlaybackSnapshot } from '@/src/audio/MusicPlayerController';
 import { MUSIC_TRACK_CATALOG } from '@/src/audio/MusicCatalog';
 
 export class AudioPresentationAdapter {
   constructor(private readonly audio: AudioManager) {}
-
-  public drainPresentationAudio(cueBuffer: PresentationCueBuffer): void {
-    cueBuffer.drainAudio((cue) => {
-      if (cue.spatial) {
-        this.audio.playSpatial(
-          cue.soundId as SoundId,
-          cue.x,
-          cue.y,
-          cue.z,
-          cue.priority,
-          cue.volume
-        );
-      } else {
-        this.audio.play2D(
-          cue.soundId as SoundId,
-          cue.priority,
-          cue.volume,
-          cue.detuneSemitones
-        );
-      }
-    });
-  }
 
   public createMusicCommandPort(): MusicCommandPort {
     const musicCtrl = this.audio.getMusicController();

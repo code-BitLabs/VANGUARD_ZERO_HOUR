@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { IResettable } from '@/src/core/contracts/IResettable';
 import { WeaponId } from '@/src/schemas/weapon.schema';
 import { HandGripPoseId } from './OperatorArmRig';
 
@@ -177,9 +178,10 @@ export interface AnimationGraphPoseOutput {
  *   so sprint-cancel, weapon switch, vault, vehicle entry, or death mid-reload never leaves
  *   hands or magazines in invalid poses.
  */
-export class FirstPersonAnimationGraph {
+export class FirstPersonAnimationGraph implements IResettable {
   private currentState: AnimationGraphStateId = 'IDLE';
   private previousReloading = false;
+  private previousReloadProgress = 0;
   private previousWeaponId: WeaponId = 'assault_rifle';
   private lastReloadStage: 'READY' | 'MAG_OUT' | 'MAG_IN' | 'CHAMBER' = 'READY';
   private elapsedSec = 0;
@@ -187,6 +189,19 @@ export class FirstPersonAnimationGraph {
   private interruptionRecoverBlend = 0;
   private readonly _leftHandTarget = new THREE.Vector3();
   private readonly interruptionHistory: InterruptionSemanticRecord[] = [];
+
+  reset(): void {
+    this.currentState = 'IDLE';
+    this.previousReloading = false;
+    this.previousReloadProgress = 0;
+    this.previousWeaponId = 'assault_rifle';
+    this.lastReloadStage = 'READY';
+    this.elapsedSec = 0;
+    this.triggerPulse = 0;
+    this.interruptionRecoverBlend = 0;
+    this._leftHandTarget.set(0, 0, 0);
+    this.interruptionHistory.length = 0;
+  }
 
   getCurrentState(): AnimationGraphStateId {
     return this.currentState;
@@ -248,20 +263,27 @@ export class FirstPersonAnimationGraph {
     this.interruptionRecoverBlend = Math.max(0, this.interruptionRecoverBlend - dt * 8.5);
 
     // 1. Detect interruption of an active reload or ADS state
-    if (this.previousReloading && !input.isReloading && input.reloadProgress < 0.98) {
-      let reason: AnimationInterruptionReason = 'reload_cancelled';
+    if (this.previousReloading && !input.isReloading) {
+      let reason: AnimationInterruptionReason | null = null;
       if (!input.alive) reason = 'player_downed';
       else if (input.inVehicle) reason = 'vehicle_entered';
       else if (input.weaponId !== this.previousWeaponId) reason = 'weapon_switched';
       else if (input.isVaulting) reason = 'vault_started';
       else if (input.isSprinting) reason = 'sprint_started';
-      this.handleInterruption(reason, this.lastReloadStage);
+      else if (this.previousReloadProgress < 0.90 && input.reloadProgress < 0.98) {
+        reason = 'reload_cancelled';
+      }
+
+      if (reason) {
+        this.handleInterruption(reason, this.lastReloadStage);
+      }
     } else if (input.weaponId !== this.previousWeaponId) {
       this.handleInterruption('weapon_switched', this.lastReloadStage);
     }
 
     this.previousWeaponId = input.weaponId;
     this.previousReloading = input.isReloading;
+    this.previousReloadProgress = input.reloadProgress;
     if (input.isReloading) {
       this.lastReloadStage = input.reloadStage;
     } else {

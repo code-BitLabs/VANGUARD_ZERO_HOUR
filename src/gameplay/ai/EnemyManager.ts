@@ -75,6 +75,7 @@ function mapArchetypeToWeapon(archetype: EnemyArchetype, index: number): EnemyWe
 export class EnemyManager implements IResettable {
   private enemies: EnemyUnit[] = [];
   private readonly navPathInbox: Array<{ unitId: string; wp: PathWaypoint3D }> = [];
+  private navEpoch = 0;
   private seq = 0;
   private waveSeq = 0;
   private pathSyncAccum = 0;
@@ -952,7 +953,9 @@ export class EnemyManager implements IResettable {
       }
       if (this._pathActiveUnitsScratch.length > 0 && workerBridge.isHealthy()) {
         const dispatchedIds = this._pathActiveUnitsScratch.map((u) => u.id);
+        const requestEpoch = this.navEpoch;
         void workerBridge.requestPaths3D(this._pathQueriesScratch).then((waypoints) => {
+          if (requestEpoch !== this.navEpoch) return;
           if (!waypoints || this.enemies.length === 0) return;
           for (let i = 0; i < Math.min(waypoints.length, dispatchedIds.length); i++) {
             const wp = waypoints[i];
@@ -2106,6 +2109,8 @@ export class EnemyManager implements IResettable {
   }
 
   clear(): void {
+    this.navEpoch++;
+    this.navPathInbox.length = 0;
     for (let i = 0; i < this.enemies.length; i++) {
       this.cargoLiftManager?.cancelRequestsForEntity(this.enemies[i].id);
     }

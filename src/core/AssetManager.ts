@@ -244,6 +244,7 @@ export class AssetManager {
       );
       worker.onmessage = (ev: MessageEvent<WorkerResponse | { requestId: number; error?: string }>) => {
         const msg = ev.data;
+        if (!msg || typeof msg !== 'object') return;
         const job = this.pendingWorkerJobs.get(msg.requestId);
         if (!job) return;
         this.pendingWorkerJobs.delete(msg.requestId);
@@ -251,11 +252,23 @@ export class AssetManager {
           job.reject(new Error(msg.error));
           return;
         }
+        const resp = msg as WorkerResponse;
+        if (
+          !(resp.albedoData instanceof Uint8Array) ||
+          !(resp.normalData instanceof Uint8Array) ||
+          !(resp.rmData instanceof Uint8Array) ||
+          resp.albedoData.length === 0 ||
+          resp.albedoData.length !== resp.normalData.length ||
+          resp.albedoData.length !== resp.rmData.length
+        ) {
+          job.reject(new Error('Invalid worker PBR synthesized pixel data'));
+          return;
+        }
         job.resolve({
-          albedoData: (msg as WorkerResponse).albedoData,
-          normalData: (msg as WorkerResponse).normalData,
-          rmData: (msg as WorkerResponse).rmData,
-          estimatedBytes: (msg as WorkerResponse).estimatedBytes,
+          albedoData: resp.albedoData,
+          normalData: resp.normalData,
+          rmData: resp.rmData,
+          estimatedBytes: resp.estimatedBytes,
         });
       };
       worker.onerror = () => {
@@ -380,13 +393,23 @@ export class AssetManager {
     const key = `${pattern}:${repeat[0]}x${repeat[1]}:${size}`;
     if (scope === 'shared') {
       const existing = this.pbrBundles.get(key);
-      if (existing) return existing;
+      if (existing) {
+        // True LRU: re-insert so it remains most-recently used in Map iteration order
+        this.pbrBundles.delete(key);
+        this.pbrBundles.set(key, existing);
+        return existing;
+      }
 
-      // Enforce resident cache cap by reusing same-pattern bundle if cache is full
+      // Enforce resident cache cap: evict oldest entry if at or above cap
       if (this.pbrBundles.size >= AssetManager.MAX_RESIDENT_PBR_BUNDLES) {
-        for (const [k, b] of this.pbrBundles.entries()) {
-          if (k.startsWith(`${pattern}:`)) {
-            return b;
+        const oldestKey = this.pbrBundles.keys().next().value;
+        if (oldestKey) {
+          const evicted = this.pbrBundles.get(oldestKey);
+          this.pbrBundles.delete(oldestKey);
+          if (evicted) {
+            this.resourceManager.release(`${oldestKey}:albedo`);
+            this.resourceManager.release(`${oldestKey}:normal`);
+            this.resourceManager.release(`${oldestKey}:rm`);
           }
         }
       }

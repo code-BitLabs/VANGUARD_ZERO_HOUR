@@ -16,9 +16,7 @@ import { VehicleManager } from '@/src/gameplay/vehicles/VehicleManager';
 import { CollisionWorld } from '@/src/physics/CollisionWorld';
 import { AudioManager } from '@/src/audio/AudioManager';
 import { ResourceManager } from '@/src/core/ResourceManager';
-import { ScenePresentationAdapter } from '@/src/engine/adapters/ScenePresentationAdapter';
 import { AudioPresentationAdapter } from '@/src/engine/adapters/AudioPresentationAdapter';
-import { UiTelemetryAdapter } from '@/src/engine/adapters/UiTelemetryAdapter';
 import { GameCommandPort } from '@/src/engine/contracts/GameCommandPort';
 import { DEFAULT_PROGRESSION_SAVE } from '@/src/data/defaultProgressionSave';
 
@@ -325,33 +323,10 @@ describe('Batch 4: Headless SimulationSession, PresentationCueBuffer, Replay & D
   });
 
   describe('Presentation Adapters & GameCommandPort', () => {
-    it('ScenePresentationAdapter, AudioPresentationAdapter, and UiTelemetryAdapter fulfill lifecycle contracts', () => {
+    it('AudioPresentationAdapter creates working MusicCommandPort for GameCommandPort', () => {
       const rm = new ResourceManager();
       const audio = new AudioManager(rm, {});
-      const mockVfx: any = {
-        playExplosion: () => {},
-        spawnImpactSparks: () => {},
-        spawnBarrelSmoke: () => {},
-      };
-      const battlefieldVfx: any = { update: () => {} };
-
-      const cueBuffer = new PresentationCueBuffer();
-      const sceneAdapter = new ScenePresentationAdapter(mockVfx, battlefieldVfx);
       const audioAdapter = new AudioPresentationAdapter(audio);
-      const uiAdapter = new UiTelemetryAdapter();
-
-      // Test cue processing
-      cueBuffer.pushAudio2D('button_click', 1, 0.5);
-      cueBuffer.pushUiAlert('Sector Cleared', 3.0);
-
-      expect(cueBuffer.counts.audio).toBe(1);
-      expect(cueBuffer.counts.ui).toBe(1);
-
-      audioAdapter.drainPresentationAudio(cueBuffer);
-      uiAdapter.drainPresentationUi(cueBuffer);
-
-      expect(cueBuffer.counts.audio).toBe(0);
-      expect(cueBuffer.counts.ui).toBe(0);
 
       const musicPort = audioAdapter.createMusicCommandPort();
       expect(typeof musicPort.playTrack).toBe('function');

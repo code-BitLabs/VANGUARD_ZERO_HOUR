@@ -578,6 +578,23 @@ export class SustainmentEconomyManager implements IResettable {
   }
 
   /**
+   * Fast pre-check whether an emergency ordnance pod can be deployed.
+   * Prevents premature mesh/material allocation when pod has already been dropped.
+   */
+  canDeployEmergencyOrdnancePod(opts: {
+    requiresHeavyOrdnance: boolean;
+    weapons: SustainmentWeaponTarget;
+    explosives: SustainmentExplosiveTarget;
+  }): boolean {
+    if (this.emergencyDropUsed || !opts.requiresHeavyOrdnance) return false;
+    if (this.hasAvailableAmmoStation()) return false;
+    if (opts.weapons.hasAnyHeavyOrdnanceAmmo() || opts.explosives.getC4Inventory() > 0) {
+      return false;
+    }
+    return true;
+  }
+
+  /**
    * Anti-softlock safeguard: if the player has zero heavy ordnance left during a mandatory
    * anti-armor/air/demolition stage and all map ammo crates are depleted or destroyed,
    * deploy a single emergency tactical ordnance pod near the player (never unlimited).
@@ -646,6 +663,7 @@ export class SustainmentEconomyManager implements IResettable {
     this.activeChannel = null;
     this.globalRepeatGuardSec = 0;
     this.emergencyDropUsed = false;
+    this.emergencySeq = 0;
   }
 
   public reset(): void {
