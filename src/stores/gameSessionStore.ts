@@ -14,6 +14,7 @@ import {
   CampaignRebaseDiff,
 } from '@/src/campaign/CampaignEventLedger';
 import { DeploymentMode, ReplayMode } from '@/src/schemas/campaign.schema';
+import type { EngineDiagnosticsSnapshot } from '@/src/core/contracts/engineDiagnostics';
 import { MissionResultPayload, SquadOperatorMissionReport } from './progressionStore';
 
 export interface DebriefSummary extends MissionResultPayload {
@@ -52,31 +53,6 @@ export interface DownedState {
   lastHits: DamageTelemetryRecord[];
   canRestartCheckpoint: boolean;
   canUseSoloTraumaRevive?: boolean;
-}
-
-export interface EngineDiagnosticsSnapshot {
-  fps: number;
-  frameMs: number;
-  physicsMs: number;
-  aiMs: number;
-  gameplayMs: number;
-  renderSubmitMs: number;
-  drawCalls: number;
-  triangles: number;
-  activeGeometries: number;
-  activeTextures: number;
-  activeSharedRes: number;
-  activeMissionRes: number;
-  activePooledVfx: number;
-  activeAudioVoices: number;
-  activeEnemies: number;
-  renderScale: number;
-  governorTier: string;
-  fps1PercentLow?: number;
-  renderWidth?: number;
-  renderHeight?: number;
-  pixelRatio?: number;
-  memoryUsedMb?: number | null;
 }
 
 export interface GameSessionState {

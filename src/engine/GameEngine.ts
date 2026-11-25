@@ -74,14 +74,10 @@ import { CollisionWorld, RayHit } from '@/src/physics/CollisionWorld';
 import { DIFFICULTY_COMBAT_PROFILES } from '@/src/schemas/combat.schema';
 import { Difficulty } from '@/src/schemas/common.schema';
 import { EXPLOSIVE_BY_ID } from '@/src/schemas/explosive.schema';
-import { AirUnitType, MissionConfig } from '@/src/schemas/mission.schema';
+import { MissionConfig } from '@/src/schemas/mission.schema';
 import { WeaponId } from '@/src/schemas/weapon.schema';
-import { audioSettingsStore } from '@/src/stores/audioSettingsStore';
-import { gameSessionStore } from '@/src/stores/gameSessionStore';
-import { missionSelectionStore } from '@/src/stores/missionSelectionStore';
-import { MissionResultPayload, progressionStore } from '@/src/stores/progressionStore';
-import { settingsStore } from '@/src/stores/settingsStore';
-import { uiStore } from '@/src/stores/uiStore';
+import type { MissionResultPayload } from '@/src/schemas/campaign.schema';
+import { EngineStoreBridge } from '@/src/engine/adapters/EngineStoreBridge';
 import { WorkerBridge } from '@/src/workers/WorkerBridge';
 import { DestructionSystem } from '@/src/world/DestructionSystem';
 import type { SceneLights } from '@/src/world/LightingRig';
@@ -102,6 +98,7 @@ import { WorldScenePresenter } from '@/src/rendering/WorldScenePresenter';
 import { HudSnapshotPublisher } from '@/src/engine/adapters/HudSnapshotPublisher';
 import { InputManager } from '@/src/engine/input/InputManager';
 import { MissionLifecycleLoader } from '@/src/engine/lifecycle/MissionLifecycleLoader';
+import { planMissionDeployment } from '@/src/engine/lifecycle/MissionDeploymentPlanner';
 import { MissionLoadCoordinator } from '@/src/engine/lifecycle/MissionLoadCoordinator';
 import { PerformanceGovernor } from '@/src/engine/telemetry/PerformanceGovernor';
 import { PerformanceMonitor } from '@/src/engine/telemetry/PerformanceMonitor';
@@ -121,10 +118,13 @@ import { AudioPresentationAdapter } from './adapters/AudioPresentationAdapter';
 
 export class GameEngine implements GameCommandPort {
   private readonly resourceManager = new ResourceManager();
+  private readonly stores = new EngineStoreBridge();
   private readonly assetManager: AssetManager;
   private readonly renderer: EngineRenderer;
   private readonly governor: PerformanceGovernor;
-  private readonly monitor = new PerformanceMonitor();
+  private readonly monitor = new PerformanceMonitor((diagnostics) =>
+    this.stores.session.updateDiagnostics(diagnostics)
+  );
   private readonly audio: AudioManager;
   private readonly input: InputManager;
   private readonly loop: GameLoop;
@@ -269,7 +269,7 @@ export class GameEngine implements GameCommandPort {
 
 
   constructor(container: HTMLElement) {
-    const audioSettings = audioSettingsStore.getState();
+    const audioSettings = this.stores.audioSettings;
 
     this.assetManager = new AssetManager(this.resourceManager);
     this.renderer = new EngineRenderer(
@@ -281,7 +281,7 @@ export class GameEngine implements GameCommandPort {
         this.loop.stop();
         this.input.clearAllInputs();
         this.audio.suspend();
-        uiStore.getState().setContextLost(true);
+        this.stores.ui.setContextLost(true);
       },
       () => {
         this.assetManager.markTexturesNeedUpdate();
@@ -289,10 +289,10 @@ export class GameEngine implements GameCommandPort {
         this.surfaceDecals.markTexturesNeedUpdate();
         this.battlefieldVfx.markTexturesNeedUpdate();
         this.vfx.markTexturesNeedUpdate();
-        uiStore.getState().setContextLost(false);
+        this.stores.ui.setContextLost(false);
         this.audio.resume();
         this.loop.start();
-        if (this.pausedByContextLoss && uiStore.getState().screen === 'playing') {
+        if (this.pausedByContextLoss && this.stores.ui.screen === 'playing') {
           this.loop.setPaused(false);
         }
       }
@@ -305,7 +305,7 @@ export class GameEngine implements GameCommandPort {
       this.renderer.registerMaterialForShadows(mat);
     });
 
-    const initialGraphics = settingsStore.getState().graphics;
+    const initialGraphics = this.stores.settings.graphics;
     this.battlefieldVfx = new BattlefieldVfxSystem(
       this.renderer.scene,
       this.renderer.isSoftwareGl,
@@ -328,7 +328,7 @@ export class GameEngine implements GameCommandPort {
     );
 
     this.audio = new AudioManager(this.resourceManager, audioSettings, (prefs) => {
-      const cur = audioSettingsStore.getState();
+      const cur = this.stores.audioSettings;
       if (
         cur.musicTrackId !== prefs.musicTrackId ||
         cur.musicShuffle !== prefs.musicShuffle ||
@@ -340,16 +340,16 @@ export class GameEngine implements GameCommandPort {
     });
     this.input = new InputManager(
       this.resourceManager,
-      settingsStore.getState().input,
+      this.stores.settings.input,
       (locked) => {
-        const wasLocked = uiStore.getState().pointerLocked;
-        uiStore.getState().setPointerLocked(locked);
+        const wasLocked = this.stores.ui.pointerLocked;
+        this.stores.ui.setPointerLocked(locked);
         if (locked) {
           this.suppressAutoPauseOnUnlock = false;
           return;
         }
         // Auto-pause only if pointer lock was active and dropped unexpectedly during active play
-        if (wasLocked && uiStore.getState().screen === 'playing') {
+        if (wasLocked && this.stores.ui.screen === 'playing') {
           if (this.suppressAutoPauseOnUnlock) {
             this.suppressAutoPauseOnUnlock = false;
           } else {
@@ -363,12 +363,12 @@ export class GameEngine implements GameCommandPort {
         if (performance.now() - this.lastPointerUnlockPauseMs < 200) {
           return;
         }
-        const scr = uiStore.getState().screen;
+        const scr = this.stores.ui.screen;
         if (scr === 'playing') this.pauseMission();
         else if (scr === 'paused') this.resumeMission();
       },
       () => {
-        const ui = uiStore.getState();
+        const ui = this.stores.ui;
         return ui.screen === 'playing' && !ui.tacticalOverviewOpen && !ui.combatDebugOpen;
       }
     );
@@ -403,12 +403,12 @@ export class GameEngine implements GameCommandPort {
     this.weapons = this.world.weapons;
     this.weapons.setProgressionPort({
       getSaveSnapshot: () => ({
-        weaponUpgrades: progressionStore.getState().save.weaponUpgrades,
-        weaponAttachments: progressionStore.getState().save.weaponAttachments,
+        weaponUpgrades: this.stores.progression.save.weaponUpgrades,
+        weaponAttachments: this.stores.progression.save.weaponAttachments,
       }),
-      spendRequisition: (cost) => progressionStore.getState().spendRequisition(cost),
+      spendRequisition: (cost) => this.stores.progression.spendRequisition(cost),
       getUpgradeLevel: (wId, stat) =>
-        progressionStore.getState().getUpgradeLevel(wId as any, stat as any),
+        this.stores.progression.getUpgradeLevel(wId as any, stat as any),
     });
     this.enemies = this.world.enemies;
     this.vehicles = this.world.vehicles;
@@ -531,17 +531,17 @@ export class GameEngine implements GameCommandPort {
       },
       getMissionDirector: () => this.missionDirector,
       getActiveScope: () => this.activeEntityScope ?? this.activeScope,
-      getDifficulty: () => missionSelectionStore.getState().difficulty,
+      getDifficulty: () => this.stores.mission.difficulty,
       onHitFeedback: (isHead, killed, dmg, hitKind) => {
-        gameSessionStore.getState().triggerHit(isHead, killed, dmg, hitKind);
+        this.stores.session.triggerHit(isHead, killed, dmg, hitKind);
       },
       onKillFeed: (entry) => {
-        gameSessionStore.getState().pushKillFeed(entry);
+        this.stores.session.pushKillFeed(entry);
       },
       getMotionScaleSettings: () => ({
-        cameraShakeIntensity: settingsStore.getState().gameplay.cameraShakeIntensity,
-        reducedMotion: settingsStore.getState().accessibility.reducedMotion,
-        screenShakeReduction: settingsStore.getState().accessibility.screenShakeReduction,
+        cameraShakeIntensity: this.stores.settings.gameplay.cameraShakeIntensity,
+        reducedMotion: this.stores.settings.accessibility.reducedMotion,
+        screenShakeReduction: this.stores.settings.accessibility.screenShakeReduction,
       }),
       onWeaponKill: (weaponId) => {
         this.weaponKillsMap[weaponId] = (this.weaponKillsMap[weaponId] ?? 0) + 1;
@@ -660,7 +660,7 @@ export class GameEngine implements GameCommandPort {
       getLights: () => this.lights,
     });
     this.graphicsCoordinator.initializeInitialProfile();
-    const resolvedSettings = settingsStore.getState();
+    const resolvedSettings = this.stores.settings;
     this.loop.setFpsCap(resolvedSettings.graphics.fpsCap);
     this.loop.setSoftwareGlPacing(this.renderer.isSoftwareGl);
     if (this.renderer.isSoftwareGl) {
@@ -699,6 +699,8 @@ export class GameEngine implements GameCommandPort {
       battlefieldVfx: this.battlefieldVfx,
       spatialAcoustics: this.spatialAcoustics,
       governor: this.governor,
+      setLoadProgress: (progress) => this.stores.session.setLoadProgress(progress),
+      getGraphicsSettings: () => this.stores.settings.graphics,
     });
 
     this.sustainmentService = new GameEngineSustainmentService({
@@ -714,7 +716,7 @@ export class GameEngine implements GameCommandPort {
       soloDirector: this.soloDirector,
       getActiveMission: () => this.activeMission,
       getDeploymentMode: () => this.activeDeploymentMode,
-      getDifficulty: () => missionSelectionStore.getState().difficulty,
+      getDifficulty: () => this.stores.mission.difficulty,
       getActiveModifierEffects: () => this.activeModifierEffects,
       isDownedActive: () => this.downedActive,
       setDownedActive: (d) => {
@@ -850,14 +852,14 @@ export class GameEngine implements GameCommandPort {
     this.input.clearAllInputs();
     this.flushPendingDefeatProgression();
     const resolvedMode: DeploymentMode =
-      deploymentMode ?? missionSelectionStore.getState().getDeploymentModeForMission(mission.id);
+      deploymentMode ?? this.stores.mission.getDeploymentModeForMission(mission.id);
     this.activeDeploymentMode = resolvedMode;
     this.simClock.reset(0);
     this.rng.setSeed(1337 + mission.id);
     this.activeOperationRunId = `op_${mission.id}_${++this.operationRunCounter}_${this.rng.nextInt(1, 100000)}`;
-    missionSelectionStore.getState().setSelectedMission(mission.id);
-    missionSelectionStore.getState().setDifficulty(difficulty);
-    missionSelectionStore.getState().setDeploymentMode(resolvedMode, mission.id);
+    this.stores.mission.setSelectedMission(mission.id);
+    this.stores.mission.setDifficulty(difficulty);
+    this.stores.mission.setDeploymentMode(resolvedMode, mission.id);
 
     // Cleanly unload prior diorama or mission before starting next one
     this.unloadCurrentWorld();
@@ -871,10 +873,10 @@ export class GameEngine implements GameCommandPort {
       checkpointDeathsCount: 0,
     };
 
-    const priorScreen = uiStore.getState().screen;
+    const priorScreen = this.stores.ui.screen;
     this.lifecycle.send({ type: 'SELECT_MISSION', missionId: mission.id });
-    uiStore.getState().setScreen('loading');
-    gameSessionStore.getState().resetSession();
+    this.stores.ui.setScreen('loading');
+    this.stores.session.resetSession();
 
     this.activeScope = scope;
     this.activeEntityScope = entityScope;
@@ -913,11 +915,11 @@ export class GameEngine implements GameCommandPort {
       this.lifecycle.send({ type: 'WORLD_READY' });
       this.audio.startMissionAmbienceAndMusic();
       this.suppressAutoPauseOnUnlock = false;
-      uiStore.getState().setDebugSimPaused(false);
+      this.stores.ui.setDebugSimPaused(false);
       this.loop.setPaused(false);
       this.loop.start();
-      uiStore.getState().setScreen('playing');
-      if (!(uiStore.getState().combatDebugOpen && !uiStore.getState().combatDebugCollapsed)) {
+      this.stores.ui.setScreen('playing');
+      if (!(this.stores.ui.combatDebugOpen && !this.stores.ui.combatDebugCollapsed)) {
         this.requestPointerLock();
       }
       this.publishHudSnapshot();
@@ -937,13 +939,13 @@ export class GameEngine implements GameCommandPort {
         message: err instanceof Error ? err.message : 'Mission initialization failed',
       });
       this.unloadToMenu();
-      uiStore.getState().showToast('Deployment Failed', 'Returned safely to tactical HQ.', 'error');
+      this.stores.ui.showToast('Deployment Failed', 'Returned safely to tactical HQ.', 'error');
     }
   }
 
   private flushPendingDefeatProgression(): void {
     if (!this.pendingDefeatPayload) return;
-    progressionStore.getState().recordMissionResult(this.pendingDefeatPayload);
+    this.stores.progression.recordMissionResult(this.pendingDefeatPayload);
     this.pendingDefeatPayload = null;
   }
 
@@ -951,7 +953,7 @@ export class GameEngine implements GameCommandPort {
     if (!this.activeMission || !this.missionDirector) return null;
     const snapshot = this.session.captureSnapshot({
       mission: this.activeMission,
-      difficulty: missionSelectionStore.getState().difficulty,
+      difficulty: this.stores.mission.difficulty,
       missionDirector: this.missionDirector,
       player: this.player,
       weapons: this.weapons,
@@ -1084,8 +1086,8 @@ export class GameEngine implements GameCommandPort {
     this.enemies.setWorkerBridge(this.workerBridge);
 
     // Stage 7 TRN-39: Resolve deterministic cross-mission campaign consequences for active replayMode
-    const saveSnapshot = progressionStore.getState().save;
-    const replayMode = missionSelectionStore.getState().replayMode;
+    const saveSnapshot = this.stores.progression.save;
+    const replayMode = this.stores.mission.replayMode;
     this.activeCampaignConsequences = resolveMissionConsequences(
       mission.id,
       saveSnapshot.campaignLedger,
@@ -1143,7 +1145,7 @@ export class GameEngine implements GameCommandPort {
     }
     this.lastExtractionAttemptLogged = false;
 
-    this.activeModifiers = [...(progressionStore.getState().save.activeModifiers ?? [])];
+    this.activeModifiers = [...(this.stores.progression.save.activeModifiers ?? [])];
     this.activeModifierEffects = computeCombinedModifierEffects(this.activeModifiers);
 
     this.monitor.reset();
@@ -1166,63 +1168,39 @@ export class GameEngine implements GameCommandPort {
     this.lastDuckedAlert = null;
     this.hudPublisher.publishDownedState(null, 0, true);
 
-    const completedObjectives = mission.objectives.filter((o) => completedSet.has(o.id));
     const incompleteObjectives = mission.objectives.filter((o) => !completedSet.has(o.id));
-    const convoyCompleted = completedObjectives.some((o) => o.type === 'convoy_intercept');
-    const waveCompleted = completedObjectives.some((o) => o.type === 'eliminate_wave');
 
-    const neededAirTypes = new Set<AirUnitType>();
-    let hasIncompleteOpenAirObj = false;
-    for (const o of incompleteObjectives) {
-      if (o.type === 'air_defense') {
-        if (o.targetAirUnitTypes && o.targetAirUnitTypes.length > 0) {
-          for (const t of o.targetAirUnitTypes) neededAirTypes.add(t);
-        } else {
-          hasIncompleteOpenAirObj = true;
-        }
-      }
-    }
-    const completedAirTypes = new Set<AirUnitType>();
-    for (const o of completedObjectives) {
-      if (o.type === 'air_defense' && o.targetAirUnitTypes) {
-        for (const t of o.targetAirUnitTypes) completedAirTypes.add(t);
-      }
-    }
+    const deploymentPlan = planMissionDeployment({
+      mission,
+      completedObjectiveIds: completedSet,
+      rollAirJitter: () => this.rng.next(),
+    });
 
-    if (!waveCompleted) {
-      for (const w of mission.initialWaves) {
-        this.enemies.spawnWave(w.archetype, w.count, w.spawnArea, w.radius, this.collisionWorld, scope);
-      }
-    } else if (incompleteObjectives.length > 0) {
-      const nextGroundObj =
-        incompleteObjectives.find((o) => o.type !== 'air_defense') ?? incompleteObjectives[0];
+    for (const wave of deploymentPlan.groundWaves) {
       this.enemies.spawnWave(
-        'elite_assault',
-        2,
-        { x: nextGroundObj.markerPos.x, y: 0, z: nextGroundObj.markerPos.z },
-        10,
+        wave.archetype,
+        wave.count,
+        wave.spawnArea,
+        wave.radius,
         this.collisionWorld,
         scope
       );
     }
 
-    for (const v of mission.vehicles) {
-      if (convoyCompleted && v.isConvoyTarget) continue;
-      this.vehicles.spawnVehicle(v.type, v.position, v.yaw, v.hostile, v.isConvoyTarget, this.collisionWorld, scope);
+    for (const vehicle of deploymentPlan.vehicles) {
+      this.vehicles.spawnVehicle(
+        vehicle.type,
+        vehicle.position,
+        vehicle.yaw,
+        vehicle.hostile,
+        vehicle.isConvoyTarget,
+        this.collisionWorld,
+        scope
+      );
     }
 
-    for (const a of mission.airUnits) {
-      if (
-        completedAirTypes.has(a.type) &&
-        !hasIncompleteOpenAirObj &&
-        !neededAirTypes.has(a.type)
-      ) {
-        continue;
-      }
-      for (let k = 0; k < a.count; k++) {
-        const angle = (k / Math.max(1, a.count)) * Math.PI * 2 + this.rng.next() * 0.4;
-        this.airCombat.spawnUnit(a.type, a.altitude, a.orbitRadius, angle, scope);
-      }
+    for (const airUnit of deploymentPlan.airUnits) {
+      this.airCombat.spawnUnit(airUnit.type, airUnit.altitude, airUnit.orbitRadius, airUnit.angle, scope);
     }
 
     this.healthPickups.spawnMapMedStations(mission.mapId, this.collisionWorld, scope, difficulty);
@@ -1352,7 +1330,7 @@ export class GameEngine implements GameCommandPort {
     restoredCheckpoint?: MissionCheckpointSnapshot,
     skipShaderPrewarm = false
   ): void {
-    const gSettings = settingsStore.getState().graphics;
+    const gSettings = this.stores.settings.graphics;
     this.player.snapInterpolation();
     // Immediately align camera with spawned player eye position before Frame 0 render/projection
     this.player.syncCamera(
@@ -1404,7 +1382,7 @@ export class GameEngine implements GameCommandPort {
 
   public async restartMission(): Promise<void> {
     if (this.activeMission) {
-      const diff = missionSelectionStore.getState().difficulty;
+      const diff = this.stores.mission.difficulty;
       const currentWep = this.weapons.getActiveState().config.id;
       await this.startMission(this.activeMission.id, diff, currentWep, this.activeDeploymentMode);
     }
@@ -1419,7 +1397,7 @@ export class GameEngine implements GameCommandPort {
   }
 
   public isPaused(): boolean {
-    return uiStore.getState().screen === 'paused';
+    return this.stores.ui.screen === 'paused';
   }
 
   public selectWeapon(weaponId: WeaponId): void {
@@ -1462,28 +1440,28 @@ export class GameEngine implements GameCommandPort {
   }
 
   pauseMission(): void {
-    if (uiStore.getState().screen !== 'playing') return;
+    if (this.stores.ui.screen !== 'playing') return;
     this.suppressAutoPauseOnUnlock = false;
-    uiStore.getState().setDebugSimPaused(false);
+    this.stores.ui.setDebugSimPaused(false);
     this.input.exitPointerLock();
     this.input.clearAllInputs();
     this.loop.setPaused(true);
     this.loop.stop();
     this.lifecycle.send({ type: 'PAUSE' });
-    uiStore.getState().setScreen('paused');
+    this.stores.ui.setScreen('paused');
   }
 
   resumeMission(): void {
-    if (uiStore.getState().screen !== 'paused') return;
+    if (this.stores.ui.screen !== 'paused') return;
     this.audio.resume();
     this.audio.unlock();
     this.suppressAutoPauseOnUnlock = false;
-    uiStore.getState().setDebugSimPaused(false);
+    this.stores.ui.setDebugSimPaused(false);
     this.loop.setPaused(false);
     this.loop.start();
     this.lifecycle.send({ type: 'RESUME' });
-    uiStore.getState().setScreen('playing');
-    if (!(uiStore.getState().combatDebugOpen && !uiStore.getState().combatDebugCollapsed)) {
+    this.stores.ui.setScreen('playing');
+    if (!(this.stores.ui.combatDebugOpen && !this.stores.ui.combatDebugCollapsed)) {
       this.requestPointerLock();
     }
   }
@@ -1491,7 +1469,7 @@ export class GameEngine implements GameCommandPort {
   restartCheckpoint(): void {
     if (!this.activeMission) return;
     const mission = this.activeMission;
-    const difficulty = missionSelectionStore.getState().difficulty;
+    const difficulty = this.stores.mission.difficulty;
     const currentWeaponId = this.weapons.getActiveState().config.id;
     const scope: ResourceScope = `mission:${mission.id}`;
     const entityScope: ResourceScope = `mission:${mission.id}:entities`;
@@ -1558,7 +1536,7 @@ export class GameEngine implements GameCommandPort {
       this.latestSquadHudSummary = undefined;
       this.downedActive = false;
       this.downedTimerSec = 0;
-      gameSessionStore.getState().resetSession();
+      this.stores.session.resetSession();
 
       this.populateEntitiesAndPlayerStep(
         mission,
@@ -1584,7 +1562,7 @@ export class GameEngine implements GameCommandPort {
       this.activeScope = scope;
       this.activeEntityScope = entityScope;
       this.activeMission = mission;
-      gameSessionStore.getState().resetSession();
+      this.stores.session.resetSession();
 
       this.populateMissionWorld(
         mission,
@@ -1598,11 +1576,11 @@ export class GameEngine implements GameCommandPort {
     this.lifecycle.send({ type: 'RESTART_MISSION' });
     this.audio.startMissionAmbienceAndMusic();
     this.suppressAutoPauseOnUnlock = false;
-    uiStore.getState().setDebugSimPaused(false);
+    this.stores.ui.setDebugSimPaused(false);
     this.loop.setPaused(false);
     this.loop.start();
-    uiStore.getState().setScreen('playing');
-    if (!(uiStore.getState().combatDebugOpen && !uiStore.getState().combatDebugCollapsed)) {
+    this.stores.ui.setScreen('playing');
+    if (!(this.stores.ui.combatDebugOpen && !this.stores.ui.combatDebugCollapsed)) {
       this.requestPointerLock();
     }
     this.publishHudSnapshot();
@@ -1613,14 +1591,14 @@ export class GameEngine implements GameCommandPort {
     this.attemptContext = null;
     this.activeCheckpointSnapshot = null;
     this.suppressAutoPauseOnUnlock = false;
-    uiStore.getState().setDebugSimPaused(false);
+    this.stores.ui.setDebugSimPaused(false);
     this.input.exitPointerLock();
     this.unloadToMenu(targetScreen);
   }
 
   requestPointerLock(): void {
-    const touchOverride = uiStore.getState().touchHudOverride;
-    const touchMode = settingsStore.getState().input.touchMode;
+    const touchOverride = this.stores.ui.touchHudOverride;
+    const touchMode = this.stores.settings.input.touchMode;
     const isCoarse =
       typeof window !== 'undefined' &&
       Boolean(
@@ -1667,7 +1645,7 @@ export class GameEngine implements GameCommandPort {
     this.loop.setPaused(true);
     this.loop.stop();
     this.clearWorldState();
-    uiStore.getState().setScreen(targetScreen);
+    this.stores.ui.setScreen(targetScreen);
   }
 
   private unloadCurrentWorld(): void {
@@ -1722,7 +1700,7 @@ export class GameEngine implements GameCommandPort {
   }
 
   private onSampleInput = (): void => {
-    if (uiStore.getState().screen !== 'playing' || !this.activeMission || !this.missionDirector) return;
+    if (this.stores.ui.screen !== 'playing' || !this.activeMission || !this.missionDirector) return;
 
     // [E] Context-sensitive interact: Supply crate, plant charge on objective cache, or enter/exit vehicle
     if (this.input.wasActionPressed('interact')) {
@@ -1739,10 +1717,10 @@ export class GameEngine implements GameCommandPort {
       this.audio.play2D('ui_click', 3, 0.35);
       this.missionDirector.showAlert(`CAMERA: ${VEHICLE_CAMERA_MODE_LABELS[nextCam]}`, 1.4);
     }
-    const settings = settingsStore.getState();
+    const settings = this.stores.settings;
     const devActive = isDeveloperModeActiveForSetting(settings.developer.devModeEnabled);
     const sandboxAuthorized = devActive && settings.developer.sandboxOrdnanceAuthorized;
-    const req = progressionStore.getState().save.requisitionPoints;
+    const req = this.stores.progression.save.requisitionPoints;
 
     // [C] Hold to aim/prime C4 wireframe, release (or touch tap) to place/detonate; [Shift+C] / Touch Detonate detonates immediately
     const c4Held = !inVehicle && this.input.isActionHeld('c4');
@@ -1819,7 +1797,7 @@ export class GameEngine implements GameCommandPort {
         this.explosives.callBombStrike(
           this.renderer.camera,
           this.collisionWorld,
-          (cost) => progressionStore.getState().spendRequisition(cost),
+          (cost) => this.stores.progression.spendRequisition(cost),
           sandboxAuthorized,
           entityScope,
           (msg, dur) => this.missionDirector?.showAlert(msg, dur)
@@ -1839,7 +1817,7 @@ export class GameEngine implements GameCommandPort {
     }
     if (this.input.wasActionPressed('confirmNuke')) {
       this.explosives.confirmStrategicNuke(
-        (cost) => progressionStore.getState().spendRequisition(cost),
+        (cost) => this.stores.progression.spendRequisition(cost),
         sandboxAuthorized,
         entityScope,
         (msg, dur) => this.missionDirector?.showAlert(msg, dur)
@@ -1862,7 +1840,7 @@ export class GameEngine implements GameCommandPort {
     // When Developer Mode is active, F3/F4 control Diagnostics & Combat Debug overlays so avoid dual-firing.
     if (this.activeDeploymentMode === 'fireteam') {
       const devActive = isDeveloperModeActiveForSetting(
-        settingsStore.getState().developer.devModeEnabled
+        this.stores.settings.developer.devModeEnabled
       );
       if (this.input.wasActionPressed('squadOrderFollow')) {
         this.issueSquadCommand('REGROUP', 'desktop_quick_key');
@@ -2059,7 +2037,7 @@ export class GameEngine implements GameCommandPort {
   }
 
   private getMotionScaleSettings(): MotionScaleSettings {
-    const s = settingsStore.getState();
+    const s = this.stores.settings;
     return {
       cameraShakeIntensity: s.gameplay?.cameraShakeIntensity ?? 1.0,
       reducedMotion: Boolean(s.accessibility?.reducedMotion),
@@ -2122,14 +2100,14 @@ export class GameEngine implements GameCommandPort {
 
   private onFixedStep = (dt: number): void => {
     this.audio.tick(dt);
-    const screen = uiStore.getState().screen;
+    const screen = this.stores.ui.screen;
     if (screen !== 'playing' || !this.missionDirector || !this.activeMission) {
       return;
     }
 
     const inVehicle = this.vehicles.getPlayerVehicle() !== null;
     const weaponCfg = this.weapons.getActiveState().config;
-    const settings = settingsStore.getState();
+    const settings = this.stores.settings;
 
     this.player.touchAimFrictionScale = inVehicle ? 1.0 : this.computeTouchAimFrictionScale();
     this.player.setMotionSettings(
@@ -2159,7 +2137,7 @@ export class GameEngine implements GameCommandPort {
           cue.hitKind ?? 'flesh'
         );
       } else if (cue.kind === 'kill_feed' && cue.killFeedItem) {
-        gameSessionStore.getState().pushKillFeed(cue.killFeedItem);
+        this.stores.session.pushKillFeed(cue.killFeedItem);
       } else if (cue.kind === 'alert' && cue.text) {
         this.missionDirector?.showAlert(cue.text, cue.durationSec ?? 3.0);
       } else if (cue.kind === 'subtitle' && cue.text) {
@@ -2269,13 +2247,13 @@ export class GameEngine implements GameCommandPort {
   };
 
   private onScheduleAI = (dt: number): void => {
-    if (uiStore.getState().screen !== 'playing' || !this.activeScope || !this.workerBridge) return;
+    if (this.stores.ui.screen !== 'playing' || !this.activeScope || !this.workerBridge) return;
     this.workerBridge.flushCollisionRegionUpdates(this.collisionWorld.spatialHash);
     hardwareReadinessHarness.recordFrameTimeMs(dt * 1000);
   };
 
   private onUpdateVfx = (dt: number): void => {
-    if (uiStore.getState().screen !== 'playing') return;
+    if (this.stores.ui.screen !== 'playing') return;
     this.worldScenePresenter.drainPresentationVfx(this.world.cueBuffer, this.vfx);
     this.vfx.update(dt, this.renderer.camera.position);
     this.battlefieldVfx.update(dt, this.renderer.camera.position);
@@ -2290,7 +2268,7 @@ export class GameEngine implements GameCommandPort {
   };
 
   private onUpdateAudio = (): void => {
-    if (uiStore.getState().screen !== 'playing') return;
+    if (this.stores.ui.screen !== 'playing') return;
     this.audioPresenter.drainPresentationAudio(this.world.cueBuffer);
     this.renderer.camera.getWorldDirection(this._audioDir);
     this.audio.updateListener(
@@ -2305,13 +2283,13 @@ export class GameEngine implements GameCommandPort {
 
   private onRender = (dt = 1 / 60, alpha = 1): void => {
     if (this.renderer.isContextLost()) return;
-    const screen = uiStore.getState().screen;
+    const screen = this.stores.ui.screen;
     // Never waste GPU/CPU cycles rendering an invisible 3D scene behind opaque menu overlays or frozen pause screen
     if (screen !== 'playing') return;
     const t0 = performance.now();
     const inVehicle = this.vehicles.getPlayerVehicle() !== null;
     if (!inVehicle && this.activeMission && this.player.alive) {
-      const settings = settingsStore.getState();
+      const settings = this.stores.settings;
       const weaponCfg = this.weapons.getActiveState().config;
       this.player.syncCamera(
         this.renderer.camera,
@@ -2338,7 +2316,7 @@ export class GameEngine implements GameCommandPort {
   };
 
   private onFrameMeasured = (frameMs: number, rawDt = 1 / 60): void => {
-    if (uiStore.getState().screen !== 'playing') return;
+    if (this.stores.ui.screen !== 'playing') return;
     if (this._perfProbeFramesMs.length < 360) {
       this._perfProbeFramesMs.push(frameMs);
     } else {
@@ -2375,7 +2353,7 @@ export class GameEngine implements GameCommandPort {
         const pct = (p: number) =>
           sorted.length === 0 ? 0 : sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))];
         return {
-          screen: uiStore.getState().screen,
+          screen: this.stores.ui.screen,
           missionId: this.activeMission?.id ?? null,
           sampleCount: sorted.length,
           frameMsP50: Number(pct(0.5).toFixed(2)),
@@ -2408,7 +2386,7 @@ export class GameEngine implements GameCommandPort {
   }
 
   private computeTouchAimFrictionScale(): number {
-    const inputSettings = settingsStore.getState().input;
+    const inputSettings = this.stores.settings.input;
     if (!inputSettings.mobileAimAssist) return 1.0;
     if (this.hudPublisher.resolveEffectiveDevice(this.input) !== 'touch') return 1.0;
 
@@ -2518,5 +2496,6 @@ export class GameEngine implements GameCommandPort {
     this.assetManager.dispose();
     this.renderer.dispose();
     this.resourceManager.disposeAll();
+    this.stores.dispose();
   }
 }

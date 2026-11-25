@@ -682,6 +682,8 @@ describe('Stage 10 Audit Stabilization Suite (AUD-01 .. AUD-12)', () => {
       battlefieldVfx: {} as never,
       spatialAcoustics: {} as never,
       governor: {} as never,
+      setLoadProgress: () => {},
+      getGraphicsSettings: () => ({ maxDpr: 1, shadowsEnabled: true, bloomEnabled: false }),
     });
 
     loader.prewarmCombatShaders();

@@ -117,20 +117,6 @@ const SCHEMA_TO_DATA_ALLOWLIST = new Set<string>([]);
 
 const RENDERING_TO_ENGINE_ALLOWLIST = new Set<string>([]);
 
-const ENGINE_TO_STORES_ALLOWLIST = new Set<string>([
-  'src/engine/GameEngine.ts -> src/stores/audioSettingsStore.ts',
-  'src/engine/GameEngine.ts -> src/stores/gameSessionStore.ts',
-  'src/engine/GameEngine.ts -> src/stores/missionSelectionStore.ts',
-  'src/engine/GameEngine.ts -> src/stores/progressionStore.ts',
-  'src/engine/GameEngine.ts -> src/stores/settingsStore.ts',
-  'src/engine/GameEngine.ts -> src/stores/uiStore.ts',
-  'src/engine/adapters/GraphicsAdaptiveCoordinator.ts -> src/stores/settingsStore.ts',
-  'src/engine/adapters/GraphicsAdaptiveCoordinator.ts -> src/stores/uiStore.ts',
-  'src/engine/lifecycle/MissionLifecycleLoader.ts -> src/stores/gameSessionStore.ts',
-  'src/engine/lifecycle/MissionLifecycleLoader.ts -> src/stores/settingsStore.ts',
-  'src/engine/telemetry/PerformanceMonitor.ts -> src/stores/gameSessionStore.ts',
-]);
-
 const UI_BOUNDARY_ALLOWLIST = new Set<string>([
   'src/ui/features/debug/CombatDebugOverlay.tsx -> src/gameplay/diagnostics/DiagnosticExporter.ts',
   'src/ui/features/debug/tabs/DebugExportTab.tsx -> src/gameplay/diagnostics/DiagnosticExporter.ts',
@@ -290,10 +276,7 @@ describe('Architecture Fitness Gates (Rules A, A2, B, C, E, F)', () => {
         const dstLayer = getLayer(dst);
         if ((srcLayer === 'engine' || srcLayer === 'rendering') && !src.includes('/adapters/')) {
           if (dstLayer === 'stores') {
-            const edge = `${src} -> ${dst}`;
-            if (!ENGINE_TO_STORES_ALLOWLIST.has(edge)) {
-              engineStoreViolations.push(edge);
-            }
+            engineStoreViolations.push(`${src} -> ${dst}`);
           }
         } else if (srcLayer === 'ui' && dstLayer === 'gameplay') {
           const edge = `${src} -> ${dst}`;

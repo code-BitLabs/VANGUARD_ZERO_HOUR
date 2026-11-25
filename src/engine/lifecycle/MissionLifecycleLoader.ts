@@ -8,8 +8,7 @@ import { VehicleManager } from '@/src/gameplay/vehicles/VehicleManager';
 import { CollisionWorld } from '@/src/physics/CollisionWorld';
 import { Difficulty, MapId } from '@/src/schemas/common.schema';
 import { MissionConfig } from '@/src/schemas/mission.schema';
-import { gameSessionStore } from '@/src/stores/gameSessionStore';
-import { settingsStore } from '@/src/stores/settingsStore';
+import type { AssetLoadProgress } from '@/src/schemas/asset.schema';
 import { DestructionSystem } from '@/src/world/DestructionSystem';
 import { SceneLights, setupLightingRig } from '@/src/world/LightingRig';
 import {
@@ -47,6 +46,12 @@ export interface MissionLifecycleDependencies {
   readonly battlefieldVfx: BattlefieldVfxSystem;
   readonly spatialAcoustics: SpatialAcousticEngine;
   readonly governor: PerformanceGovernor;
+  readonly setLoadProgress: (progress: AssetLoadProgress) => void;
+  readonly getGraphicsSettings: () => {
+    maxDpr: number;
+    shadowsEnabled: boolean;
+    bloomEnabled: boolean;
+  };
 }
 
 /**
@@ -74,7 +79,7 @@ export class MissionLifecycleLoader {
   }
 
   reportLoadStage(loaded: number, total: number, currentAsset: string): void {
-    gameSessionStore.getState().setLoadProgress({
+    this.deps.setLoadProgress({
       loaded,
       total,
       currentAsset,
@@ -118,7 +123,7 @@ export class MissionLifecycleLoader {
     } = this.deps;
 
     const profile = governor.getProfile();
-    const gSettings = settingsStore.getState().graphics;
+    const gSettings = this.deps.getGraphicsSettings();
     const lights = setupLightingRig(
       renderer.scene,
       mission.lighting,

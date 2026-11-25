@@ -1,8 +1,10 @@
 import { ResourceManager } from '@/src/core/ResourceManager';
 import type { PerformanceTelemetrySnapshot } from '@/src/core/contracts/telemetry';
-import { gameSessionStore } from '@/src/stores/gameSessionStore';
+import type { EngineDiagnosticsSnapshot } from '@/src/core/contracts/engineDiagnostics';
 import { EngineRenderer } from '@/src/rendering/Renderer';
 import { PerformanceGovernor } from './PerformanceGovernor';
+
+const NOOP_DIAGNOSTICS_SINK = (_snapshot: EngineDiagnosticsSnapshot): void => {};
 
 export type SubsystemPhase =
   | 'physics'
@@ -16,6 +18,10 @@ export type SubsystemPhase =
   | 'ui';
 
 export class PerformanceMonitor {
+  constructor(
+    private readonly onDiagnostics: (snapshot: EngineDiagnosticsSnapshot) => void = NOOP_DIAGNOSTICS_SINK
+  ) {}
+
   private phases: Record<SubsystemPhase, number> = {
     physics: 0,
     ai: 0,
@@ -275,7 +281,7 @@ export class PerformanceMonitor {
             : 'WebGL2 CPU draw/triangle counters (hardware GPU timer query unavailable in browser)',
       };
 
-      gameSessionStore.getState().updateDiagnostics({
+      this.onDiagnostics({
         fps,
         fps1PercentLow,
         frameMs: Number(this.smoothedFrameMs.toFixed(2)),

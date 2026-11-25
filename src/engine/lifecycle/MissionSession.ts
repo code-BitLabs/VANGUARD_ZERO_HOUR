@@ -93,8 +93,6 @@ export class MissionSession {
   public attemptContext: MissionAttemptContext | null = null;
   public activeOperationRunId: string | null = null;
   public worldData: BuiltWorldData | null = null;
-  public downedActive = false;
-  public downedTimerSec = 0;
 
   public beginMission(
     mission: MissionConfig,
@@ -111,8 +109,6 @@ export class MissionSession {
     this.activeEntityScope = entityScope;
     this.activeOperationRunId = operationRunId;
     this.activeCheckpointSnapshot = null;
-    this.downedActive = false;
-    this.downedTimerSec = 0;
     this.attemptContext = {
       missionId: mission.id,
       difficulty,
@@ -234,7 +230,5 @@ export class MissionSession {
     this.attemptContext = null;
     this.activeOperationRunId = null;
     this.worldData = null;
-    this.downedActive = false;
-    this.downedTimerSec = 0;
   }
 }

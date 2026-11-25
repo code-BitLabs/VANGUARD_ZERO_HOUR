@@ -16,7 +16,8 @@ import { CombatEngagementCoordinator } from '@/src/gameplay/combat/CombatEngagem
 import { hardwareReadinessHarness } from '@/src/gameplay/diagnostics/HardwareReadinessHarness';
 import { buildMissionCampaignEventDrafts } from '@/src/campaign/MissionOutcomeBuilder';
 import { missionSelectionStore } from '@/src/stores/missionSelectionStore';
-import { progressionStore, MissionResultPayload } from '@/src/stores/progressionStore';
+import { progressionStore } from '@/src/stores/progressionStore';
+import type { MissionResultPayload } from '@/src/schemas/campaign.schema';
 import { gameSessionStore } from '@/src/stores/gameSessionStore';
 import { uiStore } from '@/src/stores/uiStore';
 import { MissionGrade } from '@/src/schemas/common.schema';
