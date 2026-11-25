@@ -1,12 +1,10 @@
 import { EnemyUnit } from '@/src/gameplay/ai/EnemyTypes';
 import { SquadTacticsCoordinator, SquadTacticalUnitInput } from '@/src/gameplay/ai/SquadTacticsCoordinator';
-import { WorkerBridge, PathQuery3D, PathWaypoint3D } from '@/src/workers/WorkerBridge';
+import { WorkerBridge, PathQuery3D } from '@/src/workers/WorkerBridge';
 import { PlayerController } from '@/src/gameplay/player/PlayerController';
+import type { NavPathInbox } from './NavPathInbox';
 
-export interface NavPathInboxItem {
-  unitId: string;
-  wp: PathWaypoint3D;
-}
+export type { NavPathInboxItem } from './NavPathInbox';
 
 export class EnemySquadTacticsSync {
   private squadEvalAccum = 0;
@@ -14,26 +12,11 @@ export class EnemySquadTacticsSync {
   private readonly _squadEvalInputsScratch: SquadTacticalUnitInput[] = [];
   private readonly _pathQueriesScratch: PathQuery3D[] = [];
   private readonly _pathActiveUnitsScratch: EnemyUnit[] = [];
-  public readonly navPathInbox: NavPathInboxItem[] = [];
 
-  constructor(private readonly squadTactics: SquadTacticsCoordinator) {}
-
-  public flushNavPathInbox(enemyById: Map<string, EnemyUnit>): void {
-    if (this.navPathInbox.length === 0) return;
-    for (let i = 0; i < this.navPathInbox.length; i++) {
-      const item = this.navPathInbox[i];
-      const u = enemyById.get(item.unitId);
-      if (u && u.alive && !u.isRidingLift) {
-        u.waypoint.set(item.wp.wx, item.wp.wy, item.wp.wz);
-        u.hasValidWaypoint = true;
-        u.activePortalId = item.wp.portalId;
-        u.activePortalKind = item.wp.portalKind;
-        u.targetLiftId = item.wp.liftId;
-        u.targetFloorIndex = item.wp.targetFloorIndex;
-      }
-    }
-    this.navPathInbox.length = 0;
-  }
+  constructor(
+    private readonly squadTactics: SquadTacticsCoordinator,
+    private readonly navPathInbox: NavPathInbox
+  ) {}
 
   public updateSquadTactics(
     dt: number,
@@ -103,8 +86,7 @@ export class EnemySquadTacticsSync {
     dt: number,
     enemies: EnemyUnit[],
     workerBridge: WorkerBridge,
-    playerPy: number,
-    navEpoch: number
+    playerPy: number
   ): void {
     this.pathSyncAccum += dt;
     if (this.pathSyncAccum < 0.45) return;
@@ -147,16 +129,10 @@ export class EnemySquadTacticsSync {
 
     if (this._pathActiveUnitsScratch.length > 0 && workerBridge.isHealthy()) {
       const dispatchedIds = this._pathActiveUnitsScratch.map((u) => u.id);
-      const requestEpoch = navEpoch;
+      const requestEpoch = this.navPathInbox.epoch;
       void workerBridge.requestPaths3D(this._pathQueriesScratch).then((waypoints) => {
-        if (requestEpoch !== navEpoch) return;
-        if (!waypoints || enemies.length === 0) return;
-        for (let i = 0; i < Math.min(waypoints.length, dispatchedIds.length); i++) {
-          const wp = waypoints[i];
-          if (wp) {
-            this.navPathInbox.push({ unitId: dispatchedIds[i], wp });
-          }
-        }
+        if (!waypoints) return;
+        this.navPathInbox.acceptResolved(requestEpoch, dispatchedIds, waypoints);
       });
     }
   }
@@ -164,7 +140,6 @@ export class EnemySquadTacticsSync {
   public reset(): void {
     this.squadEvalAccum = 0;
     this.pathSyncAccum = 0;
-    this.navPathInbox.length = 0;
     this._squadEvalInputsScratch.length = 0;
     this._pathQueriesScratch.length = 0;
     this._pathActiveUnitsScratch.length = 0;

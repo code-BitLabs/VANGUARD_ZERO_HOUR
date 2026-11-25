@@ -10,17 +10,12 @@ import {
   DIFFICULTY_COMBAT_PROFILES,
   DifficultyCombatProfile,
   ENEMY_WEAPON_PROFILES,
-  EnemyWeaponClass,
 } from '@/src/schemas/combat.schema';
 import { Difficulty } from '@/src/schemas/common.schema';
 import { EnemyArchetype } from '@/src/schemas/enemy.schema';
 import { IncomingThreatWarning, MiniMapBlip } from '@/src/schemas/events.schema';
-import {
-  AgentProfileId,
-  getAgentTraversalProfile,
-} from '@/src/navigation/AgentTraversalProfile';
+import { getAgentTraversalProfile } from '@/src/navigation/AgentTraversalProfile';
 import { WorkerBridge } from '@/src/workers/WorkerBridge';
-import { buildSoldierRig } from '@/src/world/rigs/EnemyRigBuilder';
 import { EnemyRigPool } from '@/src/world/rigs/EnemyRigPool';
 import { SimulationRng } from '@/src/gameplay/simulation/SimulationRng';
 import {
@@ -55,37 +50,19 @@ import { EnemySensoryEvaluator } from './systems/EnemySensoryEvaluator';
 import { EnemySquadTacticsSync } from './systems/EnemySquadTacticsSync';
 import { EnemyLocomotionController } from './systems/EnemyLocomotionController';
 import { EnemyCombatRangedCycle } from './systems/EnemyCombatRangedCycle';
+import { NavPathInbox, type NavPathInboxItem } from './systems/NavPathInbox';
+import { EnemyUnitSpawner } from './systems/EnemyUnitSpawner';
 
 export type { EnemyUnit } from './EnemyTypes';
-
-function mapArchetypeToWeapon(archetype: EnemyArchetype, index: number): EnemyWeaponClass {
-  switch (archetype) {
-    case 'sniper':
-      return 'enemy_sniper';
-    case 'heavy_armor':
-    case 'vehicle_crew':
-      return 'enemy_lmg';
-    case 'rocket_trooper':
-      return 'enemy_rocket';
-    case 'drone_operator':
-      return 'enemy_smg';
-    case 'elite_assault':
-      return index % 3 === 2 ? 'enemy_shotgun' : 'enemy_assault_rifle';
-    case 'infantry':
-    default:
-      return index % 4 === 3 ? 'enemy_smg' : 'enemy_assault_rifle';
-  }
-}
 
 export class EnemyManager implements IResettable {
   public readonly sensoryEvaluator = new EnemySensoryEvaluator();
   public readonly squadSync: EnemySquadTacticsSync;
   public readonly locomotionController = new EnemyLocomotionController();
   public readonly combatRangedCycle: EnemyCombatRangedCycle;
+  private readonly navPaths = new NavPathInbox();
+  private readonly spawner: EnemyUnitSpawner;
   private enemies: EnemyUnit[] = [];
-  private navEpoch = 0;
-  private seq = 0;
-  private waveSeq = 0;
   private readonly squadTactics = new SquadTacticsCoordinator();
   private difficulty: Difficulty = 'normal';
   private difficultyMult = 1.0;
@@ -184,7 +161,18 @@ export class EnemyManager implements IResettable {
     this.resourceManager.register('object3d', 'shared', () => this.scene.remove(laserLine));
     this.sniperLaserLine = laserLine;
     this.sniperLaserPositions = laserPositions;
-    this.squadSync = new EnemySquadTacticsSync(this.squadTactics);
+    this.squadSync = new EnemySquadTacticsSync(this.squadTactics, this.navPaths);
+    this.spawner = new EnemyUnitSpawner({
+      scene: this.scene,
+      resourceManager: this.resourceManager,
+      rigPool: this.rigPool,
+      coordinator: this.coordinator,
+      activeRng: () => this.ballistics?.rng ?? this.rng,
+      difficultyProfile: () => DIFFICULTY_COMBAT_PROFILES[this.difficulty],
+      damageMultiplier: () => this.difficultyMult,
+      syncHitboxes: (unit) => this.syncUnitHitboxes(unit),
+      notifyObjectAdded: (obj) => this.onObjectAddedToScene?.(obj),
+    });
     this.combatRangedCycle = new EnemyCombatRangedCycle({
       ballistics: this.ballistics ?? null,
       projectiles: this.projectiles,
@@ -414,193 +402,21 @@ export class EnemyManager implements IResettable {
     scope: ResourceScope,
     customSquadId?: string
   ): void {
-    const cfg = ENEMY_BY_ARCHETYPE[archetype];
-    const agentProfile: AgentProfileId =
-      archetype === 'heavy_armor' ? 'heavy_infantry' : 'standard_infantry';
-    const traversalProfile = getAgentTraversalProfile(agentProfile);
-    const squadId = customSquadId ?? `squad_${++this.waveSeq}_${archetype}`;
-    const activeRng = this.ballistics?.rng ?? this.rng;
-    const diffProf = DIFFICULTY_COMBAT_PROFILES[this.difficulty];
-    const elevatedSpawn = center.y > 0.4;
-
-    for (let i = 0; i < count; i++) {
-      const randA = activeRng.next();
-      const randR = activeRng.next();
-      const a = (i / Math.max(1, count)) * Math.PI * 2 + randA * 0.45;
-      const r =
-        count <= 1
-          ? 0
-          : elevatedSpawn || radius < 2.5
-            ? Math.min(radius, 0.75 + randR * Math.max(0.25, radius - 0.75))
-            : 2 + randR * Math.max(0.5, radius - 2);
-      const x = Math.max(-105, Math.min(105, center.x + Math.cos(a) * r));
-      const z = Math.max(-105, Math.min(105, center.z + Math.sin(a) * r));
-      const y = elevatedSpawn
-        ? collision.getSupportHeightAt(
-            x,
-            center.y + 0.8,
-            z,
-            traversalProfile.standingHeight,
-            traversalProfile.maxStepHeight,
-            traversalProfile.maxSlopeDeg
-          )
-        : collision.getGroundHeightAt(x, z);
-      const spawnPos = new THREE.Vector3(x, y, z);
-      const spawnVel = new THREE.Vector3(0, 0, 0);
-      const unitId = `enemy_${++this.seq}`;
-      // Push spawn position out of any solid walls or barriers immediately
-      collision.resolvePlayerCapsule(
-        spawnPos,
-        spawnVel,
-        traversalProfile.capsuleRadius,
-        traversalProfile.standingHeight,
-        traversalProfile.maxStepHeight,
-        0.016,
-        unitId,
-        undefined,
-        undefined,
-        traversalProfile.maxSlopeDeg
-      );
-
-      const pooled = this.rigPool.acquire(archetype, cfg.accentColor, scope, () =>
-        buildSoldierRig(cfg.accentColor, archetype, scope, this.resourceManager)
-      );
-      const rig = pooled.rig;
-      rig.root.position.copy(spawnPos);
-      if (!pooled.isRecycled) {
-        this.scene.add(rig.root);
-        this.onObjectAddedToScene?.(rig.root);
-        this.resourceManager.register('object3d', scope, () => this.scene.remove(rig.root));
-      }
-
-      const hp = Math.round(cfg.maxHealth * (0.85 + 0.15 * this.difficultyMult));
-      const armor = Math.round(cfg.maxArmor * this.difficultyMult);
-      const weaponClass = mapArchetypeToWeapon(archetype, i);
-      const weaponProf = ENEMY_WEAPON_PROFILES[weaponClass];
-
-      // Stagger initial patrol facing angles so not every unit stares straight down the spawn road
-      const patrolYaw = ((i * 1.618 + this.seq * 0.7) % 1) * Math.PI * 2 - Math.PI;
-      rig.root.rotation.y = patrolYaw;
-
-      this.coordinator?.registerUnit(unitId, squadId);
-
-      const unit: EnemyUnit = {
-        id: unitId,
-        squadId,
-        archetype,
-        displayName: cfg.displayName,
-        role: cfg.role,
-        weaponClass,
-        alive: true,
-        health: hp,
-        maxHealth: hp,
-        armor,
-        state: 'UNAWARE',
-        position: spawnPos,
-        velocity: spawnVel,
-        bodyCenter: new THREE.Vector3(),
-        headPosition: new THREE.Vector3(),
-        lowerBodyCenter: new THREE.Vector3(),
-        torsoBoxMin: new THREE.Vector3(),
-        torsoBoxMax: new THREE.Vector3(),
-        lowerBodyBoxMin: new THREE.Vector3(),
-        lowerBodyBoxMax: new THREE.Vector3(),
-        yaw: patrolYaw,
-        patrolOrigin: spawnPos.clone(),
-        patrolYaw,
-        patrolTimer: 1.5 + (i % 4) * 0.9,
-        waypoint: spawnPos.clone(),
-        hasValidWaypoint: false,
-        coverTarget: null,
-        hasLos: false,
-        losBlockerId: null,
-        losLostDurationSec: 99,
-        obstructionStartSec: null,
-        blockedShotAttempts: 0,
-        lastLosRecoverySec: null,
-        detectedPlayer: false,
-        lastKnownPosition: null,
-        lkpTimestampSec: -999,
-        initialGraceTimerSec: diffProf.groundInitialGraceSec + (i % 3) * 0.25,
-        stateTimerSec: 0,
-        reactionTimerSec: 0,
-        aimDurationSec: 0,
-        fireTimer: 0.4 + (i % 5) * 0.18,
-        burstShotsRemaining: 0,
-        burstShotIndex: 0,
-        ammoInMag: weaponProf.magazineSize,
-        magSize: weaponProf.magazineSize,
-        isReloading: false,
-        reloadTimerSec: 0,
-        grenadeCooldown: 7 + (i % 4) * 2.5,
-        hitReactTimer: 0,
-        deathTimer: 0,
-        deathFallSign: this.seq % 2 === 0 ? 1 : -1,
-        flankParity: this.seq % 2 === 0 ? 1 : -1,
-        rigRef: rig,
-        rigAccentHex: cfg.accentColor,
-        rigRecycled: false,
-        walkPhase: (i * 0.8) % (Math.PI * 2),
-        aiAccum: (i % 6) * 0.02,
-        isMoving: false,
-        lastSpreadRad: weaponProf.baseSpreadRad,
-        lastDamageDealt: 0,
-        lastDamageTimeSec: null,
-        lastColliderHit: null,
-        activeContacts: 0,
-        maxPenetrationDepth: 0,
-        avoidanceDirX: 0,
-        avoidanceDirZ: 0,
-        avoidanceLatchTimerSec: 0,
-        meshRoot: rig.root,
-        pelvisGroup: rig.pelvisGroup,
-        torsoGroup: rig.torsoGroup,
-        leftLeg: rig.leftLeg,
-        rightLeg: rig.rightLeg,
-        leftKnee: rig.leftKnee,
-        rightKnee: rig.rightKnee,
-        weaponArm: rig.weaponArm,
-        rightForearm: rig.rightForearm,
-        leftArm: rig.leftArm,
-        leftForearm: rig.leftForearm,
-        headMesh: rig.headMesh,
-        muzzleFlash: rig.muzzleFlash,
-        hipRestY: rig.hipRestY,
-        animCrouchBlend: 0,
-        animAimBlend: 0,
-        animFireRecoilTimer: 0,
-        animMuzzleFlashTimer: 0,
-        animHitDirYaw: 0,
-        animHitHeadshot: false,
-        animPrevYaw: patrolYaw,
-        animTurnLean: 0,
-        animTime: (i * 0.43) % 6.28,
-        hasSpawnedDrone: false,
-        healthDropEvaluated: false,
-        telegraphTimerSec: 0,
-        telegraphDurationSec: 0,
-        telegraphKind: null,
-        agentProfile,
-        activePortalId: -1,
-        activePortalKind: null,
-        targetLiftId: null,
-        targetFloorIndex: -1,
-        portalWaitTimerSec: 0,
-        isRidingLift: false,
-        grounded: true,
-        actualHorizSpeed: 0,
-        actualVertSpeed: 0,
-        stuckTimerSec: 0,
-        lastProgressX: spawnPos.x,
-        lastProgressZ: spawnPos.z,
-        shotsFiredSinceRelocate: 0,
-        squadOrder: null,
-      };
-      this.syncUnitHitboxes(unit);
+    const created = this.spawner.spawnWave(
+      archetype,
+      count,
+      center,
+      radius,
+      collision,
+      scope,
+      customSquadId
+    );
+    for (let i = 0; i < created.length; i++) {
+      const unit = created[i];
       this.enemies.push(unit);
       this.enemyById.set(unit.id, unit);
-      this.squadmatesCacheDirty = true;
     }
+    if (created.length > 0) this.squadmatesCacheDirty = true;
   }
 
   getUnitById(id: string): EnemyUnit | undefined {
@@ -826,7 +642,7 @@ export class EnemyManager implements IResettable {
     aiMidIntervalSec: number,
     onSpawnDrone?: (x: number, y: number, z: number) => void
   ): void {
-    this.squadSync.flushNavPathInbox(this.enemyById);
+    this.navPaths.flush(this.enemyById);
     this.activeWorkerBridge = workerBridge;
     const px = player.position.x;
     const py = player.position.y;
@@ -835,7 +651,7 @@ export class EnemyManager implements IResettable {
     this.rebuildLivingSquadmatesCache();
 
     this.squadSync.updateSquadTactics(dt, this.enemies, player);
-    this.squadSync.updateOffThreadPaths(dt, this.enemies, workerBridge, py, this.navEpoch);
+    this.squadSync.updateOffThreadPaths(dt, this.enemies, workerBridge, py);
 
     for (let i = 0; i < this.enemies.length; i++) {
       const u = this.enemies[i];
@@ -1190,8 +1006,14 @@ export class EnemyManager implements IResettable {
     }
   }
 
-  public get navPathInbox() {
-    return this.squadSync.navPathInbox;
+  /** Live off-thread waypoint buffer; exposed for diagnostics and regression assertions. */
+  public get navPathInbox(): NavPathInboxItem[] {
+    return this.navPaths.items;
+  }
+
+  /** Registry epoch of the path inbox; increments on every clear/restart. */
+  public get navEpoch(): number {
+    return this.navPaths.epoch;
   }
 
   public executeEnemyWeaponShot(
@@ -1223,7 +1045,7 @@ export class EnemyManager implements IResettable {
   }
 
   clear(): void {
-    this.navEpoch++;
+    this.navPaths.reset();
     this.squadSync.reset();
     for (let i = 0; i < this.enemies.length; i++) {
       this.cargoLiftManager?.cancelRequestsForEntity(this.enemies[i].id);
@@ -1234,7 +1056,7 @@ export class EnemyManager implements IResettable {
     this.enemyById.clear();
     this.livingSquadmatesBySquad.clear();
     this.squadmatesCacheDirty = true;
-    this.waveSeq = 0;
+    this.spawner.resetWaveNumbering();
     this.squadTactics.reset();
     for (let i = 0; i < this._hitscanPool.length; i++) {
       this._hitscanPool[i].unit = null;

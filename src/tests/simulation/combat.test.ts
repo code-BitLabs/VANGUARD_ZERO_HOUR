@@ -16,7 +16,7 @@ import { DIFFICULTY_COMBAT_PROFILES, ENEMY_WEAPON_PROFILES } from '@/src/schemas
 import { AudioSettingsSchema } from '@/src/schemas/settings.schema';
 import { settingsStore } from '@/src/stores/settingsStore';
 import { uiStore } from '@/src/stores/uiStore';
-import { WorkerBridge } from '@/src/workers/WorkerBridge';
+import { WorkerBridge, type PathWaypoint3D } from '@/src/workers/WorkerBridge';
 import { createDestructibleCollider, DestructionSystem } from '@/src/world/DestructionSystem';
 
 describe('Tactical Combat AI, Coordinator, Physical Cover Ballistics & Debug Telemetry (Tests A–J)', () => {
@@ -847,5 +847,141 @@ describe('Tactical Combat AI, Coordinator, Physical Cover Ballistics & Debug Tel
     expect(mat.normalScale.x).toBeGreaterThan(0.1);
     assets.dispose();
     localRes.disposeAll();
+  });
+
+  it('Test P: discards stale worker nav paths after clear() while applying current-epoch waypoints', async () => {
+    const scene = new THREE.Scene();
+    const rm = new ResourceManager();
+    const vfx = new VFXPool(scene, rm);
+    const localAudio = new AudioManager(rm, AudioSettingsSchema.parse({ muted: true }));
+    const projectiles = new ProjectileManager(scene, rm, vfx, localAudio);
+    const em = new EnemyManager(scene, rm, vfx, localAudio, projectiles);
+    const cw = new CollisionWorld();
+    cw.setTerrainHeightFn(() => 0);
+
+    let resolvePending: ((waypoints: PathWaypoint3D[] | null) => void) | null = null;
+    const bridge = {
+      isHealthy: () => true,
+      requestPaths3D: () =>
+        new Promise<PathWaypoint3D[] | null>((resolve) => {
+          resolvePending = resolve;
+        }),
+    } as unknown as WorkerBridge;
+    const waypoint = (wx: number, wz: number): PathWaypoint3D => ({
+      wx,
+      wy: 0,
+      wz,
+      surfaceId: 0,
+      portalId: -1,
+      portalKey: null,
+      portalKind: null,
+      liftId: null,
+      traversalFlags: 0,
+      targetFloorIndex: -1,
+    });
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+    em.spawnWave('infantry', 1, { x: 0, y: 0, z: 0 }, 0, cw, 'mission:test');
+    const staleUnit = em.getUnits()[0];
+    staleUnit.state = 'REPOSITIONING';
+    staleUnit.lastKnownPosition = new THREE.Vector3(0, 0, -10);
+    staleUnit.initialGraceTimerSec = 0;
+
+    em.update(0.5, player, cw, [], bridge, 0.1);
+    const staleResolve = resolvePending as ((waypoints: PathWaypoint3D[] | null) => void) | null;
+    expect(staleResolve).not.toBeNull();
+    expect(em.navEpoch).toBe(0);
+
+    em.clear();
+    expect(em.navEpoch).toBe(1);
+    expect(em.navPathInbox.length).toBe(0);
+
+    staleResolve!([waypoint(9, 9)]);
+    await settle();
+    expect(em.navPathInbox.length).toBe(0);
+
+    // A response issued in the current epoch must still land and be flushed to the unit
+    em.spawnWave('infantry', 1, { x: 0, y: 0, z: 0 }, 0, cw, 'mission:test');
+    const liveUnit = em.getUnits()[0];
+    liveUnit.state = 'REPOSITIONING';
+    liveUnit.lastKnownPosition = new THREE.Vector3(0, 0, -10);
+    liveUnit.initialGraceTimerSec = 0;
+
+    em.update(0.5, player, cw, [], bridge, 0.1);
+    const liveResolve = resolvePending as ((waypoints: PathWaypoint3D[] | null) => void) | null;
+    expect(liveResolve).not.toBeNull();
+    liveResolve!([waypoint(3, -4)]);
+    await settle();
+    expect(em.navPathInbox.length).toBe(1);
+
+    em.update(1 / 60, player, cw, [], bridge, 0.1);
+    expect(em.navPathInbox.length).toBe(0);
+    expect(liveUnit.waypoint.x).toBeCloseTo(3);
+    expect(liveUnit.waypoint.z).toBeCloseTo(-4);
+
+    em.clear();
+    rm.disposeAll();
+  });
+
+  it('Test Q: enemy context receives live squad/unit arrays and records invalid FSM edges without throwing', () => {
+    const scene = new THREE.Scene();
+    const rm = new ResourceManager();
+    const vfx = new VFXPool(scene, rm);
+    const localAudio = new AudioManager(rm, AudioSettingsSchema.parse({ muted: true }));
+    const projectiles = new ProjectileManager(scene, rm, vfx, localAudio);
+    const em = new EnemyManager(scene, rm, vfx, localAudio, projectiles, coordinator, ballistics, telemetry);
+
+    collision.setTerrainHeightFn(() => 0);
+    collision.addStaticBox({
+      id: 'live_cover_A',
+      minX: -2.2,
+      minY: 0,
+      minZ: 12.6,
+      maxX: 2.2,
+      maxY: 1.5,
+      maxZ: 14.0,
+      layer: COLLISION_LAYER.COVER,
+      tag: 'cover_barrier',
+    });
+    collision.addStaticBox({
+      id: 'live_cover_B',
+      minX: 5.8,
+      minY: 0,
+      minZ: 12.6,
+      maxX: 10.2,
+      maxY: 1.5,
+      maxZ: 14.0,
+      layer: COLLISION_LAYER.COVER,
+      tag: 'cover_barrier',
+    });
+
+    const units = em.getUnits();
+    expect(em.getUnits()).toBe(units);
+
+    em.spawnWave('infantry', 2, { x: 0, y: 0, z: 6 }, 2, collision, 'mission:test', 'squad_live');
+    // Registry mutations are visible through the same array reference (no per-call snapshot copy)
+    expect(units.length).toBe(2);
+    expect(em.getUnits()).toBe(units);
+
+    const threat = new THREE.Vector3(0, 0, 30);
+    const nodes = [new THREE.Vector3(0, 0, 12), new THREE.Vector3(8, 0, 12)];
+    const firstClaim = em.findTacticalCover(units[0], nodes, threat, false, collision);
+    expect(firstClaim).not.toBeNull();
+    units[0].coverTarget = firstClaim;
+    // The second unit must see the first unit's fresh claim through the live squadmates list
+    const secondClaim = em.findTacticalCover(units[1], nodes, threat, false, collision);
+    expect(secondClaim).not.toBeNull();
+    expect(firstClaim!.distanceTo(secondClaim!)).toBeGreaterThanOrEqual(2.2);
+
+    telemetry.recordStateTransition(units[0].id, units[0].squadId, 'ground', 'UNAWARE', 'ENGAGING');
+    const rows = em.getDebugInspectorRows(player);
+    expect(() => telemetry.buildSnapshot(coordinator.getSnapshot(), rows, 0)).not.toThrow();
+    const row = rows.find((r) => r.id === units[0].id);
+    expect(row).toBeDefined();
+    expect(row!.invalidTransitionCount).toBe(1);
+    expect(row!.lastTransition).toBe('UNAWARE->ENGAGING');
+
+    em.clear();
+    rm.disposeAll();
   });
 });

@@ -22,7 +22,7 @@ import { CollisionWorld } from '@/src/physics/CollisionWorld';
 import { COLLISION_LAYER } from '@/src/physics/SpatialHash';
 import { AIR_FLIGHT_PROFILES, EXPLOSIVE_BY_ID } from '@/src/schemas/explosive.schema';
 import { AudioSettingsSchema } from '@/src/schemas/settings.schema';
-import { DestructionSystem } from '@/src/world/DestructionSystem';
+import { DestructionSystem, createDestructibleCollider } from '@/src/world/DestructionSystem';
 
 function makeCallbacks(): ExplosiveCallbacks {
   return {
@@ -465,5 +465,78 @@ describe('Flight Physics, Gameplay Feel, Explosive Weapons & Advanced Diagnostic
     const leakAudit = rm.recordPostUnloadAudit();
     expect(leakAudit.hasMissionLeak).toBe(true);
     expect(leakAudit.missionRemaining).toBe(1);
+  });
+
+  it('deduplicates ejected vehicle-occupant damage across one chain-reaction blast cascade', () => {
+    const registerChainSource = (
+      id: string,
+      x: number,
+      z: number,
+      blastRadius: number,
+      blastDamage: number
+    ) => {
+      destruction.register({
+        id,
+        kind: 'fuel_tank',
+        isObjectiveTarget: false,
+        position: new THREE.Vector3(x, 0, z),
+        health: 10,
+        maxHealth: 10,
+        state: 'INTACT',
+        blastRadius,
+        blastDamage,
+        meshGroup: new THREE.Group(),
+        collider: createDestructibleCollider(id, x, 0, z, 1, 1.6, 1),
+      });
+    };
+    // Primary chain source next to the occupied jeep, plus a secondary source that re-detonates
+    // under the ejected player inside the same cascade.
+    registerChainSource('chain_primary', 0, -3, 9, 500);
+    registerChainSource('chain_secondary', 0, 3, 9, 500);
+
+    vehicles.spawnVehicle('military_jeep', { x: 0, y: 0, z: 0 }, 0, false, false, collision, 'mission:1');
+    const jeep = vehicles.getVehicles()[0];
+    vehicles.togglePlayerVehicle(player, collision);
+    expect(player.isOccupyingVehicle()).toBe(true);
+
+    const startVitals = player.health + player.armor;
+
+    explosives.resolveExplosion(
+      {
+        explosiveId: 'grenade_shell',
+        category: 'grenade',
+        x: 0,
+        y: 1.0,
+        z: -8,
+        innerRadius: 2,
+        radius: 6,
+        damage: 200,
+        falloffExponent: 1.2,
+        vehicleDamageMultiplier: 1.0,
+        destructionPower: 1.0,
+        fromPlayer: false,
+        sourceUnitId: 'enemy_1',
+        sourceSquadId: 'sq_1',
+        sourceDomain: 'ground',
+      },
+      player,
+      collision,
+      enemies,
+      vehicles,
+      airCombat,
+      destruction,
+      true,
+      makeCallbacks()
+    );
+
+    // Blast destroyed the jeep and ejected the player; the cascaded re-detonation must not hit again.
+    expect(jeep.alive).toBe(false);
+    expect(player.isOccupyingVehicle()).toBe(false);
+    expect(destruction.getById('chain_primary')?.state).toBe('DESTROYED');
+    expect(destruction.getById('chain_secondary')?.state).toBe('DESTROYED');
+
+    const damageTaken = startVitals - (player.health + player.armor);
+    expect(damageTaken).toBeGreaterThan(0);
+    expect(damageTaken).toBeLessThanOrEqual(28.01);
   });
 });
