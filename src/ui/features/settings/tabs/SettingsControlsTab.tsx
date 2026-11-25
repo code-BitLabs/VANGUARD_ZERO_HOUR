@@ -9,10 +9,8 @@ import {
 } from '@/src/schemas/settings.schema';
 import { useSettingsStore } from '@/src/stores/settingsStore';
 import { uiStore } from '@/src/stores/uiStore';
-import {
-  MobileControlLayoutPreview,
-  resetMobileControlSettingsToDefaults,
-} from '@/src/ui/features/settings/MobileHudEditorModal';
+import { MobileControlLayoutPreview } from '@/src/ui/features/settings/hudEditor/MobileControlLayoutPreview';
+import { resetMobileControlSettingsToDefaults } from '@/src/ui/features/settings/hudEditor/controlLayoutMutations';
 import { Button } from '@/src/ui/primitives/Button';
 import { Select, Slider, Switch } from '@/src/ui/primitives/Controls';
 import { TabsContent } from '@/src/ui/primitives/Tabs';

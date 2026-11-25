@@ -5,7 +5,8 @@ import { progressionStore } from '@/src/stores/progressionStore';
 import { WEAPON_BY_ID } from '@/src/data/weapons';
 import { useViewportMode } from '@/src/ui/app/useViewportMode';
 import { AttachmentBenchPanel } from '@/src/ui/features/armory/AttachmentBenchPanel';
-import { MobileHudEditorModal, resetMobileControlSettingsToDefaults } from '@/src/ui/features/settings/MobileHudEditorModal';
+import { MobileHudEditorModal } from '@/src/ui/features/settings/MobileHudEditorModal';
+import { resetMobileControlSettingsToDefaults } from '@/src/ui/features/settings/hudEditor/controlLayoutMutations';
 import { SettingsPanel } from '@/src/ui/features/settings/SettingsPanel';
 import { HowToPlayModal } from '@/src/ui/features/overlays/HowToPlayModal';
 

@@ -26,6 +26,11 @@ import {
 import { MobileSquadCommandStrip } from '@/src/ui/features/hud/MobileSquadCommandStrip';
 import { MobileVehicleControlsOverlay } from './MobileVehicleControlsOverlay';
 import { MobileWeaponActionBar } from './MobileWeaponActionBar';
+import {
+  resolveStickVector,
+  resolveWheelSteer,
+  shouldEngageAutoSprint,
+} from './touchGestureMath';
 
 interface MobileTouchControlsProps {
   inputManager: InputManager | null;
@@ -315,44 +320,27 @@ export const MobileTouchControls = React.memo(function MobileTouchControls({
   const applyStickPosition = useCallback((clientX: number, clientY: number) => {
     const im = inputManagerRef.current;
     const { x: cx, y: cy, radius } = stickCenterRef.current;
-    const dx = clientX - cx;
-    const dy = clientY - cy;
-    const dist = Math.hypot(dx, dy);
-    const clampedDist = Math.min(radius, dist);
-    const angle = Math.atan2(dy, dx);
-    const knobX = dist > 0.001 ? Math.cos(angle) * clampedDist : 0;
-    const knobY = dist > 0.001 ? Math.sin(angle) * clampedDist : 0;
+    const stick = resolveStickVector(
+      clientX - cx,
+      clientY - cy,
+      radius,
+      touchDeadzoneRef.current
+    );
     if (stickThumbRef.current) {
-      stickThumbRef.current.style.transform = `translate3d(${knobX}px, ${knobY}px, 0)`;
+      stickThumbRef.current.style.transform = `translate3d(${stick.knobX}px, ${stick.knobY}px, 0)`;
     }
 
-    const normMag = Math.min(1, dist / Math.max(1, radius));
-    const deadzone = Math.max(0.05, Math.min(0.28, touchDeadzoneRef.current));
-    if (normMag < deadzone) {
-      im?.setVirtualMoveAxes(0, 0);
-      setAutoSprintEngaged(false);
-      if (!sprintLockedRef.current) {
-        im?.setVirtualActionState('sprint', false);
-      }
-      return;
-    }
-
-    const linearMag = (normMag - deadzone) / Math.max(0.01, 1 - deadzone);
-    const curvedMag = Math.min(1, Math.pow(linearMag, 1.15));
-    const dirX = dist > 0.001 ? dx / dist : 0;
-    const dirY = dist > 0.001 ? dy / dist : 0;
-    const right = dirX * curvedMag;
-    const forward = -dirY * curvedMag;
-    im?.setVirtualMoveAxes(forward, right);
+    im?.setVirtualMoveAxes(stick.forward, stick.right);
 
     // Auto-sprint when pushing into the forward/diagonal-forward sector beyond threshold
-    const threshold = autoSprintThresholdRef.current;
-    const forwardSprintEngaged =
-      !inVehicleRef.current &&
-      autoSprintRef.current &&
-      normMag >= threshold &&
-      forward >= threshold * 0.72 &&
-      Math.abs(right) <= forward * 0.95;
+    const forwardSprintEngaged = shouldEngageAutoSprint({
+      magnitude: stick.magnitude,
+      threshold: autoSprintThresholdRef.current,
+      forward: stick.forward,
+      right: stick.right,
+      inVehicle: inVehicleRef.current,
+      autoSprintEnabled: autoSprintRef.current,
+    });
 
     setAutoSprintEngaged(forwardSprintEngaged);
     if (forwardSprintEngaged) {
@@ -381,13 +369,7 @@ export const MobileTouchControls = React.memo(function MobileTouchControls({
 
   const applyWheelPosition = useCallback((clientX: number) => {
     const { x: cx, radius } = wheelCenterRef.current;
-    const dx = clientX - cx;
-    const norm = Math.max(-1, Math.min(1, dx / Math.max(24, radius * 0.82)));
-    const deadzone = 0.06;
-    const effective =
-      Math.abs(norm) < deadzone
-        ? 0
-        : ((Math.abs(norm) - deadzone) / (1 - deadzone)) * Math.sign(norm);
+    const effective = resolveWheelSteer(clientX - cx, radius);
     if (wheelDiscRef.current) {
       wheelDiscRef.current.style.transform = `rotate(${Math.round(effective * 65)}deg)`;
     }
