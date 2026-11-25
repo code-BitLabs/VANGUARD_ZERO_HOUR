@@ -139,8 +139,13 @@ const ENGINE_TO_STORES_ALLOWLIST = new Set<string>([
 const UI_BOUNDARY_ALLOWLIST = new Set<string>([
   'src/ui/features/debug/CombatDebugOverlay.tsx -> src/gameplay/combat/CombatTelemetryRecorder.ts',
   'src/ui/features/debug/CombatDebugOverlay.tsx -> src/gameplay/diagnostics/DiagnosticExporter.ts',
-  'src/ui/features/debug/CombatDebugTabs.tsx -> src/gameplay/combat/CombatTelemetryRecorder.ts',
-  'src/ui/features/debug/CombatDebugTabs.tsx -> src/gameplay/diagnostics/DiagnosticExporter.ts',
+  'src/ui/features/debug/tabs/DebugPhysicsTab.tsx -> src/gameplay/contracts/CombatTelemetryContracts.ts',
+  'src/ui/features/debug/tabs/DebugAiAndSquadTabs.tsx -> src/gameplay/contracts/CombatTelemetryContracts.ts',
+  'src/ui/features/debug/tabs/DebugCombatTabs.tsx -> src/gameplay/contracts/CombatTelemetryContracts.ts',
+  'src/ui/features/debug/tabs/DebugMovementFlightTabs.tsx -> src/gameplay/contracts/CombatTelemetryContracts.ts',
+  'src/ui/features/debug/tabs/DebugTelemetryTabs.tsx -> src/gameplay/contracts/CombatTelemetryContracts.ts',
+  'src/ui/features/debug/tabs/DebugExportTab.tsx -> src/gameplay/contracts/CombatTelemetryContracts.ts',
+  'src/ui/features/debug/tabs/DebugExportTab.tsx -> src/gameplay/diagnostics/DiagnosticExporter.ts',
   'src/ui/features/settings/HardwareQaModal.tsx -> src/gameplay/diagnostics/HardwareReadinessHarness.ts',
 ]);
 
