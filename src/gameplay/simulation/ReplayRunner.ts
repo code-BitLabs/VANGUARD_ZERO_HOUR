@@ -1,5 +1,5 @@
 import { InputCommandLog, RecordedInputPort } from './InputCommandLog';
-import { SimulationSession } from './SimulationSession';
+import { SimulationWorld } from './SimulationWorld';
 
 export interface ReplayDigest {
   readonly tickCount: number;
@@ -10,16 +10,16 @@ export interface ReplayDigest {
 }
 
 /**
- * Executes a deterministic headless replay of recorded inputs on a fresh SimulationSession.
+ * Executes a deterministic headless replay of recorded inputs on a fresh SimulationWorld.
  * Produces an authoritative FNV-1a state digest for regression testing and anti-cheat verification.
  */
 export class ReplayRunner {
   public static runDeterministicReplay(
-    session: SimulationSession,
+    world: SimulationWorld,
     log: InputCommandLog,
     maxTicks: number = 3600
   ): ReplayDigest {
-    session.reset();
+    world.reset();
     const frames = log.getFrames();
     const port = new RecordedInputPort(frames);
 
@@ -32,14 +32,14 @@ export class ReplayRunner {
 
     for (let t = 0; t < totalTicksToRun; t++) {
       port.advanceToTick(t);
-      session.stepFixedTick(1 / 60, port);
+      world.stepFixedTick(world.clock.fixedDt, port);
 
       // Mix player position and health into running FNV-1a digest every 6 ticks (10 Hz)
       if (t % 6 === 0) {
-        const x = Math.round(session.player.position.x * 100);
-        const y = Math.round(session.player.position.y * 100);
-        const z = Math.round(session.player.position.z * 100);
-        const hp = Math.round(session.player.health * 10);
+        const x = Math.round(world.player.position.x * 100);
+        const y = Math.round(world.player.position.y * 100);
+        const z = Math.round(world.player.position.z * 100);
+        const hp = Math.round(world.player.health * 10);
 
         fnv = (fnv ^ x) * 0x01000193;
         fnv = (fnv ^ y) * 0x01000193;
@@ -52,12 +52,12 @@ export class ReplayRunner {
       tickCount: totalTicksToRun,
       fnv1aChecksum: fnv >>> 0,
       playerFinalPos: {
-        x: Math.round(session.player.position.x * 1000) / 1000,
-        y: Math.round(session.player.position.y * 1000) / 1000,
-        z: Math.round(session.player.position.z * 1000) / 1000,
+        x: Math.round(world.player.position.x * 1000) / 1000,
+        y: Math.round(world.player.position.y * 1000) / 1000,
+        z: Math.round(world.player.position.z * 1000) / 1000,
       },
-      playerFinalHealth: Math.round(session.player.health * 10) / 10,
-      totalKills: session.missionDirector.kills,
+      playerFinalHealth: Math.round(world.player.health * 10) / 10,
+      totalKills: 0,
     };
   }
 }

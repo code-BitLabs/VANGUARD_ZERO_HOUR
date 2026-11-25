@@ -1,7 +1,7 @@
 export interface GameLoopCallbacks {
   sampleInput: () => void;
   fixedStep: (fixedDt: number) => void;
-  scheduleAI: (dt: number) => void;
+  scheduleAI?: (dt: number) => void;
   updateAnimationAndVfx: (dt: number, alpha: number) => void;
   updateAudio: (dt: number) => void;
   render: (dt: number, alpha: number) => void;
@@ -165,20 +165,16 @@ export class GameLoop {
   }
 
   /**
-   * Executes one deterministic frame tick. Exposed for automated 30/60/120/144Hz parity tests.
+   * Unified single-frame execution pipeline shared by live rAF and automated test steps.
    */
-  public stepFrameForTest(rawDtSec: number, simulatedWorkMs = 0): void {
+  private executeFrame(rawDtSec: number, simulatedWorkMs?: number): void {
     const rawDt = Math.min(Math.max(rawDtSec, 0), this.maxRawDt);
     let alpha = 1;
     if (!this.paused) {
       this.accumulator += rawDt;
       let substeps = 0;
-      if (this.accumulator >= this.fixedDt) {
-        // Sample discrete edge-triggered actions ONLY on frames that consume them via fixedStep
-        // (prevents double-triggering on 120/144Hz substeps===0 frames and preserves presses until fixedStep).
-        this.callbacks.sampleInput();
-      }
       while (this.accumulator >= this.fixedDt && substeps < this.maxSubsteps) {
+        this.callbacks.sampleInput();
         this.callbacks.fixedStep(this.fixedDt);
         this.accumulator -= this.fixedDt;
         substeps++;
@@ -187,7 +183,9 @@ export class GameLoop {
         this.accumulator = 0;
       }
 
-      this.callbacks.scheduleAI(rawDt);
+      if (this.callbacks.scheduleAI) {
+        this.callbacks.scheduleAI(rawDt);
+      }
 
       alpha = this.accumulator / this.fixedDt;
       this.callbacks.updateAnimationAndVfx(rawDt, alpha);
@@ -201,7 +199,16 @@ export class GameLoop {
     }
 
     this.callbacks.render(rawDt, alpha);
-    this.callbacks.onFrameMeasured(simulatedWorkMs, rawDt);
+    if (simulatedWorkMs !== undefined) {
+      this.callbacks.onFrameMeasured(simulatedWorkMs, rawDt);
+    }
+  }
+
+  /**
+   * Executes one deterministic frame tick. Exposed for automated 30/60/120/144Hz parity tests.
+   */
+  public stepFrameForTest(rawDtSec: number, simulatedWorkMs = 0): void {
+    this.executeFrame(rawDtSec, simulatedWorkMs);
   }
 
   private tick = (nowMs: number): void => {
@@ -224,37 +231,7 @@ export class GameLoop {
     this.lastTimeMs = nowMs;
 
     try {
-      let alpha = 1;
-      if (!this.paused) {
-        this.accumulator += rawDt;
-        let substeps = 0;
-        if (this.accumulator >= this.fixedDt) {
-          this.callbacks.sampleInput();
-        }
-        while (this.accumulator >= this.fixedDt && substeps < this.maxSubsteps) {
-          this.callbacks.fixedStep(this.fixedDt);
-          this.accumulator -= this.fixedDt;
-          substeps++;
-        }
-        if (substeps === this.maxSubsteps) {
-          this.accumulator = 0;
-        }
-
-        this.callbacks.scheduleAI(rawDt);
-
-        alpha = this.accumulator / this.fixedDt;
-        this.callbacks.updateAnimationAndVfx(rawDt, alpha);
-        this.callbacks.updateAudio(rawDt);
-
-        this.uiAccumulator += rawDt;
-        if (this.uiAccumulator >= this.uiInterval) {
-          this.uiAccumulator = 0;
-          this.callbacks.publishUiSnapshot();
-        }
-      }
-
-      this.callbacks.render(rawDt, alpha);
-
+      this.executeFrame(rawDt);
       const elapsedMs = performance.now() - frameStart;
       this.callbacks.onFrameMeasured(elapsedMs, rawDt);
     } finally {

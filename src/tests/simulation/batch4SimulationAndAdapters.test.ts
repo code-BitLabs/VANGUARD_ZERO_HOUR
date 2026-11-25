@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { PresentationCueBuffer } from '@/src/gameplay/simulation/PresentationCueBuffer';
 import { InputCommandLog, RecordedInputPort } from '@/src/gameplay/simulation/InputCommandLog';
 import { ReplayRunner } from '@/src/gameplay/simulation/ReplayRunner';
-import { SimulationSession } from '@/src/gameplay/simulation/SimulationSession';
+import { SimulationWorld } from '@/src/gameplay/simulation/SimulationWorld';
 import { CampaignProgressionService } from '@/src/campaign/CampaignProgressionService';
 import { ArmoryService } from '@/src/campaign/ArmoryService';
 import { LoadoutValidationService } from '@/src/campaign/LoadoutValidationService';
@@ -124,15 +124,13 @@ describe('Batch 4: Headless SimulationSession, PresentationCueBuffer, Replay & D
     });
 
     it('runs headless SimulationSession deterministically with ReplayRunner', () => {
-      const session1 = new SimulationSession({
-        missionId: 1,
+      const session1 = new SimulationWorld({
         difficulty: 'normal',
         deploymentMode: 'solo',
         seed: 777,
       });
 
-      const session2 = new SimulationSession({
-        missionId: 1,
+      const session2 = new SimulationWorld({
         difficulty: 'normal',
         deploymentMode: 'solo',
         seed: 777,

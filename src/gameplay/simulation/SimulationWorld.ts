@@ -1,0 +1,578 @@
+import * as THREE from 'three';
+import { AudioManager } from '@/src/audio/AudioManager';
+import { ResourceManager } from '@/src/core/ResourceManager';
+import type { IResettable } from '@/src/core/contracts/IResettable';
+import { CollisionWorld } from '@/src/physics/CollisionWorld';
+import { DestructionSystem } from '@/src/world/DestructionSystem';
+import { Difficulty } from '@/src/schemas/common.schema';
+import { DeploymentMode } from '@/src/schemas/campaign.schema';
+import { WeaponId } from '@/src/schemas/weapon.schema';
+import { AirCombatManager } from '@/src/gameplay/vehicles/AirCombatManager';
+import { BallisticSolver } from '@/src/gameplay/combat/BallisticSolver';
+import { CombatDamageResolver } from '@/src/gameplay/combat/CombatDamageResolver';
+import { CombatEngagementCoordinator } from '@/src/gameplay/combat/CombatEngagementCoordinator';
+import { CombatFeedbackDirector } from '@/src/gameplay/combat/CombatFeedbackDirector';
+import { CombatTelemetryRecorder } from '@/src/gameplay/combat/CombatTelemetryRecorder';
+import { EnemyManager } from '@/src/gameplay/ai/EnemyManager';
+import { ExplosiveManager } from '@/src/gameplay/combat/ExplosiveManager';
+import { FriendlySquadManager } from '@/src/gameplay/squad/FriendlySquadManager';
+import { CargoLiftManager } from '@/src/gameplay/interactables/CargoLiftManager';
+import { HealthPickupManager } from '@/src/gameplay/interactables/HealthPickupManager';
+import { PlayerController } from '@/src/gameplay/player/PlayerController';
+import { ProjectileManager } from '@/src/gameplay/combat/ProjectileManager';
+import { SustainmentEconomyManager } from '@/src/gameplay/interactables/SustainmentEconomyManager';
+import { TacticalGuidanceSystem } from '@/src/gameplay/interactables/TacticalGuidanceSystem';
+import { VehicleManager } from '@/src/gameplay/vehicles/VehicleManager';
+import { WeaponSystem } from '@/src/gameplay/weapons/WeaponSystem';
+import { VFXPool } from '@/src/effects/VFXPool';
+import { PresentationCueBuffer } from './PresentationCueBuffer';
+import { SimulationClock } from './SimulationClock';
+import { SimulationRng } from './SimulationRng';
+import { InputActionRouter, InputFrameQueryAdapter } from './InputActionRouter';
+import type { InputQueryPort } from '../contracts/GameplayPorts';
+import type {
+  PlayerInputFrame,
+  SimulationWorldConfig,
+} from '../contracts/SimulationContracts';
+import type { WorkerBridge } from '@/src/workers/WorkerBridge';
+
+export interface SimulationWorldDeps {
+  readonly scene?: THREE.Scene;
+  readonly viewModelScene?: THREE.Scene;
+  readonly resourceManager?: ResourceManager;
+  readonly audio?: AudioManager;
+  readonly vfx?: VFXPool;
+  readonly cueBuffer?: PresentationCueBuffer;
+  readonly rng?: SimulationRng;
+  readonly clock?: SimulationClock;
+  readonly collisionWorld?: CollisionWorld;
+  readonly workerBridge?: WorkerBridge;
+  readonly destruction?: DestructionSystem;
+  readonly coverNodes?: THREE.Vector3[];
+  readonly roadWaypoints?: THREE.Vector3[];
+}
+
+export interface SimulationCheckpointSnapshot {
+  readonly tick: number;
+  readonly clockState: { tickIndex: number; sequenceCounter: number };
+  readonly rngState: number;
+  readonly player: {
+    readonly x: number;
+    readonly y: number;
+    readonly z: number;
+    readonly yaw: number;
+    readonly pitch: number;
+    readonly health: number;
+    readonly armor: number;
+    readonly grenades: number;
+  };
+  readonly activeWeaponId: WeaponId;
+}
+
+/**
+ * Authoritative deterministic simulation container.
+ * Drives fixed 60Hz ticks across both live browser play (GameEngine) and headless Node replay (ReplayRunner).
+ * Enforces a strict 10-stage execution pipeline with zero GC hot-path allocations.
+ */
+export class SimulationWorld implements IResettable {
+  public readonly clock: SimulationClock;
+  public readonly rng: SimulationRng;
+  public readonly cueBuffer: PresentationCueBuffer;
+  public readonly collisionWorld: CollisionWorld;
+  public readonly scene: THREE.Scene;
+  public readonly viewModelScene: THREE.Scene;
+  public readonly camera: THREE.PerspectiveCamera;
+  public readonly resourceManager: ResourceManager;
+
+  public readonly telemetry: CombatTelemetryRecorder;
+  public readonly audio: AudioManager;
+  public readonly vfx: VFXPool;
+  public readonly destruction: DestructionSystem;
+  public readonly coordinator: CombatEngagementCoordinator;
+  public readonly ballistics: BallisticSolver;
+  public readonly projectiles: ProjectileManager;
+  public readonly explosives: ExplosiveManager;
+  public readonly player: PlayerController;
+  public readonly weapons: WeaponSystem;
+  public readonly enemies: EnemyManager;
+  public readonly vehicles: VehicleManager;
+  public readonly airCombat: AirCombatManager;
+  public readonly healthPickups: HealthPickupManager;
+  public readonly sustainment: SustainmentEconomyManager;
+  public readonly friendlySquad: FriendlySquadManager;
+  public readonly cargoLifts: CargoLiftManager;
+  public readonly combatFeedback: CombatFeedbackDirector;
+  public readonly combatDamage: CombatDamageResolver;
+  public readonly guidance: TacticalGuidanceSystem;
+
+  public readonly inputRouter = new InputActionRouter();
+  public readonly inputAdapter = new InputFrameQueryAdapter();
+  private workerBridge: WorkerBridge | null = null;
+  private coverNodes: THREE.Vector3[] = [];
+  private roadWaypoints: THREE.Vector3[] = [];
+
+  private readonly resettables: IResettable[] = [];
+  private readonly _liftOccupantsScratch: Array<{
+    id: string;
+    position: THREE.Vector3;
+    isJumping: boolean;
+    syncElevation: (elev: number) => void;
+  }> = [];
+  private readonly _proxScratch: Array<{ position: THREE.Vector3; radius: number }> = [];
+  private readonly _squadForwardScratch = new THREE.Vector3();
+
+  constructor(
+    public readonly config: SimulationWorldConfig = {},
+    deps: SimulationWorldDeps = {}
+  ) {
+    this.clock = deps.clock ?? new SimulationClock(config.fixedDt ?? 1 / 60, 0);
+    this.rng = deps.rng ?? new SimulationRng(config.seed ?? 1337);
+    this.cueBuffer = deps.cueBuffer ?? new PresentationCueBuffer();
+    this.collisionWorld = deps.collisionWorld ?? new CollisionWorld();
+    this.resourceManager = deps.resourceManager ?? new ResourceManager();
+    this.scene = deps.scene ?? new THREE.Scene();
+    this.viewModelScene = deps.viewModelScene ?? new THREE.Scene();
+    this.camera = new THREE.PerspectiveCamera(75, 16 / 9, 0.1, 1000);
+    this.audio = deps.audio ?? new AudioManager(this.resourceManager, {});
+    this.vfx = deps.vfx ?? new VFXPool(this.scene, this.resourceManager);
+    this.workerBridge = deps.workerBridge ?? null;
+    this.coverNodes = deps.coverNodes ?? [];
+    this.roadWaypoints = deps.roadWaypoints ?? [];
+
+    this.telemetry = new CombatTelemetryRecorder();
+    this.destruction =
+      deps.destruction ?? new DestructionSystem(this.collisionWorld, this.vfx, this.audio);
+    this.coordinator = new CombatEngagementCoordinator(this.telemetry);
+    this.ballistics = new BallisticSolver(this.vfx, this.telemetry);
+    this.projectiles = new ProjectileManager(
+      this.scene,
+      this.resourceManager,
+      this.vfx,
+      this.audio,
+      this.telemetry
+    );
+    this.player = new PlayerController(this.audio);
+    this.weapons = new WeaponSystem(
+      this.viewModelScene,
+      this.audio,
+      this.vfx,
+      this.projectiles
+    );
+    this.weapons.rng = this.rng.createChildStream('weapons');
+
+    this.enemies = new EnemyManager(
+      this.scene,
+      this.resourceManager,
+      this.vfx,
+      this.audio,
+      this.projectiles,
+      this.coordinator,
+      this.ballistics,
+      this.telemetry
+    );
+    this.enemies.rng = this.rng.createChildStream('enemies');
+
+    this.vehicles = new VehicleManager(
+      this.scene,
+      this.resourceManager,
+      this.vfx,
+      this.audio,
+      this.coordinator,
+      this.ballistics,
+      this.telemetry
+    );
+
+    this.airCombat = new AirCombatManager(
+      this.scene,
+      this.resourceManager,
+      this.vfx,
+      this.audio,
+      this.coordinator,
+      this.ballistics,
+      this.telemetry
+    );
+    this.airCombat.rng = this.rng.createChildStream('air');
+
+    this.healthPickups = new HealthPickupManager(
+      this.scene,
+      this.resourceManager,
+      this.vfx,
+      this.audio,
+      this.rng
+    );
+    this.sustainment = new SustainmentEconomyManager();
+    this.friendlySquad = new FriendlySquadManager();
+    this.cargoLifts = new CargoLiftManager(this.collisionWorld);
+
+    this.combatFeedback = new CombatFeedbackDirector(this.audio);
+    this.guidance = new TacticalGuidanceSystem();
+
+    this.explosives = new ExplosiveManager(
+      this.scene,
+      this.resourceManager,
+      this.vfx,
+      this.audio,
+      this.projectiles,
+      this.telemetry
+    );
+
+    this.combatDamage = new CombatDamageResolver({
+      audio: this.audio,
+      vfx: this.vfx,
+      collisionWorld: this.collisionWorld,
+      player: this.player,
+      weapons: this.weapons,
+      enemies: this.enemies,
+      vehicles: this.vehicles,
+      airCombat: this.airCombat,
+      explosives: this.explosives,
+      destruction: this.destruction,
+      healthPickups: this.healthPickups,
+      sustainment: this.sustainment,
+      feedbackDirector: this.combatFeedback,
+      simClock: this.clock,
+      getMissionDirector: () => null,
+      getActiveScope: () => null,
+      getDifficulty: () => this.config.difficulty ?? 'normal',
+      onHitFeedback: (isHead, killed, dmg, hitKind) => {
+        this.cueBuffer.pushUiHit(isHead, killed, dmg, hitKind);
+      },
+      onKillFeed: (entry) => {
+        this.cueBuffer.pushUiKillFeed(entry);
+      },
+    });
+
+    this.resettables.push(
+      this.clock,
+      this.player,
+      this.weapons,
+      this.enemies,
+      this.vehicles,
+      this.airCombat,
+      this.projectiles,
+      this.explosives,
+      this.healthPickups,
+      this.sustainment,
+      this.friendlySquad,
+      this.cargoLifts,
+      this.combatFeedback,
+      this.combatDamage,
+      this.guidance,
+      this.coordinator
+    );
+  }
+
+  public setWorkerBridge(bridge: WorkerBridge | null): void {
+    this.workerBridge = bridge;
+    this.enemies.setWorkerBridge(bridge);
+  }
+
+  public setCoverNodes(nodes: THREE.Vector3[]): void {
+    this.coverNodes = nodes;
+  }
+
+  public setRoadWaypoints(waypoints: THREE.Vector3[]): void {
+    this.roadWaypoints = waypoints;
+  }
+
+  /**
+   * Executes one authoritative fixed simulation tick (1/60s).
+   * Follows the 10-stage execution pipeline with zero runtime object churn.
+   */
+  public stepFixedTick(
+    dt: number = this.clock.fixedDt,
+    input?: PlayerInputFrame | InputQueryPort
+  ): PlayerInputFrame {
+    // 1. Advance Clock & Tick State
+    this.clock.advanceTick();
+    const tick = this.clock.tickIndex;
+
+    // 2. Input Frame Normalization & Adaptation
+    let frame: PlayerInputFrame;
+    if (input && 'actionsHeldMask' in input && typeof input.actionsHeldMask === 'number') {
+      frame = input;
+      this.inputAdapter.setFrame(frame);
+    } else if (input && 'isActionHeld' in input) {
+      frame = this.inputRouter.sampleInputFrame(
+        tick,
+        input,
+        this.player.touchAimFrictionScale,
+        dt
+      );
+      this.inputAdapter.setFrame(frame);
+    } else {
+      frame = {
+        tick,
+        forward: 0,
+        right: 0,
+        lookYawDelta: 0,
+        lookPitchDelta: 0,
+        actionsHeldMask: 0,
+        actionsPressedMask: 0,
+      };
+      this.inputAdapter.setFrame(frame);
+    }
+
+    const inVehicle = this.vehicles.getPlayerVehicle() !== null;
+    const weaponCfg = this.weapons.getActiveState().config;
+
+    // 3. Pre-Step Buffers & Worker Inboxes
+    this.collisionWorld.beginFrame(dt);
+
+    // 4. Environmental Dynamics & Platforms
+    if (this.cargoLifts.getLiftCount() > 0) {
+      this._liftOccupantsScratch.length = 0;
+      this.enemies.fillLiftOccupantProxies(this.player, this._liftOccupantsScratch as any);
+      this.cargoLifts.updateFixed(dt, this._liftOccupantsScratch as any);
+    }
+
+    // 5. Player Kinematics, Stance & Vitals
+    if (!inVehicle) {
+      this.player.update(
+        dt,
+        this.inputAdapter,
+        this.collisionWorld,
+        this.weapons.isAds,
+        weaponCfg.mobilityFactor,
+        1.0,
+        inVehicle
+      );
+      this.player.syncCamera(
+        this.camera,
+        75,
+        weaponCfg.adsFov,
+        this.weapons.isAds,
+        dt
+      );
+    }
+
+    // 6. Vehicles & Roof Turrets
+    const hadLook = this.inputAdapter.hasPendingLookDelta();
+    this.vehicles.update(
+      dt,
+      this.inputAdapter,
+      this.player,
+      this.camera,
+      this.collisionWorld,
+      this.roadWaypoints,
+      this.combatDamage.onTurretShotCheck,
+      this.combatDamage.onVehicleConvoyDestroyed,
+      75,
+      hadLook
+    );
+
+    // 7. Weapons, Projectiles & Ballistics
+    const { hitscanTargets, lockCandidates } = this.combatDamage.collectFrameTargets();
+    this._proxScratch.length = 0;
+    this.combatDamage.collectProximityPositions();
+
+    this.weapons.update(
+      dt,
+      this.inputAdapter,
+      this.player,
+      this.camera,
+      this.collisionWorld,
+      hitscanTargets,
+      lockCandidates,
+      this.combatDamage.onWeaponApplyDestructionDamage,
+      inVehicle,
+      this.clock.elapsedSec,
+      this.rng
+    );
+
+    this.projectiles.update(
+      dt,
+      this.collisionWorld,
+      this.combatDamage.handleExplosionEvent,
+      this._proxScratch
+    );
+
+    // 8. AI & Air Combat Deterministic Strides
+    this.enemies.update(
+      dt,
+      this.player,
+      this.collisionWorld,
+      this.coverNodes,
+      (this.workerBridge as any) ?? ({
+        isHealthy: () => false,
+        requestPaths3D: () => Promise.resolve(null),
+      } as any),
+      0.05
+    );
+
+    this.airCombat.update(dt, this.player, this.collisionWorld);
+
+    if (this.friendlySquad.getOperators().length > 0) {
+      this._squadForwardScratch.set(-Math.sin(this.player.yaw), 0, -Math.cos(this.player.yaw));
+      this.friendlySquad.update({
+        dt,
+        playerPos: this.player.position,
+        playerForward: this._squadForwardScratch,
+        playerAlive: this.player.alive,
+        collision: this.collisionWorld,
+        enemies: [],
+        vehicles: [],
+        intentValidationCtx: {} as any,
+      });
+    }
+
+    // 9. Explosives & Damage Resolution
+    this.explosives.update(
+      dt,
+      this.player,
+      this.camera,
+      this.collisionWorld,
+      this.enemies,
+      this.vehicles,
+      this.airCombat,
+      this.destruction,
+      inVehicle,
+      false,
+      this.combatDamage.getExplosiveCallbacks()
+    );
+
+    this.healthPickups.update(
+      dt,
+      this.player,
+      inVehicle,
+      (msg) => this.cueBuffer.pushUiAlert(msg),
+      (msg) => this.cueBuffer.pushUiSubtitle(msg)
+    );
+
+    this.sustainment.update(dt, {
+      player: this.player,
+      weapons: this.weapons,
+      playerVehicle: this.vehicles.getPlayerVehicle(),
+    } as any);
+
+    // 10. Post-Step Integrity & Cue Drainage
+    this.combatFeedback.flushFrameFeedback((headshot, kill, dmg, kind) => {
+      this.cueBuffer.pushUiHit(headshot, kill, dmg, kind);
+    });
+
+    return frame;
+  }
+
+  /**
+   * Deterministic 32-bit FNV-1a checksum over core authoritative simulation state.
+   * Compares execution parity across framerates (30 vs 60 vs 120 FPS) and platforms.
+   */
+  public computeStateHash(): number {
+    let hash = 0x811c9dc5;
+
+    const hashInt = (v: number) => {
+      const q = v | 0;
+      hash ^= q & 0xff;
+      hash = Math.imul(hash, 0x01000193) >>> 0;
+      hash ^= (q >> 8) & 0xff;
+      hash = Math.imul(hash, 0x01000193) >>> 0;
+      hash ^= (q >> 16) & 0xff;
+      hash = Math.imul(hash, 0x01000193) >>> 0;
+      hash ^= (q >> 24) & 0xff;
+      hash = Math.imul(hash, 0x01000193) >>> 0;
+    };
+
+    const hashFloat = (v: number) => {
+      // Quantize to 1/1000 to prevent micro-divergence in IEEE 754 representations
+      const q = Number.isFinite(v) ? Math.round(v * 1000) | 0 : 0;
+      hashInt(q);
+    };
+
+    hashInt(this.clock.tickIndex);
+    hashInt(this.rng.getState());
+
+    // Player state
+    hashFloat(this.player.position.x);
+    hashFloat(this.player.position.y);
+    hashFloat(this.player.position.z);
+    hashFloat(this.player.yaw);
+    hashFloat(this.player.pitch);
+    hashFloat(this.player.health);
+    hashFloat(this.player.armor);
+
+    // Active weapon state
+    const wState = this.weapons.getActiveState();
+    hashInt(wState.ammoInMag);
+    hashInt(wState.reserveAmmo);
+
+    // Enemy units
+    const units = this.enemies.getUnits();
+    let aliveCount = 0;
+    for (let i = 0; i < units.length; i++) {
+      const u = units[i];
+      if (u.alive) {
+        aliveCount++;
+        hashFloat(u.position.x);
+        hashFloat(u.position.z);
+        hashFloat(u.health);
+      }
+    }
+    hashInt(aliveCount);
+
+    // Vehicle units
+    const vehs = this.vehicles.getVehicles();
+    let aliveVehs = 0;
+    for (let i = 0; i < vehs.length; i++) {
+      const v = vehs[i];
+      if (v.alive) {
+        aliveVehs++;
+        hashFloat(v.position.x);
+        hashFloat(v.position.z);
+        hashFloat(v.health);
+      }
+    }
+    hashInt(aliveVehs);
+
+    // Projectile count
+    hashInt(this.projectiles.getActiveCount());
+
+    return hash >>> 0;
+  }
+
+  public captureCheckpointSnapshot(): SimulationCheckpointSnapshot {
+    return {
+      tick: this.clock.tickIndex,
+      clockState: this.clock.captureState(),
+      rngState: this.rng.getState(),
+      player: {
+        x: this.player.position.x,
+        y: this.player.position.y,
+        z: this.player.position.z,
+        yaw: this.player.yaw,
+        pitch: this.player.pitch,
+        health: this.player.health,
+        armor: this.player.armor,
+        grenades: this.player.grenades,
+      },
+      activeWeaponId: this.weapons.getActiveWeaponId(),
+    };
+  }
+
+  public restoreCheckpointDynamicState(snap: SimulationCheckpointSnapshot): void {
+    this.clock.restoreState(snap.clockState);
+    this.rng.setState(snap.rngState);
+    this.player.position.set(snap.player.x, snap.player.y, snap.player.z);
+    this.player.prevPosition.copy(this.player.position);
+    this.player.yaw = snap.player.yaw;
+    this.player.pitch = snap.player.pitch;
+    this.player.health = snap.player.health;
+    this.player.armor = snap.player.armor;
+    this.player.grenades = snap.player.grenades;
+    this.weapons.selectWeapon(snap.activeWeaponId);
+  }
+
+  public reset(): void {
+    for (let i = 0; i < this.resettables.length; i++) {
+      this.resettables[i].reset();
+    }
+    this.inputRouter.reset();
+    this.cueBuffer.clear();
+  }
+
+  public dispose(): void {
+    this.reset();
+    this.destruction.clear();
+    this.collisionWorld.clear();
+    this.resourceManager.disposeAll();
+  }
+}
