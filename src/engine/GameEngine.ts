@@ -23,7 +23,6 @@ import {
 import { CombatTelemetryRecorder } from '@/src/gameplay/combat/CombatTelemetryRecorder';
 import { DiagnosticRulesEngine } from '@/src/gameplay/diagnostics/DiagnosticRulesEngine';
 import {
-  diagnosePlaytestFriction,
   PlaytestExperienceTracker,
 } from '@/src/gameplay/diagnostics/PlaytestTelemetrySummary';
 import { EncounterDirector } from '@/src/gameplay/missions/EncounterDirector';
@@ -44,17 +43,18 @@ import { ProjectileManager } from '@/src/gameplay/combat/ProjectileManager';
 import {
   SustainmentContext,
   SustainmentEconomyManager,
-  SustainmentVehicleTarget,
 } from '@/src/gameplay/interactables/SustainmentEconomyManager';
 import { VEHICLE_CAMERA_MODE_LABELS } from '@/src/gameplay/vehicles/VehicleCameraRig';
-import { VehicleEntity, VehicleManager } from '@/src/gameplay/vehicles/VehicleManager';
+import { VehicleManager } from '@/src/gameplay/vehicles/VehicleManager';
+import { GameEngineSustainmentService } from '@/src/engine/sustainment/GameEngineSustainmentService';
+import { GameContextualInteractionService } from '@/src/engine/interaction/GameContextualInteractionService';
+import { GameEngineDebriefCoordinator } from '@/src/engine/adapters/GameEngineDebriefCoordinator';
+import { GameEngineSettingsCoordinator } from '@/src/engine/adapters/GameEngineSettingsCoordinator';
 import { TACTICAL_EQUIPMENT_CATALOG } from '@/src/data/attachments';
 import {
-  CampaignRebaseDiff,
   MissionConsequenceModifiers,
   resolveMissionConsequences,
 } from '@/src/campaign/CampaignEventLedger';
-import { buildMissionCampaignEventDrafts } from '@/src/campaign/MissionOutcomeBuilder';
 import { hardwareReadinessHarness } from '@/src/gameplay/diagnostics/HardwareReadinessHarness';
 import { DeploymentMode } from '@/src/schemas/campaign.schema';
 import {
@@ -74,7 +74,7 @@ import { WeaponSystem } from '@/src/gameplay/weapons/WeaponSystem';
 import { PHYSICS_MASKS } from '@/src/physics/contracts/PhysicsLayers';
 import { CollisionWorld, RayHit } from '@/src/physics/CollisionWorld';
 import { DIFFICULTY_COMBAT_PROFILES } from '@/src/schemas/combat.schema';
-import { Difficulty, MissionGrade } from '@/src/schemas/common.schema';
+import { Difficulty } from '@/src/schemas/common.schema';
 import { EXPLOSIVE_BY_ID } from '@/src/schemas/explosive.schema';
 import { AirUnitType, MissionConfig } from '@/src/schemas/mission.schema';
 import { WeaponId } from '@/src/schemas/weapon.schema';
@@ -199,51 +199,10 @@ export class GameEngine implements GameCommandPort {
       return v && v.alive ? { x: v.position.x, y: v.position.y, z: v.position.z } : null;
     },
   };
-  private readonly _sustainmentPlayerVehSlot: SustainmentVehicleTarget & { _veh: VehicleEntity | null } = {
-    _veh: null,
-    id: '',
-    alive: false,
-    hostile: false,
-    displayName: '',
-    health: 0,
-    maxHealth: 1,
-    speed: 0,
-    position: new THREE.Vector3(),
-    turretAmmo: 0,
-    maxTurretAmmo: 0,
-    lastDamagedAtSec: 0,
-    repairAndRearm: (hullFraction, turretAmmoFraction) =>
-      this._sustainmentPlayerVehSlot._veh
-        ? this.vehicles.repairAndRearmVehicle(
-            this._sustainmentPlayerVehSlot._veh,
-            hullFraction,
-            turretAmmoFraction
-          )
-        : { hullAdded: 0, turretAmmoAdded: 0, alreadyFull: false },
-  };
-  private readonly _sustainmentNearbyVehSlot: SustainmentVehicleTarget & { _veh: VehicleEntity | null } = {
-    _veh: null,
-    id: '',
-    alive: false,
-    hostile: false,
-    displayName: '',
-    health: 0,
-    maxHealth: 1,
-    speed: 0,
-    position: new THREE.Vector3(),
-    turretAmmo: 0,
-    maxTurretAmmo: 0,
-    lastDamagedAtSec: 0,
-    repairAndRearm: (hullFraction, turretAmmoFraction) =>
-      this._sustainmentNearbyVehSlot._veh
-        ? this.vehicles.repairAndRearmVehicle(
-            this._sustainmentNearbyVehSlot._veh,
-            hullFraction,
-            turretAmmoFraction
-          )
-        : { hullAdded: 0, turretAmmoAdded: 0, alreadyFull: false },
-  };
-  private _sustainmentCtxScratch: SustainmentContext | null = null;
+  public readonly sustainmentService: GameEngineSustainmentService;
+  public readonly interactionService: GameContextualInteractionService;
+  public readonly debriefCoordinator: GameEngineDebriefCoordinator;
+  public readonly settingsCoordinator: GameEngineSettingsCoordinator;
   public readonly audioAdapter: AudioPresentationAdapter;
   private readonly playtestTracker = new PlaytestExperienceTracker();
   private readonly hudPublisher = new HudSnapshotPublisher();
@@ -309,7 +268,7 @@ export class GameEngine implements GameCommandPort {
   private readonly _audioDir = new THREE.Vector3();
   private readonly _aimAssistForward = new THREE.Vector3();
 
-  private unsubscribers: Array<() => void> = [];
+
 
   constructor(container: HTMLElement) {
     const audioSettings = audioSettingsStore.getState();
@@ -744,7 +703,104 @@ export class GameEngine implements GameCommandPort {
       governor: this.governor,
     });
 
-    this.bindReactiveSettings();
+    this.sustainmentService = new GameEngineSustainmentService({
+      player: this.player,
+      weapons: this.weapons,
+      explosives: this.explosives,
+      vehicles: this.vehicles,
+      telemetry: this.telemetry,
+      audio: this.audio,
+      renderer: this.renderer,
+      hudPublisher: this.hudPublisher,
+      coordinator: this.coordinator,
+      soloDirector: this.soloDirector,
+      getActiveMission: () => this.activeMission,
+      getDeploymentMode: () => this.activeDeploymentMode,
+      getDifficulty: () => missionSelectionStore.getState().difficulty,
+      getActiveModifierEffects: () => this.activeModifierEffects,
+      isDownedActive: () => this.downedActive,
+      setDownedActive: (d) => {
+        this.downedActive = d;
+      },
+      setDownedTimerSec: (t) => {
+        this.downedTimerSec = t;
+      },
+      getMissionDirector: () => this.missionDirector,
+      onStateChanged: () => {
+        this.publishHudSnapshot();
+      },
+    });
+
+    this.interactionService = new GameContextualInteractionService({
+      getWorldData: () => this.worldData,
+      getMissionDirector: () => this.missionDirector,
+      getActiveMission: () => this.activeMission,
+      sustainment: this.sustainment,
+      sustainmentService: this.sustainmentService,
+      player: this.player,
+      weapons: this.weapons,
+      vehicles: this.vehicles,
+      destruction: this.destruction,
+      combatDamage: this.combatDamage,
+      vfx: this.vfx,
+      audio: this.audio,
+      cargoLiftManager: this.cargoLiftManager,
+      collisionWorld: this.collisionWorld,
+    });
+
+    this.debriefCoordinator = new GameEngineDebriefCoordinator({
+      getActiveMission: () => this.activeMission,
+      getMissionDirector: () => this.missionDirector,
+      getAttemptContext: () => this.attemptContext,
+      getDeploymentMode: () => this.activeDeploymentMode,
+      getActiveOperationRunId: () => this.activeOperationRunId,
+      getWeaponKillsMap: () => this.weaponKillsMap,
+      getActiveModifiers: () => this.activeModifiers,
+      getActiveModifierEffects: () => this.activeModifierEffects,
+      getActiveCheckpointSnapshot: () => this.activeCheckpointSnapshot,
+      setDownedActive: (d) => {
+        this.downedActive = d;
+      },
+      setDownedTimerSec: (t) => {
+        this.downedTimerSec = t;
+      },
+      setPendingDefeatPayload: (p) => {
+        this.pendingDefeatPayload = p;
+      },
+      telemetry: this.telemetry,
+      weapons: this.weapons,
+      encounterDirector: this.encounterDirector,
+      friendlySquad: this.friendlySquad,
+      playtestTracker: this.playtestTracker,
+      audio: this.audio,
+      loop: this.loop,
+      input: this.input,
+      hudPublisher: this.hudPublisher,
+      coordinator: this.coordinator,
+      onMissionEndedLifecycle: () => {
+        this.lifecycle.send({ type: 'MISSION_ENDED' });
+      },
+    });
+
+    this.settingsCoordinator = new GameEngineSettingsCoordinator({
+      input: this.input,
+      graphicsCoordinator: this.graphicsCoordinator,
+      audio: this.audio,
+      spatialAcoustics: this.spatialAcoustics,
+      loop: this.loop,
+      resourceManager: this.resourceManager,
+      releasePointerLockForDebug: () => {
+        this.releasePointerLockForDebug();
+      },
+      requestPointerLock: () => {
+        this.requestPointerLock();
+      },
+      pauseMission: () => {
+        this.pauseMission();
+      },
+    });
+
+    this.settingsCoordinator.bindReactiveSettings();
 
     this.lifecycle.start();
     this.lifecycle.send({ type: 'READY' });
@@ -779,150 +835,7 @@ export class GameEngine implements GameCommandPort {
     this.input.clearAllInputs();
   }
 
-  private bindReactiveSettings(): void {
-    let prevInput = settingsStore.getState().input;
-    let prevGraphics = settingsStore.getState().graphics;
-    this.unsubscribers.push(
-      settingsStore.subscribe((state) => {
-        if (state.input !== prevInput) {
-          prevInput = state.input;
-          this.input.updateSettings(state.input);
-        }
-        if (state.graphics !== prevGraphics) {
-          prevGraphics = state.graphics;
-          this.graphicsCoordinator.applyGraphicsSettings(state.graphics, true);
-        }
-      }),
-      audioSettingsStore.subscribe((state) => {
-        this.audio.applySettings(state);
-        this.spatialAcoustics.configure({
-          spatialEnabled: state.spatialAudioEnabled,
-          reverbEnabled: state.environmentalReverbEnabled,
-          dynamicRange: state.dynamicRange,
-        });
-      }),
-      uiStore.subscribe(
-        (s) => ({
-          open: s.combatDebugOpen,
-          collapsed: s.combatDebugCollapsed,
-          screen: s.screen,
-        }),
-        ({ open, collapsed, screen }) => {
-          if (screen === 'playing' && open && !collapsed) {
-            this.releasePointerLockForDebug();
-          }
-        },
-        {
-          equalityFn: (a, b) =>
-            a.open === b.open && a.collapsed === b.collapsed && a.screen === b.screen,
-        }
-      ),
-      uiStore.subscribe(
-        (s) => s.debugSimPaused,
-        (debugSimPaused) => {
-          if (uiStore.getState().screen === 'playing') {
-            this.loop.setPaused(debugSimPaused);
-          }
-        }
-      )
-    );
 
-    // [F3] Engine Performance Diagnostics, [F4] Combat AI Debug Overlay, and [Tab] Free-Cursor Toggle
-    this.resourceManager.trackEventListener(
-      window,
-      'keydown',
-      ((e: KeyboardEvent) => {
-        const target = e.target as HTMLElement | null;
-        if (
-          target &&
-          (target.tagName === 'INPUT' ||
-            target.tagName === 'TEXTAREA' ||
-            target.tagName === 'SELECT' ||
-            target.isContentEditable)
-        ) {
-          return;
-        }
-        const devActive = isDeveloperModeActiveForSetting(settingsStore.getState().developer.devModeEnabled);
-        if (e.code === 'F3') {
-          if (!devActive) return;
-          e.preventDefault();
-          uiStore.getState().toggleDiagnostics();
-        } else if (e.code === 'F4') {
-          if (!devActive) return;
-          e.preventDefault();
-          const ui = uiStore.getState();
-          if (e.shiftKey) {
-            if (!ui.combatDebugOpen) {
-              ui.setCombatDebugCollapsed(false);
-              ui.setCombatDebugOpen(true);
-              this.releasePointerLockForDebug();
-            } else {
-              ui.toggleCombatDebugCollapsed();
-              if (!uiStore.getState().combatDebugCollapsed) {
-                this.releasePointerLockForDebug();
-              }
-            }
-          } else if (!ui.combatDebugOpen) {
-            ui.setCombatDebugCollapsed(false);
-            ui.setCombatDebugOpen(true);
-            this.releasePointerLockForDebug();
-          } else if (ui.combatDebugCollapsed && this.input.isPointerLocked()) {
-            ui.setCombatDebugCollapsed(false);
-            this.releasePointerLockForDebug();
-          } else {
-            ui.setCombatDebugOpen(false);
-          }
-        } else if (
-          (e.code === (settingsStore.getState().input.bindings.tacticalOverview ?? 'Tab') ||
-            e.code === 'Tab') &&
-          uiStore.getState().screen === 'playing'
-        ) {
-          e.preventDefault();
-          uiStore.getState().toggleTacticalOverview();
-          if (this.input.isPointerLocked()) {
-            this.releasePointerLockForDebug();
-          } else if (!uiStore.getState().tacticalOverviewOpen) {
-            this.requestPointerLock();
-          }
-        }
-      }) as EventListener,
-      'shared'
-    );
-
-    const handleLifecycleHide = () => {
-      this.input.exitPointerLock();
-      this.input.clearAllInputs();
-      this.audio.suspend();
-      if (uiStore.getState().screen === 'playing') {
-        this.pauseMission();
-      }
-    };
-
-    this.resourceManager.trackEventListener(
-      document,
-      'visibilitychange',
-      () => {
-        if (document.hidden) {
-          handleLifecycleHide();
-        } else {
-          this.audio.resume();
-        }
-      },
-      'shared'
-    );
-
-    this.resourceManager.trackEventListener(window, 'pagehide', handleLifecycleHide, 'shared');
-    this.resourceManager.trackEventListener(
-      window,
-      'pageshow',
-      () => {
-        if (!document.hidden) {
-          this.audio.resume();
-        }
-      },
-      'shared'
-    );
-  }
 
   async startMission(
     missionId: number,
@@ -1969,30 +1882,7 @@ export class GameEngine implements GameCommandPort {
    * Triggers the limited 1-charge Solo Operator emergency trauma self-recovery while downed.
    */
   public triggerSoloSelfRecovery(): boolean {
-    if (
-      this.activeDeploymentMode !== 'solo' ||
-      !this.activeMission ||
-      !this.downedActive ||
-      this.player.alive
-    ) {
-      return false;
-    }
-    const outcome = this.soloDirector.useTraumaSelfRecovery();
-    if (!outcome.ok) return false;
-
-    this.player.applyCheckpointVitals(outcome.restoredHealth, outcome.restoredArmor);
-    this.downedActive = false;
-    this.downedTimerSec = 0;
-    this.renderer.camera.rotation.z = 0;
-    this.hudPublisher.publishDownedState(null, 0, true);
-    this.coordinator.setSoloConstraints(this.soloDirector.getEngagementConstraints());
-    this.audio.play2D('ui_click', 5, 0.55);
-    this.missionDirector?.showAlert(
-      'EMERGENCY TRAUMA INJECTOR DEPLOYED — REPOSITION TO COVER',
-      3.0
-    );
-    this.publishHudSnapshot();
-    return true;
+    return this.sustainmentService.triggerSoloSelfRecovery();
   }
 
   /**
@@ -2148,32 +2038,11 @@ export class GameEngine implements GameCommandPort {
    * TRN-38 Field Armory Weapon Swap at designated Sustainment Stations.
    */
   public swapFieldWeapon(replaceSlotIndex: number, nextWeaponId: WeaponId): { ok: boolean; message: string } {
-    if (!this.activeMission || !this.player.alive) {
-      return { ok: false, message: 'Unavailable outside active mission.' };
-    }
-    if (!this.isPlayerNearSupplySwapStation()) {
-      return { ok: false, message: 'Move near an active Ammo Resupply Station to swap weapons.' };
-    }
-    const res = this.weapons.swapWeaponAtSupplyStation({
-      replaceSlotIndex,
-      nextWeaponId,
-      reqCost: 60,
-      useAmmoTradeoffIfLowReq: true,
-    });
-    this.missionDirector?.showAlert(res.message, 2.5);
-    return res;
+    return this.interactionService.swapFieldWeapon(replaceSlotIndex, nextWeaponId);
   }
 
   private isPlayerNearSupplySwapStation(): boolean {
-    const stations = this.sustainment.getStations();
-    for (let i = 0; i < stations.length; i++) {
-      const s = stations[i];
-      if (s.destroyed || s.kind !== 'ammo_crate') continue;
-      if (s.position.distanceTo(this.player.position) <= 5.2) {
-        return true;
-      }
-    }
-    return false;
+    return this.interactionService.isPlayerNearSupplySwapStation();
   }
 
   private buildSquadIntentValidationCtx() {
@@ -2183,139 +2052,12 @@ export class GameEngine implements GameCommandPort {
     return this._cachedSquadValidationCtx;
   }
 
-  private fillSustainmentVehicleSlot(
-    slot: SustainmentVehicleTarget & { _veh: VehicleEntity | null },
-    veh: VehicleEntity | null
-  ): SustainmentVehicleTarget | null {
-    slot._veh = veh;
-    if (!veh) return null;
-    slot.id = veh.id;
-    slot.alive = veh.alive;
-    slot.hostile = veh.hostile;
-    slot.displayName = veh.displayName;
-    slot.health = veh.health;
-    slot.maxHealth = veh.maxHealth;
-    slot.speed = veh.speed;
-    slot.position = veh.position;
-    slot.turretAmmo = veh.turretAmmo;
-    slot.maxTurretAmmo = veh.maxTurretAmmo;
-    slot.lastDamagedAtSec = veh.lastDamagedAtSec;
-    return slot;
-  }
-
   private buildSustainmentContext(): SustainmentContext {
-    const playerVeh = this.vehicles.getPlayerVehicle();
-    const nearbyFriendly = !playerVeh
-      ? this.vehicles.getNearestFriendlyVehicle(this.player.position, 7.5)
-      : null;
-    const pTarget = this.fillSustainmentVehicleSlot(this._sustainmentPlayerVehSlot, playerVeh);
-    const nTarget = this.fillSustainmentVehicleSlot(this._sustainmentNearbyVehSlot, nearbyFriendly);
-    const diff = missionSelectionStore.getState().difficulty;
-    const nowSec = this.telemetry.getElapsedSec();
-    const scale = this.activeModifierEffects.ammoGrantScale;
-    if (!this._sustainmentCtxScratch) {
-      this._sustainmentCtxScratch = {
-        player: this.player,
-        weapons: this.weapons,
-        explosives: this.explosives,
-        playerVehicle: pTarget,
-        nearbyFriendlyVehicle: nTarget,
-        difficulty: diff,
-        nowSec,
-        ammoGrantScale: scale,
-      };
-    } else {
-      this._sustainmentCtxScratch.player = this.player;
-      this._sustainmentCtxScratch.weapons = this.weapons;
-      this._sustainmentCtxScratch.explosives = this.explosives;
-      this._sustainmentCtxScratch.playerVehicle = pTarget;
-      this._sustainmentCtxScratch.nearbyFriendlyVehicle = nTarget;
-      this._sustainmentCtxScratch.difficulty = diff;
-      this._sustainmentCtxScratch.nowSec = nowSec;
-      this._sustainmentCtxScratch.ammoGrantScale = scale;
-    }
-    return this._sustainmentCtxScratch;
+    return this.sustainmentService.buildSustainmentContext();
   }
 
   private tryContextualInteract(): boolean {
-    if (!this.worldData || !this.missionDirector) return false;
-    // Check authoritative tactical sustainment stations (ammo crates, med/armor stations, vehicle repair bays)
-    const sustainCtx = this.buildSustainmentContext();
-    const origin = sustainCtx.playerVehicle
-      ? sustainCtx.playerVehicle.position
-      : this.player.position;
-    const nearbyStation = this.sustainment.findNearestStation(
-      origin,
-      Boolean(sustainCtx.playerVehicle)
-    );
-    if (nearbyStation) {
-      const res = this.sustainment.beginInteraction(sustainCtx, nearbyStation.station.id);
-      if (res.ok) {
-        this.audio.play2D('ui_click', 5, 0.5);
-        return true;
-      }
-      // If inside a vehicle and already full/depleted at bay, allow [E] to exit vehicle unless actively blocked
-      if (
-        !sustainCtx.playerVehicle ||
-        res.code === 'vehicle_moving' ||
-        res.code === 'vehicle_under_fire' ||
-        res.code === 'cooldown'
-      ) {
-        this.audio.play2D('empty_click', 4, 0.45);
-        this.missionDirector.showAlert(res.message, 2.2);
-        return true;
-      }
-    }
-    // Check weapons caches / destructible objectives to plant charge or sabotage directly via [E]
-    for (const d of this.destruction.getAll()) {
-      if (
-        d.state !== 'DESTROYED' &&
-        d.isObjectiveTarget &&
-        d.position.distanceTo(this.player.position) < 4.2
-      ) {
-        if (d.kind === 'weapons_cache') {
-          this.missionDirector.onChargePlanted(300, d.id, 'interact_charge');
-          this.destruction.markDestroyedSilently(d.id);
-          this.vfx.spawnExplosion(
-            d.position.x,
-            d.position.y + 0.8,
-            d.position.z,
-            1.4
-          );
-          this.audio.playSpatial('explosion', d.position.x, d.position.y, d.position.z, 9, 0.9);
-          return true;
-        }
-        this.destruction.applyDamage(
-          d.id,
-          9999,
-          this.combatDamage.handleExplosion,
-          (ent) =>
-            this.missionDirector?.onDestructibleTargetDestroyed(
-              300,
-              ent.kind,
-              ent.id,
-              'interact_charge'
-            )
-        );
-        return true;
-      }
-    }
-    if (!this.vehicles.getPlayerVehicle() && this.cargoLiftManager.tryPlayerInteract(this.player.position)) {
-      this.audio.play2D('ui_click', 4, 0.45);
-      return true;
-    }
-    if (!this.vehicles.getPlayerVehicle()) {
-      if (this.player.isClimbingLadder) {
-        this.player.dismountLadder(false);
-        this.audio.play2D('ui_click', 4, 0.35);
-        return true;
-      }
-      if (this.player.tryMountLadder(this.collisionWorld)) {
-        this.audio.play2D('ui_click', 4, 0.35);
-        return true;
-      }
-    }
-    return false;
+    return this.interactionService.tryContextualInteract();
   }
 
   private getMotionScaleSettings(): MotionScaleSettings {
@@ -2751,154 +2493,7 @@ export class GameEngine implements GameCommandPort {
   };
 
   private completeMission(victory: boolean): void {
-    if (!this.activeMission || !this.missionDirector) return;
-    this.downedActive = false;
-    this.downedTimerSec = 0;
-    this.hudPublisher.publishDownedState(null, 0, true);
-    this.input.exitPointerLock();
-    this.input.clearAllInputs();
-    this.loop.setPaused(true);
-    this.loop.stop();
-
-    const checkpointDeaths = this.attemptContext?.checkpointDeathsCount ?? 0;
-    const totalDeaths = checkpointDeaths + (victory ? 0 : 1);
-    const summary = this.missionDirector.buildSummary(victory, {
-      shotsFired: this.weapons.shotsFired,
-      shotsHit: this.weapons.shotsHit,
-      deathsCount: totalDeaths,
-      damageReceived: this.telemetry.getTotalDamageReceived(),
-      survivalTimeSec: this.telemetry.getElapsedSec(),
-    });
-    const difficulty = missionSelectionStore.getState().difficulty;
-    const replayMode = missionSelectionStore.getState().replayMode;
-    const optionalCompleted = this.encounterDirector.getOptionalObjectivesCompletedCount();
-    const squadReports =
-      this.activeDeploymentMode === 'solo' ? [] : this.friendlySquad.buildMissionReports();
-    const campaignEventDrafts = buildMissionCampaignEventDrafts({
-      missionId: this.activeMission.id,
-      victory: summary.victory,
-      optionalObjectivesCompleted: optionalCompleted,
-      completedOptionalIds: this.encounterDirector.getCompletedOptionalObjectiveIds(),
-      allSearchlightsDisabled: this.encounterDirector.areAllSearchlightsDisabled(),
-      squadReports,
-    });
-    const resultPayload: MissionResultPayload = {
-      missionId: this.activeMission.id,
-      difficulty,
-      victory: summary.victory,
-      score: summary.score,
-      grade: summary.grade as MissionGrade,
-      xpEarned: summary.xpEarned,
-      requisitionEarned: summary.requisitionEarned,
-      kills: summary.kills,
-      headshots: summary.headshots,
-      airKills: summary.airKills,
-      durationSec: summary.durationSec,
-      accuracyPct: summary.accuracyPct,
-      deathsCount: totalDeaths,
-      optionalObjectivesCompleted: optionalCompleted,
-      killsByWeapon: { ...this.weaponKillsMap },
-      activeModifiers: [...this.activeModifiers],
-      replayMode,
-      deploymentMode: this.activeDeploymentMode,
-      operationRunId: this.activeOperationRunId,
-      campaignEventDrafts,
-      squadReports,
-    };
-
-    let newAchievements: string[] = [];
-    let newChallenges: string[] = [];
-    let challengeXpBonus = 0;
-    let challengeReqBonus = 0;
-    let modifierReqBonus = 0;
-    let masteryTierUps: Array<{ weaponId: string; tier: string }> = [];
-    let committedCampaignEvents = 0;
-    let stagedRebaseDiff: CampaignRebaseDiff | null = null;
-    let pendingRebaseDrafts: typeof campaignEventDrafts = [];
-    let recoveredOperatorCallsigns: string[] = [];
-    let hqRecoveryProgressedCount = 0;
-
-    if (victory) {
-      this.pendingDefeatPayload = null;
-      const outcome = progressionStore.getState().recordMissionResult(resultPayload);
-      newAchievements = outcome.newAchievements;
-      newChallenges = outcome.newChallenges;
-      challengeXpBonus = outcome.challengeXpBonus;
-      challengeReqBonus = outcome.challengeReqBonus;
-      modifierReqBonus = outcome.modifierReqBonus;
-      masteryTierUps = outcome.masteryTierUps;
-      committedCampaignEvents = outcome.committedCampaignEvents;
-      stagedRebaseDiff = outcome.stagedRebaseDiff;
-      pendingRebaseDrafts = outcome.pendingRebaseDrafts;
-      recoveredOperatorCallsigns = outcome.recoveredOperatorCallsigns;
-      hqRecoveryProgressedCount = outcome.hqRecoveryProgressedCount;
-      this.audio.applyAdaptiveMusicMood('tactical_atmosphere', true);
-    } else {
-      // Defer defeat progression write until the player permanently aborts/replays instead of checkpoint-restarting
-      this.pendingDefeatPayload = resultPayload;
-    }
-
-    const telemetryMetrics = this.telemetry.buildSnapshot(
-      this.coordinator.getSnapshot(),
-      [],
-      0
-    ).metrics;
-    const playtestReport = this.playtestTracker.buildReport({
-      missionId: this.activeMission.id,
-      difficulty,
-      activeModifiers: this.activeModifiers,
-      outcome: victory ? 'victory' : 'defeat',
-      grade: victory ? (summary.grade as MissionGrade) : 'F',
-      durationSec: summary.durationSec,
-      timeFirstDetectionSec: telemetryMetrics.timeFirstDetectionSec ?? null,
-      timeFirstDamageSec: telemetryMetrics.timeFirstDamageSec ?? null,
-      timeFirstKillSec: telemetryMetrics.timeFirstKillSec ?? null,
-      kills: summary.kills,
-      headshots: summary.headshots,
-      playerAccuracyPct: summary.accuracyPct,
-      deathsCount: totalDeaths,
-      resupplyStationsUsed: telemetryMetrics.supplyCratesUsed ?? 0,
-      healthPickupsCollected: telemetryMetrics.healthPickupsCollected ?? 0,
-      optionalObjectivesCompleted: optionalCompleted,
-      objectiveCompletedAtSec: telemetryMetrics.objectiveCompletedAtSec ?? {},
-      killsByWeapon: { ...this.weaponKillsMap },
-      damageByDomain: telemetryMetrics.damageByDomain,
-    });
-    const frictionFindings = diagnosePlaytestFriction(playtestReport);
-    hardwareReadinessHarness.setLatestPlaytestReport(playtestReport, frictionFindings);
-
-    gameSessionStore.getState().setDebrief({
-      missionId: this.activeMission.id,
-      difficulty,
-      ...summary,
-      optionalObjectivesCompleted: optionalCompleted,
-      activeModifiers: [...this.activeModifiers],
-      fatalSource: this.telemetry.getFatalDamageAttribution(),
-      lastHits: this.telemetry.getLastFiveDamageEvents(),
-      newAchievements,
-      newChallenges,
-      challengeXpBonus,
-      challengeReqBonus,
-      modifierReqBonus,
-      masteryTierUps,
-      canRestartCheckpoint:
-        !victory &&
-        !this.activeModifierEffects.disableCheckpoints &&
-        this.activeCheckpointSnapshot !== null,
-      checkpointDeathsCount: checkpointDeaths,
-      playtestReport,
-      replayMode,
-      deploymentMode: this.activeDeploymentMode,
-      committedCampaignEvents,
-      stagedRebaseDiff,
-      pendingRebaseDrafts,
-      squadReports,
-      recoveredOperatorCallsigns,
-      hqRecoveryProgressedCount,
-    });
-
-    this.lifecycle.send({ type: 'MISSION_ENDED' });
-    uiStore.getState().setScreen('debrief');
+    this.debriefCoordinator.completeMission(victory);
   }
 
   getWeaponCatalogItem(id: WeaponId) {
@@ -2920,8 +2515,7 @@ export class GameEngine implements GameCommandPort {
     this.vehicles.dispose();
     this.cargoLiftManager.dispose();
     this.destruction.dispose();
-    this.unsubscribers.forEach((fn) => fn());
-    this.unsubscribers = [];
+    this.settingsCoordinator.dispose();
     this.audio.dispose();
     this.assetManager.dispose();
     this.renderer.dispose();

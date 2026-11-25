@@ -8,17 +8,18 @@ import { CollisionWorld, RayHit } from '@/src/physics/CollisionWorld';
 import {
   AUTHORITATIVE_COMBAT_CONFIG,
   DIFFICULTY_COMBAT_PROFILES,
+  DifficultyCombatProfile,
   ENEMY_WEAPON_PROFILES,
   EnemyWeaponClass,
 } from '@/src/schemas/combat.schema';
 import { Difficulty } from '@/src/schemas/common.schema';
-import { EnemyArchetype, SquadRole } from '@/src/schemas/enemy.schema';
+import { EnemyArchetype } from '@/src/schemas/enemy.schema';
 import { IncomingThreatWarning, MiniMapBlip } from '@/src/schemas/events.schema';
 import {
   AgentProfileId,
   getAgentTraversalProfile,
 } from '@/src/navigation/AgentTraversalProfile';
-import { WorkerBridge, PathWaypoint3D } from '@/src/workers/WorkerBridge';
+import { WorkerBridge } from '@/src/workers/WorkerBridge';
 import { buildSoldierRig } from '@/src/world/rigs/EnemyRigBuilder';
 import { EnemyRigPool } from '@/src/world/rigs/EnemyRigPool';
 import { SimulationRng } from '@/src/gameplay/simulation/SimulationRng';
@@ -40,7 +41,6 @@ import {
 } from './EnemyTacticalPerceptionSolver';
 import { SquadTacticsCoordinator } from './SquadTacticsCoordinator';
 import { stepEnemyAwarenessFsm } from './EnemyAiFsm';
-import { computeActiveFovDeg, isWithinVisionCone } from './EnemyPerceptionSystem';
 import { BallisticSolver } from '@/src/gameplay/combat/BallisticSolver';
 import { CargoLiftManager, CargoLiftOccupantProxy } from '@/src/gameplay/interactables/CargoLiftManager';
 import { CombatEngagementCoordinator } from '@/src/gameplay/combat/CombatEngagementCoordinator';
@@ -50,6 +50,10 @@ import { ProjectileManager } from '@/src/gameplay/combat/ProjectileManager';
 import { HitscanTarget } from '@/src/gameplay/weapons/WeaponSystem';
 import type { IResettable } from '@/src/core/contracts/IResettable';
 import type { EnemyUnit } from './EnemyTypes';
+import { EnemySensoryEvaluator } from './systems/EnemySensoryEvaluator';
+import { EnemySquadTacticsSync } from './systems/EnemySquadTacticsSync';
+import { EnemyLocomotionController } from './systems/EnemyLocomotionController';
+import { EnemyCombatRangedCycle } from './systems/EnemyCombatRangedCycle';
 
 export type { EnemyUnit } from './EnemyTypes';
 
@@ -73,13 +77,14 @@ function mapArchetypeToWeapon(archetype: EnemyArchetype, index: number): EnemyWe
 }
 
 export class EnemyManager implements IResettable {
+  public readonly sensoryEvaluator = new EnemySensoryEvaluator();
+  public readonly squadSync: EnemySquadTacticsSync;
+  public readonly locomotionController = new EnemyLocomotionController();
+  public readonly combatRangedCycle: EnemyCombatRangedCycle;
   private enemies: EnemyUnit[] = [];
-  private readonly navPathInbox: Array<{ unitId: string; wp: PathWaypoint3D }> = [];
   private navEpoch = 0;
   private seq = 0;
   private waveSeq = 0;
-  private pathSyncAccum = 0;
-  private squadEvalAccum = 0;
   private readonly squadTactics = new SquadTacticsCoordinator();
   private difficulty: Difficulty = 'normal';
   private difficultyMult = 1.0;
@@ -87,8 +92,6 @@ export class EnemyManager implements IResettable {
   private readonly activeCorpseQueue: EnemyUnit[] = [];
 
   private readonly _muzzlePos = new THREE.Vector3();
-  private readonly _aimTarget = new THREE.Vector3();
-  private readonly _rocketDir = new THREE.Vector3();
   private readonly _coverCandScratch = new THREE.Vector3();
   private readonly _coverRayHit: RayHit = {
     hit: false,
@@ -135,20 +138,6 @@ export class EnemyManager implements IResettable {
   private readonly _proxPool: Array<{ position: THREE.Vector3; radius: number }> = [];
   private readonly _blipPool: MiniMapBlip[] = [];
   private readonly _liftProxyPool: CargoLiftOccupantProxy[] = [];
-  private readonly _squadEvalInputsScratch: Array<{
-    id: string;
-    squadId: string;
-    archetype: EnemyArchetype;
-    role: SquadRole;
-    alive: boolean;
-    healthRatio: number;
-    hasLos: boolean;
-    isSuppressedOrHit: boolean;
-    distanceToPlayer: number;
-    elevationDelta: number;
-    shotsFiredSinceRelocate: number;
-  }> = [];
-  private readonly _pathActiveUnitsScratch: EnemyUnit[] = [];
   private readonly enemyById = new Map<string, EnemyUnit>();
   private readonly separationGrid = new EnemySeparationGrid();
   private readonly livingSquadmatesBySquad = new Map<string, EnemyUnit[]>();
@@ -159,15 +148,6 @@ export class EnemyManager implements IResettable {
     maxScore: number;
   }> = [];
   private squadmatesCacheDirty = true;
-  private readonly _pathQueriesScratch: Array<{
-    sx: number;
-    sy: number;
-    sz: number;
-    tx: number;
-    ty: number;
-    tz: number;
-    profileId: AgentProfileId;
-  }> = [];
   private cargoLiftManager: CargoLiftManager | null = null;
   private activeWorkerBridge: WorkerBridge | null = null;
   private detailedTelemetryActive = false;
@@ -203,6 +183,17 @@ export class EnemyManager implements IResettable {
     this.resourceManager.register('object3d', 'shared', () => this.scene.remove(laserLine));
     this.sniperLaserLine = laserLine;
     this.sniperLaserPositions = laserPositions;
+    this.squadSync = new EnemySquadTacticsSync(this.squadTactics);
+    this.combatRangedCycle = new EnemyCombatRangedCycle({
+      ballistics: this.ballistics ?? null,
+      projectiles: this.projectiles,
+      vfx: this.vfx,
+      audio: this.audio,
+      telemetry: this.telemetry ?? null,
+      coordinator: this.coordinator,
+      rng: this.rng,
+      tryPlayTacticalBark: (barkId, pos) => this.tryPlayTacticalBark(barkId, pos),
+    });
   }
 
   setDifficulty(difficulty: Difficulty): void {
@@ -825,23 +816,6 @@ export class EnemyManager implements IResettable {
     }
   }
 
-  private flushNavPathInbox(): void {
-    if (this.navPathInbox.length === 0) return;
-    for (let i = 0; i < this.navPathInbox.length; i++) {
-      const item = this.navPathInbox[i];
-      const u = this.enemyById.get(item.unitId);
-      if (u && u.alive && !u.isRidingLift) {
-        u.waypoint.set(item.wp.wx, item.wp.wy, item.wp.wz);
-        u.hasValidWaypoint = true;
-        u.activePortalId = item.wp.portalId;
-        u.activePortalKind = item.wp.portalKind;
-        u.targetLiftId = item.wp.liftId;
-        u.targetFloorIndex = item.wp.targetFloorIndex;
-      }
-    }
-    this.navPathInbox.length = 0;
-  }
-
   update(
     dt: number,
     player: PlayerController,
@@ -851,7 +825,7 @@ export class EnemyManager implements IResettable {
     aiMidIntervalSec: number,
     onSpawnDrone?: (x: number, y: number, z: number) => void
   ): void {
-    this.flushNavPathInbox();
+    this.squadSync.flushNavPathInbox(this.enemyById);
     this.activeWorkerBridge = workerBridge;
     const px = player.position.x;
     const py = player.position.y;
@@ -859,113 +833,8 @@ export class EnemyManager implements IResettable {
     this.separationGrid.rebuild(this.enemies);
     this.rebuildLivingSquadmatesCache();
 
-    // Evaluate coordinated squad-level tactics every 0.35s across all active squads (TRN-31)
-    this.squadEvalAccum += dt;
-    if (this.squadEvalAccum >= 0.35) {
-      this.squadEvalAccum = 0;
-      let anyLos = false;
-      this._squadEvalInputsScratch.length = this.enemies.length;
-      for (let i = 0; i < this.enemies.length; i++) {
-        const e = this.enemies[i];
-        if (e.alive && e.hasLos) anyLos = true;
-        let slot = this._squadEvalInputsScratch[i];
-        const hpRatio = e.maxHealth > 0 ? e.health / e.maxHealth : 0;
-        const distP = Math.hypot(e.position.x - px, e.position.z - pz);
-        const elevDelta = e.position.y - py;
-        const suppressedOrHit = e.state === 'RETREATING' || e.isReloading;
-        if (!slot) {
-          slot = {
-            id: e.id,
-            squadId: e.squadId,
-            archetype: e.archetype,
-            role: e.role,
-            alive: e.alive,
-            healthRatio: hpRatio,
-            hasLos: e.hasLos,
-            isSuppressedOrHit: suppressedOrHit,
-            distanceToPlayer: distP,
-            elevationDelta: elevDelta,
-            shotsFiredSinceRelocate: e.shotsFiredSinceRelocate,
-          };
-          this._squadEvalInputsScratch[i] = slot;
-        } else {
-          slot.id = e.id;
-          slot.squadId = e.squadId;
-          slot.archetype = e.archetype;
-          slot.role = e.role;
-          slot.alive = e.alive;
-          slot.healthRatio = hpRatio;
-          slot.hasLos = e.hasLos;
-          slot.isSuppressedOrHit = suppressedOrHit;
-          slot.distanceToPlayer = distP;
-          slot.elevationDelta = elevDelta;
-          slot.shotsFiredSinceRelocate = e.shotsFiredSinceRelocate;
-        }
-      }
-      const orders = this.squadTactics.evaluateSquads(
-        this._squadEvalInputsScratch,
-        player.isOccupyingVehicle(),
-        !anyLos
-      );
-      for (let i = 0; i < this.enemies.length; i++) {
-        const e = this.enemies[i];
-        e.squadOrder = e.alive ? (orders.get(e.id) ?? null) : null;
-      }
-    }
-
-    // Batch off-thread Hierarchical Multi-Elevation 3D A* path requests every 0.45s
-    this.pathSyncAccum += dt;
-    if (this.pathSyncAccum >= 0.45) {
-      this.pathSyncAccum = 0;
-      this._pathActiveUnitsScratch.length = 0;
-      this._pathQueriesScratch.length = 0;
-      for (let i = 0; i < this.enemies.length && this._pathActiveUnitsScratch.length < 8; i++) {
-        const e = this.enemies[i];
-        if (
-          e.alive &&
-          !e.isRidingLift &&
-          e.state !== 'DEAD' &&
-          e.state !== 'UNAWARE' &&
-          e.state !== 'SUSPICIOUS' &&
-          (e.coverTarget !== null || e.lastKnownPosition !== null)
-        ) {
-          this._pathActiveUnitsScratch.push(e);
-          const target =
-            e.coverTarget && (e.state === 'REPOSITIONING' || e.state === 'RETREATING')
-              ? e.coverTarget
-              : (e.lastKnownPosition ?? e.patrolOrigin);
-          const targetY =
-            e.coverTarget && (e.state === 'REPOSITIONING' || e.state === 'RETREATING')
-              ? e.coverTarget.y
-              : e.lastKnownPosition
-                ? Math.max(0, e.lastKnownPosition.y - 1.0)
-                : e.patrolOrigin.y;
-          this._pathQueriesScratch.push({
-            sx: e.position.x,
-            sy: e.position.y,
-            sz: e.position.z,
-            tx: target.x,
-            ty: Number.isFinite(targetY) ? targetY : py,
-            tz: target.z,
-            profileId: e.agentProfile,
-          });
-        }
-      }
-      if (this._pathActiveUnitsScratch.length > 0 && workerBridge.isHealthy()) {
-        const dispatchedIds = this._pathActiveUnitsScratch.map((u) => u.id);
-        const requestEpoch = this.navEpoch;
-        void workerBridge.requestPaths3D(this._pathQueriesScratch).then((waypoints) => {
-          if (requestEpoch !== this.navEpoch) return;
-          if (!waypoints || this.enemies.length === 0) return;
-          for (let i = 0; i < Math.min(waypoints.length, dispatchedIds.length); i++) {
-            const wp = waypoints[i];
-            if (wp) {
-              this.navPathInbox.push({ unitId: dispatchedIds[i], wp });
-            }
-          }
-        });
-      }
-    }
+    this.squadSync.updateSquadTactics(dt, this.enemies, player);
+    this.squadSync.updateOffThreadPaths(dt, this.enemies, workerBridge, py, this.navEpoch);
 
     for (let i = 0; i < this.enemies.length; i++) {
       const u = this.enemies[i];
@@ -1061,8 +930,6 @@ export class EnemyManager implements IResettable {
   ): void {
     const nowSec = this.telemetry?.getElapsedSec() ?? 0;
     const diffProfile = DIFFICULTY_COMBAT_PROFILES[this.difficulty];
-    const weaponProf = ENEMY_WEAPON_PROFILES[u.weaponClass];
-    const sq = this.coordinator?.getOrCreateSquad(u.squadId);
 
     // 1. Reload timer management
     if (u.isReloading) {
@@ -1080,7 +947,6 @@ export class EnemyManager implements IResettable {
       } else {
         u.initialGraceTimerSec = Math.max(0, u.initialGraceTimerSec - dt);
         if (u.initialGraceTimerSec > 0 && u.state === 'UNAWARE') {
-          // Keep stationary grace-period units grounded under gravity (prevents floating spawns)
           stepEnemyLocomotion(
             u,
             0,
@@ -1099,165 +965,32 @@ export class EnemyManager implements IResettable {
       }
     }
 
-
-    // 2. Vision Cone & 5-Point Physical LOS Check
-    const toPlayerX = player.position.x - u.position.x;
-    const toPlayerZ = player.position.z - u.position.z;
-    const activeFovDeg = computeActiveFovDeg(u.state, dist);
-    const withinVisionCone = isWithinVisionCone(
-      u.position.x,
-      u.position.z,
-      u.yaw,
-      player.position.x,
-      player.position.z,
-      player.alive,
+    // 2. Sensory Evaluation (Vision Cone, 5-point LOS, Acoustic sense, Squad radio)
+    const sensory = this.sensoryEvaluator.evaluateSensory(
+      u,
+      cfg,
+      dt,
       dist,
-      cfg.detectionRange,
-      activeFovDeg
+      collision,
+      player,
+      this.ballistics ?? null,
+      nowSec,
+      this.detailedTelemetryActive,
+      this.coordinator,
+      this.telemetry ?? null
     );
 
-    let rawLos = u.hasLos;
-    let exposedTargetPoint = u.lastExposedPoint ?? player.position;
-    let blockerId: string | null = u.losBlockerId;
-
-    u.losProbeCooldownSec = Math.max(0, (u.losProbeCooldownSec ?? 0) - dt);
-    u.outOfFovProbeCooldownSec = Math.max(0, (u.outOfFovProbeCooldownSec ?? 0) - dt);
-
-    if (withinVisionCone && this.ballistics) {
-      if (u.losProbeCooldownSec <= 0) {
-        const losRes = this.ballistics.checkLineOfSight(
-          u.position.x,
-          u.position.y + 1.56,
-          u.position.z,
-          player,
-          collision,
-          cfg.detectionRange
-        );
-        rawLos = losRes.visible;
-        if (!u.lastExposedPoint) u.lastExposedPoint = new THREE.Vector3();
-        u.lastExposedPoint.copy(losRes.exposedPoint);
-        exposedTargetPoint = u.lastExposedPoint;
-        blockerId = losRes.blockerId;
-        const activeCombatProbe =
-          (u.state === 'ENGAGING' || u.state === 'ALERTED' || u.state === 'SUPPRESSING') &&
-          dist < 42;
-        u.losProbeCooldownSec = activeCombatProbe ? 0.048 : 0.11;
-      }
-    } else {
-      rawLos = false;
-      if (
-        this.detailedTelemetryActive &&
-        player.alive &&
-        dist <= cfg.detectionRange &&
-        this.ballistics
-      ) {
-        if (u.outOfFovProbeCooldownSec <= 0) {
-          const losRes = this.ballistics.checkLineOfSight(
-            u.position.x,
-            u.position.y + 1.56,
-            u.position.z,
-            player,
-            collision,
-            cfg.detectionRange
-          );
-          blockerId = losRes.blockerId;
-          u.outOfFovProbeCooldownSec = 0.25;
-        }
-      } else {
-        blockerId = null;
-      }
-    }
-
-    const prevLos = u.hasLos;
-    u.hasLos = rawLos;
-    u.losBlockerId = blockerId;
-
-    if (rawLos) {
-      if (!prevLos && u.obstructionStartSec !== null) {
-        const recovSec = Number(Math.max(0, nowSec - u.obstructionStartSec).toFixed(2));
-        u.lastLosRecoverySec = recovSec;
-        u.obstructionStartSec = null;
-        if (recovSec > 0.05) {
-          this.telemetry?.recordEvent(
-            'ALERT_STATE',
-            u.id,
-            u.squadId,
-            'ground',
-            `${u.id} recovered LOS after ${recovSec.toFixed(2)}s`
-          );
-        }
-      }
-      u.losLostDurationSec = 0;
-      if (!u.lastKnownPosition) u.lastKnownPosition = new THREE.Vector3();
-      u.lastKnownPosition.copy(exposedTargetPoint);
-      u.lkpTimestampSec = nowSec;
-      sq?.reportSighting(exposedTargetPoint.x, exposedTargetPoint.y, exposedTargetPoint.z, nowSec);
-
-      if (!u.detectedPlayer) {
-        u.detectedPlayer = true;
-        this.telemetry?.recordEvent(
-          'DETECTED',
-          u.id,
-          u.squadId,
-          'ground',
-          `${u.id} (${u.role}) visually acquired player at ${dist.toFixed(1)}m`
-        );
-      }
-    } else {
-      u.losLostDurationSec += dt;
-      if (prevLos) {
-        u.obstructionStartSec = nowSec;
-        this.telemetry?.recordEvent(
-          'LOST_LOS',
-          u.id,
-          u.squadId,
-          'ground',
-          `${u.id} lost visual contact (blocked by ${blockerId ?? 'cover/fov'})`
-        );
-      }
-    }
-
-    // 3. Acoustic Hearing, Close-Proximity Spatial Sense & Squad Radio Sighting Check (when LOS is false)
-    const acousticRadius = player.getActiveAcousticRadius(nowSec);
-    const playerMoveSpeedSq =
-      player.velocity.x * player.velocity.x + player.velocity.z * player.velocity.z;
-    const closeProximitySense =
-      player.alive &&
-      dist <= 5.5 &&
-      Math.abs(player.position.y - u.position.y) < 3.2 &&
-      (dist <= 3.0 || playerMoveSpeedSq > 0.36 || !player.grounded);
-    const heardPlayer =
-      (player.alive && acousticRadius > 0 && dist <= acousticRadius) || closeProximitySense;
-    if (heardPlayer && !rawLos) {
-      if (!u.lastKnownPosition) u.lastKnownPosition = new THREE.Vector3();
-      u.lastKnownPosition.set(player.position.x, player.position.y + 1.0, player.position.z);
-      u.lkpTimestampSec = nowSec;
-      if (closeProximitySense) {
-        u.initialGraceTimerSec = 0;
-      }
-    }
-
-    const sharedSighting = sq?.getSharedSighting(nowSec) ?? null;
-    if (!rawLos && sharedSighting && (!u.lastKnownPosition || sharedSighting.ageSec < nowSec - u.lkpTimestampSec)) {
-      if (!u.lastKnownPosition) u.lastKnownPosition = new THREE.Vector3();
-      u.lastKnownPosition.copy(sharedSighting.position);
-      u.lkpTimestampSec = nowSec - sharedSighting.ageSec;
-    }
-
-    const lkpAgeSec = u.lastKnownPosition ? Math.max(0, nowSec - u.lkpTimestampSec) : 999;
-
-    // 4. 9-State Awareness & Tactical FSM Transitions
+    // 3. FSM State Transitions
     const prevState = u.state;
-
     stepEnemyAwarenessFsm({
       unit: u,
       dt,
       dist,
-      rawLos,
-      heardPlayer,
-      closeProximitySense,
-      sharedSighting,
-      lkpAgeSec,
+      rawLos: sensory.rawLos,
+      heardPlayer: sensory.heardPlayer,
+      closeProximitySense: sensory.closeProximitySense,
+      sharedSighting: sensory.sharedSighting,
+      lkpAgeSec: sensory.lkpAgeSec,
       diffProfile,
       attackRange: cfg.attackRange,
       canUseRockets: cfg.canUseRockets ?? false,
@@ -1307,7 +1040,7 @@ export class EnemyManager implements IResettable {
       }
     }
 
-    // 5. Drone operator special ability: deploys a live tactical attack drone once in combat
+    // 4. Drone Deployment Special Ability
     if (
       cfg.canSpawnDrones &&
       !u.hasSpawnedDrone &&
@@ -1318,444 +1051,41 @@ export class EnemyManager implements IResettable {
       onSpawnDrone?.(u.position.x, u.position.y + 8, u.position.z);
     }
 
-    // 6. Orientation & Movement (NEVER snap to live player coordinates when LOS is false!)
-    let lookTargetX = u.position.x + Math.sin(u.patrolYaw);
-    let lookTargetZ = u.position.z + Math.cos(u.patrolYaw);
-
-    if (rawLos) {
-      lookTargetX = exposedTargetPoint.x;
-      lookTargetZ = exposedTargetPoint.z;
-      u.aimDurationSec += dt;
-    } else if (u.lastKnownPosition && u.state !== 'UNAWARE') {
-      lookTargetX = u.lastKnownPosition.x;
-      lookTargetZ = u.lastKnownPosition.z;
-      u.aimDurationSec = Math.max(0, u.aimDurationSec - dt * 2);
-    } else {
-      u.aimDurationSec = 0;
-    }
-
-    const desiredYaw = Math.atan2(lookTargetX - u.position.x, lookTargetZ - u.position.z);
-    const turnSpeedRadPerSec =
-      u.state === 'UNAWARE' ? 2.2 : dist < 7.0 ? 9.5 : 5.5;
-    const maxTurnRad = turnSpeedRadPerSec * dt;
-    u.yaw = this.stepYawTowards(u.yaw, desiredYaw, maxTurnRad);
-
-    let moveX = 0;
-    let moveZ = 0;
-    let holdForLift = false;
-    let preferredRange =
-      u.archetype === 'sniper'
-        ? 52
-        : u.archetype === 'rocket_trooper'
-          ? 40
-          : u.archetype === 'drone_operator'
-            ? 34
-            : 22;
-    if (u.squadOrder?.order === 'ANTI_ARMOR_FLUSH') {
-      preferredRange = Math.max(preferredRange, 44);
-    } else if (u.squadOrder?.order === 'BACKLINE_DRONE_SUPPORT') {
-      preferredRange = Math.max(preferredRange, 36);
-    } else if (u.squadOrder?.order === 'FLANK_LEFT' || u.squadOrder?.order === 'FLANK_RIGHT') {
-      preferredRange = Math.min(preferredRange, 16);
-    }
-    const wpDist = Math.hypot(u.waypoint.x - u.position.x, u.waypoint.z - u.position.z);
-    if (u.hasValidWaypoint && wpDist <= 0.6 && !u.targetLiftId) {
-      u.hasValidWaypoint = false;
-    }
-    const hasWaypoint = u.hasValidWaypoint && (wpDist > 0.6 || u.targetLiftId !== null);
-
-    // Multi-stop cargo lift coordination for AI vertical traversal
-    if (u.targetLiftId && this.cargoLiftManager) {
-      const portal =
-        u.activePortalId >= 0 ? this.activeWorkerBridge?.getPortalById(u.activePortalId) ?? null : null;
-      const fromFloor = portal?.fromFloorIndex ?? 0;
-      const toFloor = u.targetFloorIndex >= 0 ? u.targetFloorIndex : (portal?.toFloorIndex ?? 1);
-      const liftInfo = this.cargoLiftManager.getLiftRuntimeInfo(u.targetLiftId);
-
-      if (portal && Math.abs(u.position.y - portal.toY) < 0.75) {
-        // Arrived at target deck elevation: walk cleanly off lift toward portal exit
-        u.isRidingLift = false;
-        u.targetLiftId = null;
-        u.activePortalId = -1;
-        u.activePortalKind = null;
-        u.waypoint.set(portal.toX, portal.toY, portal.toZ);
-        u.hasValidWaypoint = true;
-      } else if (liftInfo) {
-        this.cargoLiftManager.requestLiftForAI(u.targetLiftId, u.id, fromFloor, toFloor);
-        const distToWait = portal
-          ? Math.hypot(portal.fromX - u.position.x, portal.fromZ - u.position.z)
-          : 99;
-        const canBoard = this.cargoLiftManager.canAiBoardLift(u.targetLiftId, u.id, fromFloor);
-        if (
-          u.isRidingLift ||
-          (liftInfo.state === 'traveling' || liftInfo.state === 'doors_closing' || liftInfo.state === 'docking')
-        ) {
-          if (wpDist < 2.2) {
-            u.isRidingLift = true;
-            holdForLift = true;
-          } else if (distToWait < 1.6 && !canBoard) {
-            holdForLift = true;
-          }
-        } else if (!canBoard && distToWait < 1.6) {
-          holdForLift = true;
-        }
-      }
-    } else {
-      u.isRidingLift = false;
-    }
-
-    if (u.state === 'UNAWARE') {
-      u.patrolTimer -= dt;
-      if (u.patrolTimer <= 0) {
-        u.patrolTimer = 3.5 + (this.ballistics?.rng.next() ?? 0.5) * 2.5;
-        u.patrolYaw = this.normalizeAngle(u.patrolYaw + Math.PI * 0.65);
-      }
-    } else if (holdForLift) {
-      moveX = 0;
-      moveZ = 0;
-    } else if (u.state === 'RETREATING' && u.coverTarget) {
-      moveX = (hasWaypoint ? u.waypoint.x : u.coverTarget.x) - u.position.x;
-      moveZ = (hasWaypoint ? u.waypoint.z : u.coverTarget.z) - u.position.z;
-    } else if (u.state === 'REPOSITIONING') {
-      if (dist < 6.0 && rawLos && !u.targetLiftId) {
-        // Point-blank strafe: stay facing the player instead of running straight away with back exposed
-        const side = u.flankParity;
-        moveX = -toPlayerZ * side * 0.85 - toPlayerX * 0.25;
-        moveZ = toPlayerX * side * 0.85 - toPlayerZ * 0.25;
-      } else if (
-        (u.role === 'flanker' ||
-          u.squadOrder?.order === 'FLANK_LEFT' ||
-          u.squadOrder?.order === 'FLANK_RIGHT') &&
-        u.lastKnownPosition &&
-        !u.targetLiftId
-      ) {
-        const flankAngle = u.squadOrder?.flankAngleOffsetRad ?? 0;
-        const side = flankAngle !== 0 ? Math.sign(flankAngle) : u.flankParity;
-        const dx = u.lastKnownPosition.x - u.position.x;
-        const dz = u.lastKnownPosition.z - u.position.z;
-        moveX = dx * 0.35 - dz * side * 0.85;
-        moveZ = dz * 0.35 + dx * side * 0.85;
-      } else if (u.coverTarget) {
-        moveX = (hasWaypoint ? u.waypoint.x : u.coverTarget.x) - u.position.x;
-        moveZ = (hasWaypoint ? u.waypoint.z : u.coverTarget.z) - u.position.z;
-      }
-    } else if (
-      (u.state === 'INVESTIGATING' || u.state === 'SEARCHING') &&
-      u.lastKnownPosition
-    ) {
-      const distToLkp = Math.hypot(
-        u.lastKnownPosition.x - u.position.x,
-        u.lastKnownPosition.z - u.position.z
-      );
-      if (distToLkp > 4.5 || u.targetLiftId !== null) {
-        moveX = (hasWaypoint ? u.waypoint.x : u.lastKnownPosition.x) - u.position.x;
-        moveZ = (hasWaypoint ? u.waypoint.z : u.lastKnownPosition.z) - u.position.z;
-      }
-    } else if (u.state === 'ENGAGING' && dist > preferredRange && u.lastKnownPosition) {
-      moveX = (hasWaypoint ? u.waypoint.x : u.lastKnownPosition.x) - u.position.x;
-      moveZ = (hasWaypoint ? u.waypoint.z : u.lastKnownPosition.z) - u.position.z;
-    }
-
-    const desiredSpeed =
-      cfg.moveSpeed *
-      (u.state === 'RETREATING' ? 1.15 : u.state === 'INVESTIGATING' ? 0.65 : 0.9);
-    const shouldMove = u.state !== 'SUPPRESSING' && !holdForLift;
-    const locoRes = stepEnemyLocomotion(
+    // 5. Locomotion & Orientation Stepping
+    const rngVal = (this.ballistics?.rng ?? this.rng).next();
+    const toPlayerX = player.position.x - u.position.x;
+    const toPlayerZ = player.position.z - u.position.z;
+    this.locomotionController.stepUnitLocomotion(
       u,
-      moveX,
-      moveZ,
-      desiredSpeed,
-      shouldMove,
+      cfg,
       dt,
+      dist,
+      sensory.rawLos,
+      sensory.exposedTargetPoint,
       collision,
       this.enemies,
-      this._whiskerRayHit,
-      this._moveResultScratch,
-      this.separationGrid
+      this.separationGrid,
+      this.cargoLiftManager,
+      this.activeWorkerBridge,
+      toPlayerX,
+      toPlayerZ,
+      rngVal
     );
-    if (locoRes.stuckTriggered) {
-      // Invalidate stale waypoint so off-thread 3D A* immediately computes an alternate route
-      u.hasValidWaypoint = false;
-    }
 
-    // 7. Controlled Burst Firing & Suppression Execution
-    u.fireTimer = Math.max(0, u.fireTimer - dt);
-    u.grenadeCooldown = Math.max(0, u.grenadeCooldown - dt);
-
-    const activeLease = this.coordinator ? this.coordinator.getUnitLease(u.id) : null;
-    const canFireDirect =
-      u.state === 'ENGAGING' &&
-      rawLos &&
-      dist <= weaponProf.maxRangeMeters &&
-      player.alive &&
-      !u.isReloading &&
-      u.hitReactTimer <= 0 &&
-      (activeLease?.kind === 'DIRECT' || activeLease?.kind === 'HEAVY' || !this.coordinator);
-
-    const canFireSuppress =
-      u.state === 'SUPPRESSING' &&
-      !rawLos &&
-      u.lastKnownPosition !== null &&
-      lkpAgeSec <= AUTHORITATIVE_COMBAT_CONFIG.suppressionMaxAgeSec &&
-      dist <= weaponProf.maxRangeMeters &&
-      player.alive &&
-      !u.isReloading &&
-      u.hitReactTimer <= 0 &&
-      activeLease?.kind === 'SUPPRESS';
-
-    // Cover-flushing tactical frag grenade when the player stays dug in behind cover
-    if (
-      (u.state === 'SUPPRESSING' || u.state === 'REPOSITIONING') &&
-      !rawLos &&
-      u.lastKnownPosition !== null &&
-      lkpAgeSec <= 4.5 &&
-      dist >= 9 &&
-      dist <= 26 &&
-      u.grenadeCooldown <= 0 &&
-      player.alive &&
-      !u.isReloading &&
-      u.hitReactTimer <= 0 &&
-      u.archetype !== 'sniper' &&
-      u.archetype !== 'rocket_trooper'
-    ) {
-      u.grenadeCooldown = 14.5;
-      u.fireTimer = Math.max(u.fireTimer, 1.0);
-      this._muzzlePos.set(u.position.x, u.position.y + 1.55, u.position.z);
-      this._rocketDir.subVectors(u.lastKnownPosition, this._muzzlePos);
-      const horizD = Math.max(1, Math.hypot(this._rocketDir.x, this._rocketDir.z));
-      this._rocketDir.y += horizD * 0.34;
-      this._rocketDir.normalize();
-      this.projectiles.spawn({
-        kind: 'enemy_grenade',
-        fromPlayer: false,
-        origin: this._muzzlePos,
-        direction: this._rocketDir,
-        speed: Math.min(20, Math.max(11, horizD * 0.78)),
-        damage: 95 * diffProfile.damageMultiplier,
-        blastRadius: 6.2,
-        sourceUnitId: u.id,
-        sourceSquadId: u.squadId,
-        sourceDomain: 'ground',
-      });
-      this.tryPlayTacticalBark('enemy_bark_frag', u.position);
-      this.telemetry?.recordEvent(
-        'SHOT_FIRED',
-        u.id,
-        u.squadId,
-        'ground',
-        `${u.id} threw cover-flushing frag grenade`
-      );
-      return;
-    }
-
-    if (
-      u.state === 'ENGAGING' &&
-      !rawLos &&
-      player.alive &&
-      !u.isReloading &&
-      u.hitReactTimer <= 0 &&
-      u.fireTimer <= 0
-    ) {
-      u.blockedShotAttempts++;
-      u.fireTimer = 0.25;
-      this.telemetry?.recordEvent(
-        'SHOT_BLOCKED_COVER',
-        u.id,
-        u.squadId,
-        'ground',
-        `${u.id} direct shot blocked during grace (blocker=${blockerId ?? 'cover'})`
-      );
-    }
-
-    // Cancel any active sniper/rocket telegraph if LOS is lost or unit is interrupted
-    if (u.telegraphKind !== null && (!canFireDirect || !rawLos || u.isReloading || u.hitReactTimer > 0)) {
-      u.telegraphKind = null;
-      u.telegraphTimerSec = 0;
-      u.telegraphDurationSec = 0;
-    }
-
-    if ((canFireDirect || canFireSuppress) && u.fireTimer <= 0) {
-      const requiresTelegraph =
-        canFireDirect &&
-        (u.archetype === 'sniper' || u.archetype === 'rocket_trooper' || u.weaponClass === 'enemy_sniper' || u.weaponClass === 'enemy_rocket');
-
-      if (requiresTelegraph && u.burstShotsRemaining <= 0) {
-        if (u.telegraphKind === null) {
-          u.telegraphKind =
-            u.archetype === 'sniper' || u.weaponClass === 'enemy_sniper' ? 'sniper' : 'rocket';
-          u.telegraphDurationSec = diffProfile.sniperRocketWarningSec;
-          u.telegraphTimerSec = diffProfile.sniperRocketWarningSec;
-          this.audio.playSpatial(
-            'lock_beep',
-            u.position.x,
-            u.position.y + 1.5,
-            u.position.z,
-            6,
-            0.55
-          );
-          return;
-        }
-        if (u.telegraphTimerSec > 0) {
-          u.telegraphTimerSec = Math.max(0, u.telegraphTimerSec - dt);
-          if (u.telegraphTimerSec > 0) {
-            return;
-          }
-        }
-        u.telegraphKind = null;
-        u.telegraphDurationSec = 0;
-      }
-
-      // Start a new burst if burstShotsRemaining === 0
-      if (u.burstShotsRemaining <= 0) {
-        const activeRng = this.ballistics?.rng ?? this.rng;
-        const minB = weaponProf.roundsPerBurstMin;
-        const maxB = weaponProf.roundsPerBurstMax;
-        u.burstShotsRemaining = Math.min(
-          u.ammoInMag,
-          minB + Math.floor(activeRng.next() * (maxB - minB + 1))
-        );
-        u.burstShotIndex = 0;
-      }
-
-      if (u.burstShotsRemaining > 0) {
-        this.executeEnemyWeaponShot(
-          u,
-          cfg,
-          weaponProf,
-          diffProfile,
-          dist,
-          canFireSuppress,
-          exposedTargetPoint,
-          player,
-          collision
-        );
-
-        u.ammoInMag--;
-        u.burstShotsRemaining--;
-        u.burstShotIndex++;
-        u.shotsFiredSinceRelocate++;
-
-        if (u.ammoInMag <= 0) {
-          u.isReloading = true;
-          u.reloadTimerSec = weaponProf.reloadDurationSec;
-          u.burstShotsRemaining = 0;
-          this.coordinator?.releaseLease(u.id, 'magazine_empty_reload');
-        } else if (u.burstShotsRemaining > 0) {
-          u.fireTimer = weaponProf.shotIntervalSec;
-        } else {
-          const activeRng = this.ballistics?.rng ?? this.rng;
-          const pause =
-            weaponProf.burstCooldownMinSec +
-            activeRng.next() *
-              (weaponProf.burstCooldownMaxSec - weaponProf.burstCooldownMinSec);
-          u.fireTimer = pause * diffProfile.burstPauseMultiplier;
-        }
-      }
-    }
-  }
-
-  private executeEnemyWeaponShot(
-    u: EnemyUnit,
-    cfg: (typeof ENEMY_BY_ARCHETYPE)[EnemyArchetype],
-    weaponProf: (typeof ENEMY_WEAPON_PROFILES)[EnemyWeaponClass],
-    diffProfile: (typeof DIFFICULTY_COMBAT_PROFILES)[Difficulty],
-    dist: number,
-    isSuppression: boolean,
-    exposedTargetPoint: THREE.Vector3,
-    player: PlayerController,
-    collision: CollisionWorld
-  ): void {
-    const crouchYOffset = u.animCrouchBlend * 0.24;
-    this._muzzlePos.set(
-      u.position.x + Math.sin(u.yaw) * 0.45,
-      u.position.y + 1.44 - crouchYOffset,
-      u.position.z + Math.cos(u.yaw) * 0.45
+    // 6. Ranged Combat & Burst Execution
+    this.combatRangedCycle.stepRangedCycle(
+      u,
+      cfg,
+      dt,
+      dist,
+      sensory.rawLos,
+      sensory.blockerId,
+      sensory.exposedTargetPoint,
+      sensory.lkpAgeSec,
+      diffProfile,
+      player,
+      collision
     );
-    u.animFireRecoilTimer = 0.095;
-    u.animMuzzleFlashTimer = 0.055;
-    u.muzzleFlash.visible = true;
-    this.vfx.spawnMuzzleLight(this._muzzlePos.x, this._muzzlePos.y, this._muzzlePos.z);
-
-    if (isSuppression && u.lastKnownPosition) {
-      // Aim at cover edge near LKP, NEVER at live player position behind cover!
-      const jitterX = ((this.ballistics?.rng.next() ?? 0.5) - 0.5) * 1.1;
-      const jitterZ = ((this.ballistics?.rng.next() ?? 0.5) - 0.5) * 1.1;
-      this._aimTarget.set(
-        u.lastKnownPosition.x + jitterX,
-        u.lastKnownPosition.y + 0.15,
-        u.lastKnownPosition.z + jitterZ
-      );
-    } else {
-      this._aimTarget.copy(exposedTargetPoint);
-    }
-
-    if (weaponProf.isProjectile || cfg.canUseRockets) {
-      this._rocketDir
-        .subVectors(this._aimTarget, this._muzzlePos)
-        .normalize();
-      this.projectiles.spawn({
-        kind: 'enemy_rocket',
-        fromPlayer: false,
-        origin: this._muzzlePos,
-        direction: this._rocketDir,
-        speed: 36,
-        damage: weaponProf.baseDamage * diffProfile.damageMultiplier,
-        blastRadius: 4.8,
-        sourceUnitId: u.id,
-        sourceSquadId: u.squadId,
-        sourceDomain: 'ground',
-      });
-      this.audio.playSpatial('shot_rocket', u.position.x, u.position.y + 1.5, u.position.z, 5, 0.55);
-      this.telemetry?.recordEvent(
-        'SHOT_FIRED',
-        u.id,
-        u.squadId,
-        'ground',
-        `${u.id} fired RPG rocket`
-      );
-      return;
-    }
-
-    const soundId =
-      u.weaponClass === 'enemy_sniper'
-        ? 'shot_sniper'
-        : u.weaponClass === 'enemy_shotgun'
-          ? 'shot_shotgun'
-          : u.weaponClass === 'enemy_lmg'
-            ? 'shot_lmg'
-            : 'shot_rifle';
-    this.audio.playSpatial(soundId, u.position.x, u.position.y + 1.5, u.position.z, 4, 0.42);
-
-    if (this.ballistics) {
-      const shotRes = this.ballistics.fireWeaponRay(
-        {
-          unitId: u.id,
-          squadId: u.squadId,
-          domain: 'ground',
-          weaponClass: u.weaponClass,
-          muzzleOrigin: this._muzzlePos,
-          aimTarget: this._aimTarget,
-          distanceMeters: dist,
-          unitAccuracy: cfg.accuracy,
-          isMoving: u.isMoving,
-          aimDurationSec: u.aimDurationSec,
-          burstShotIndex: u.burstShotIndex,
-          isSuppressedOrStaggered: u.hitReactTimer > 0,
-          isSuppressionFire: isSuppression,
-          difficultyProfile: diffProfile,
-          attackerArchetype: u.archetype,
-          attackerName: u.displayName,
-        },
-        player,
-        collision
-      );
-
-      u.lastSpreadRad = shotRes.spreadRad;
-      if (shotRes.hitPlayer && shotRes.damageApplied > 0) {
-        u.lastDamageDealt = shotRes.damageApplied;
-        u.lastDamageTimeSec = this.telemetry?.getElapsedSec() ?? 0;
-      }
-    }
   }
 
   private computeReactionDelay(
@@ -1804,12 +1134,6 @@ export class EnemyManager implements IResettable {
     while (a > Math.PI) a -= Math.PI * 2;
     while (a < -Math.PI) a += Math.PI * 2;
     return a;
-  }
-
-  private stepYawTowards(current: number, target: number, maxStep: number): number {
-    const diff = this.normalizeAngle(target - current);
-    if (Math.abs(diff) <= maxStep) return target;
-    return current + Math.sign(diff) * maxStep;
   }
 
   /** Direct animation-step facade delegating to EnemyAnimationSync (used by deterministic animation tests). */
@@ -1865,13 +1189,41 @@ export class EnemyManager implements IResettable {
     }
   }
 
+  public get navPathInbox() {
+    return this.squadSync.navPathInbox;
+  }
+
+  public executeEnemyWeaponShot(
+    u: EnemyUnit,
+    cfg: (typeof ENEMY_BY_ARCHETYPE)[EnemyUnit['archetype']],
+    weaponProf: (typeof ENEMY_WEAPON_PROFILES)[EnemyUnit['weaponClass']],
+    diffProfile: DifficultyCombatProfile,
+    dist: number,
+    isSuppression: boolean,
+    exposedTargetPoint: THREE.Vector3,
+    player: PlayerController,
+    collision: CollisionWorld
+  ): void {
+    this.combatRangedCycle.executeEnemyWeaponShot(
+      u,
+      cfg,
+      weaponProf,
+      diffProfile,
+      dist,
+      isSuppression,
+      exposedTargetPoint,
+      player,
+      collision
+    );
+  }
+
   fillMiniMapBlips(out: MiniMapBlip[], playerPos?: THREE.Vector3): void {
     fillEnemyMiniMapBlips(this.enemies, this._blipPool, out, playerPos);
   }
 
   clear(): void {
     this.navEpoch++;
-    this.navPathInbox.length = 0;
+    this.squadSync.reset();
     for (let i = 0; i < this.enemies.length; i++) {
       this.cargoLiftManager?.cancelRequestsForEntity(this.enemies[i].id);
     }
@@ -1882,8 +1234,6 @@ export class EnemyManager implements IResettable {
     this.livingSquadmatesBySquad.clear();
     this.squadmatesCacheDirty = true;
     this.waveSeq = 0;
-    this.pathSyncAccum = 0;
-    this.squadEvalAccum = 0;
     this.squadTactics.reset();
     for (let i = 0; i < this._hitscanPool.length; i++) {
       this._hitscanPool[i].unit = null;
