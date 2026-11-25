@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ArrowLeft, BookOpen, Crosshair, Hand, ShieldAlert } from 'lucide-react';
-import { TIER3_MECHANIC_CARDS } from '@/src/gameplay/interactables/TacticalGuidanceSystem';
+import { TIER3_MECHANIC_CARDS } from '@/src/data/tacticalGuide';
 import { useViewportMode } from '@/src/ui/app/useViewportMode';
 import { Button } from '@/src/ui/primitives/Button';
 import { Card, CardContent } from '@/src/ui/primitives/Card';
@@ -61,6 +61,16 @@ export function HowToPlayModal({ onBack }: { onBack: () => void }) {
   const isMobile = viewport.isCoarsePointer || viewport.isCompactLandscape || viewport.isPortrait;
   const [activeCategory, setActiveCategory] = useState<ManualFilterCategory>('all');
 
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onBack();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [onBack]);
+
   const filteredSections =
     activeCategory === 'all'
       ? SECTIONS
@@ -71,6 +81,9 @@ export function HowToPlayModal({ onBack }: { onBack: () => void }) {
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Field Manual Tactical Mechanics Reference"
       className="fixed inset-0 z-30 bg-[#0B0E11]/95 flex justify-center overflow-y-auto"
       style={{
         paddingTop: 'max(10px, env(safe-area-inset-top, 0px))',

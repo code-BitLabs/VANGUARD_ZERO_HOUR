@@ -268,6 +268,10 @@ export function MobileControlLayoutPreview({
           setDraggingInfantryId(null);
           setDraggingVehicleId(null);
         }}
+        onLostPointerCapture={() => {
+          setDraggingInfantryId(null);
+          setDraggingVehicleId(null);
+        }}
         className="relative w-full aspect-[844/390] max-h-[250px] bg-gradient-to-b from-[#131922] via-[#10151c] to-[#0b0e12] border border-zinc-700/80 rounded-sm overflow-hidden select-none"
       >
         {previewMode === 'infantry' ? (
@@ -595,6 +599,10 @@ export function MobileHudEditorModal({ onClose }: { onClose: () => void }) {
         setDraggingVehId(null);
       }}
       onPointerCancel={() => {
+        setDraggingId(null);
+        setDraggingVehId(null);
+      }}
+      onLostPointerCapture={() => {
         setDraggingId(null);
         setDraggingVehId(null);
       }}

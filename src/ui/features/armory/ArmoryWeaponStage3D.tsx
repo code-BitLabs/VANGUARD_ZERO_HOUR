@@ -488,6 +488,8 @@ export function ArmoryWeaponStage3D({
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerLeave={handlePointerUp}
+        onPointerCancel={handlePointerUp}
+        onLostPointerCapture={handlePointerUp}
         className="w-full h-48 sm:h-56 cursor-grab active:cursor-grabbing relative flex items-center justify-center touch-none-surface"
         aria-label={`Interactive 3D weapon inspection stage for ${weaponName}`}
       >

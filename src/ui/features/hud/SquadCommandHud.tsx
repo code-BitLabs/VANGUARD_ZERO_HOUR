@@ -2,9 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Crosshair, HeartPulse, RefreshCw, Shield, Users, X } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { WEAPON_CATALOG } from '@/src/data/weapons';
-import { HudSnapshot } from '@/src/schemas/events.schema';
+import { HudSnapshot, SquadCommandSource, SquadOrderType } from '@/src/schemas/events.schema';
 import { WeaponId } from '@/src/schemas/weapon.schema';
-import { SquadCommandSource, SquadOrderType } from '@/src/gameplay/squad/SquadIntentRouter';
 import { useGameSessionStore } from '@/src/stores/gameSessionStore';
 
 interface RadialOption {

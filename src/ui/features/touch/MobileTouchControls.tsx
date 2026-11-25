@@ -24,12 +24,11 @@ import {
 } from 'lucide-react';
 import { WEAPON_CATALOG } from '@/src/data/weapons';
 import { ExtendedInputAction, InputManager } from '@/src/engine/input/InputManager';
-import { HudSnapshot } from '@/src/schemas/events.schema';
+import { HudSnapshot, SquadCommandSource, SquadOrderType } from '@/src/schemas/events.schema';
 import { useMissionSelectionStore } from '@/src/stores/missionSelectionStore';
 import { useSettingsStore } from '@/src/stores/settingsStore';
 import { uiStore, useUIStore } from '@/src/stores/uiStore';
 import { useViewportMode } from '@/src/ui/app/useViewportMode';
-import { SquadCommandSource, SquadOrderType } from '@/src/gameplay/squad/SquadIntentRouter';
 import {
   computeMobileHudLayout,
   computeMobileSquadStripRect,
@@ -82,6 +81,8 @@ export const MobileTouchControls = React.memo(function MobileTouchControls({
   const stickPointerId = useRef<number | null>(null);
   const stickTouchFallbackId = useRef<number | null>(null);
   const stickCenterRef = useRef<{ x: number; y: number; radius: number }>({ x: 0, y: 0, radius: 52 });
+  const stickThumbRef = useRef<HTMLDivElement | null>(null);
+  const wheelDiscRef = useRef<HTMLDivElement | null>(null);
   const [stickActive, setStickActive] = useState(false);
   const [floatingOrigin, setFloatingOrigin] = useState<{ left: number; top: number } | null>(null);
   const [stickOffset, setStickOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -96,7 +97,9 @@ export const MobileTouchControls = React.memo(function MobileTouchControls({
   const setTacticalOpen = useCallback((nextOrUpdater: boolean | ((prev: boolean) => boolean)) => {
     setTacticalOpenState((prev) => {
       const next = typeof nextOrUpdater === 'function' ? nextOrUpdater(prev) : nextOrUpdater;
-      uiStore.getState().setTacticalKitOpen(next);
+      queueMicrotask(() => {
+        uiStore.getState().setTacticalKitOpen(next);
+      });
       return next;
     });
   }, []);
@@ -328,7 +331,9 @@ export const MobileTouchControls = React.memo(function MobileTouchControls({
     const angle = Math.atan2(dy, dx);
     const knobX = dist > 0.001 ? Math.cos(angle) * clampedDist : 0;
     const knobY = dist > 0.001 ? Math.sin(angle) * clampedDist : 0;
-    setStickOffset({ x: knobX, y: knobY });
+    if (stickThumbRef.current) {
+      stickThumbRef.current.style.transform = `translate3d(${knobX}px, ${knobY}px, 0)`;
+    }
 
     const normMag = Math.min(1, dist / Math.max(1, radius));
     const deadzone = Math.max(0.05, Math.min(0.28, touchDeadzoneRef.current));
@@ -371,6 +376,9 @@ export const MobileTouchControls = React.memo(function MobileTouchControls({
     stickPointerId.current = null;
     setStickActive(false);
     setFloatingOrigin(null);
+    if (stickThumbRef.current) {
+      stickThumbRef.current.style.transform = 'translate3d(0px, 0px, 0)';
+    }
     setStickOffset({ x: 0, y: 0 });
     setAutoSprintEngaged(false);
     const im = inputManagerRef.current;
@@ -389,13 +397,18 @@ export const MobileTouchControls = React.memo(function MobileTouchControls({
       Math.abs(norm) < deadzone
         ? 0
         : ((Math.abs(norm) - deadzone) / (1 - deadzone)) * Math.sign(norm);
-    setWheelSteerNorm(effective);
+    if (wheelDiscRef.current) {
+      wheelDiscRef.current.style.transform = `rotate(${Math.round(effective * 65)}deg)`;
+    }
     inputManagerRef.current?.setVirtualVehicleSteerAxis(effective);
   }, []);
 
   const endWheelByPointerId = useCallback((pointerId: number) => {
     if (wheelPointerId.current !== pointerId) return;
     wheelPointerId.current = null;
+    if (wheelDiscRef.current) {
+      wheelDiscRef.current.style.transform = 'rotate(0deg)';
+    }
     setWheelSteerNorm(0);
     inputManagerRef.current?.setVirtualVehicleSteerAxis(0);
   }, []);
@@ -1062,6 +1075,7 @@ export const MobileTouchControls = React.memo(function MobileTouchControls({
               className="pointer-events-auto touch-none touch-none-surface fixed rounded-full bg-[#0B0E11]/75 border-2 border-amber-400/80 flex items-center justify-center shadow-2xl"
             >
               <div
+                ref={wheelDiscRef}
                 style={{
                   transform: `rotate(${Math.round(wheelSteerNorm * 65)}deg)`,
                 }}
@@ -1404,6 +1418,7 @@ export const MobileTouchControls = React.memo(function MobileTouchControls({
               <ChevronRight className="absolute right-1.5 w-3.5 h-3.5 text-amber-300/55 pointer-events-none" />
               <div className="absolute inset-4 rounded-full border border-white/10 pointer-events-none" />
               <div
+                ref={stickThumbRef}
                 style={{
                   width: `${knobSize}px`,
                   height: `${knobSize}px`,

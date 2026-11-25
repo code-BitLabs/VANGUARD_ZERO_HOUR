@@ -4,7 +4,7 @@ import { TACTICAL_CHALLENGES } from '@/src/data/challenges';
 import { ACHIEVEMENT_DEFINITIONS, getRankForXp } from '@/src/data/ranks';
 import { getMissionById } from '@/src/data/missions';
 import { WEAPON_BY_ID } from '@/src/data/weapons';
-import { evaluateOperatorCommendations } from '@/src/gameplay/squad/SquadDialogueDirector';
+import { evaluateOperatorCommendations } from '@/src/data/squadDialogue';
 import { useGameSessionStore } from '@/src/stores/gameSessionStore';
 import { useMissionSelectionStore } from '@/src/stores/missionSelectionStore';
 import { useProgressionStore } from '@/src/stores/progressionStore';

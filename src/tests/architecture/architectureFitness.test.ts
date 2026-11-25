@@ -141,15 +141,7 @@ const UI_BOUNDARY_ALLOWLIST = new Set<string>([
   'src/ui/features/debug/CombatDebugOverlay.tsx -> src/gameplay/diagnostics/DiagnosticExporter.ts',
   'src/ui/features/debug/CombatDebugTabs.tsx -> src/gameplay/combat/CombatTelemetryRecorder.ts',
   'src/ui/features/debug/CombatDebugTabs.tsx -> src/gameplay/diagnostics/DiagnosticExporter.ts',
-  'src/ui/features/hud/GameHUD.tsx -> src/gameplay/squad/SquadIntentRouter.ts',
-  'src/ui/features/hud/HudSlices.tsx -> src/gameplay/vehicles/VehicleCameraRig.ts',
-  'src/ui/features/hud/HudSlices.tsx -> src/gameplay/squad/SquadIntentRouter.ts',
-  'src/ui/features/hud/MobileSquadCommandStrip.tsx -> src/gameplay/squad/SquadIntentRouter.ts',
-  'src/ui/features/hud/SquadCommandHud.tsx -> src/gameplay/squad/SquadIntentRouter.ts',
-  'src/ui/features/overlays/HowToPlayModal.tsx -> src/gameplay/interactables/TacticalGuidanceSystem.ts',
-  'src/ui/features/overlays/Overlays.tsx -> src/gameplay/squad/SquadDialogueDirector.ts',
   'src/ui/features/settings/HardwareQaModal.tsx -> src/gameplay/diagnostics/HardwareReadinessHarness.ts',
-  'src/ui/features/touch/MobileTouchControls.tsx -> src/gameplay/squad/SquadIntentRouter.ts',
 ]);
 
 describe('Architecture Fitness Gates (Rules A, A2, B, C, E, F)', () => {

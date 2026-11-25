@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { PHYSICS_MASKS } from '@/src/physics/contracts/PhysicsLayers';
 import { CollisionWorld, RayHit } from '@/src/physics/CollisionWorld';
 import { SpatialAABB } from '@/src/physics/SpatialHash';
-import { VehicleCameraMode } from '@/src/schemas/events.schema';
+import { VehicleCameraMode, VEHICLE_CAMERA_MODE_LABELS } from '@/src/schemas/events.schema';
+export { VEHICLE_CAMERA_MODE_LABELS };
 import { VehicleType } from '@/src/schemas/mission.schema';
 import { PlayerController } from '@/src/gameplay/player/PlayerController';
 
@@ -13,12 +14,7 @@ export const VEHICLE_CAMERA_MODE_ORDER: readonly VehicleCameraMode[] = [
   'orbit',
 ];
 
-export const VEHICLE_CAMERA_MODE_LABELS: Record<VehicleCameraMode, string> = {
-  chase: 'CHASE CAM',
-  driver_fpv: 'DRIVER FPV',
-  turret: 'GUNNER TURRET',
-  orbit: 'TACTICAL ORBIT',
-};
+
 
 export interface VehicleCameraTarget {
   id: string;

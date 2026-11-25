@@ -1,22 +1,12 @@
-export type SquadOrderType =
-  | 'FOLLOW'
-  | 'HOLD'
-  | 'MOVE'
-  | 'SUPPRESS'
-  | 'ATTACK_TARGET'
-  | 'FLANK'
-  | 'REGROUP'
-  | 'DEFEND'
-  | 'BOARD_VEHICLE'
-  | 'EXIT_VEHICLE';
+import type {
+  SquadOrderType,
+  SquadCommandSource,
+} from '@/src/schemas/events.schema';
 
-export type SquadCommandSource =
-  | 'desktop_radial'
-  | 'desktop_quick_key'
-  | 'tactical_map'
-  | 'mobile_strip'
-  | 'mobile_context_ping'
-  | 'system_fallback';
+export type {
+  SquadOrderType,
+  SquadCommandSource,
+};
 
 export interface SquadCommandPayload {
   readonly order: SquadOrderType;

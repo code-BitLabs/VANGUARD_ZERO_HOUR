@@ -138,6 +138,39 @@ export type TacticalOrdnanceHud = z.infer<typeof TacticalOrdnanceHudSchema>;
 export const VehicleCameraModeSchema = z.enum(['chase', 'driver_fpv', 'turret', 'orbit']);
 export type VehicleCameraMode = z.infer<typeof VehicleCameraModeSchema>;
 
+export const VEHICLE_CAMERA_MODE_LABELS: Record<VehicleCameraMode, string> = {
+  chase: 'CHASE CAM',
+  driver_fpv: 'DRIVER FPV',
+  turret: 'GUNNER TURRET',
+  orbit: 'TACTICAL ORBIT',
+};
+
+export const SquadOrderTypeSchema = z.enum([
+  'FOLLOW',
+  'HOLD',
+  'MOVE',
+  'SUPPRESS',
+  'ATTACK_TARGET',
+  'FLANK',
+  'REGROUP',
+  'DEFEND',
+  'BOARD_VEHICLE',
+  'EXIT_VEHICLE',
+]);
+export type SquadOrderType = z.infer<typeof SquadOrderTypeSchema>;
+
+export const SquadCommandSourceSchema = z.enum([
+  'desktop_radial',
+  'desktop_quick_key',
+  'tactical_map',
+  'mobile_strip',
+  'mobile_context_ping',
+  'system_fallback',
+  'voice_macro',
+  'gamepad_radial',
+]);
+export type SquadCommandSource = z.infer<typeof SquadCommandSourceSchema>;
+
 export const VehicleDriveGearSchema = z.enum(['FORWARD', 'BRAKING', 'NEUTRAL_HOLD', 'REVERSE']);
 export type VehicleDriveGear = z.infer<typeof VehicleDriveGearSchema>;
 

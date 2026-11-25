@@ -1,7 +1,6 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Radio, X } from 'lucide-react';
-import { HudSnapshot } from '@/src/schemas/events.schema';
-import { SquadCommandSource, SquadOrderType } from '@/src/gameplay/squad/SquadIntentRouter';
+import { HudSnapshot, SquadCommandSource, SquadOrderType } from '@/src/schemas/events.schema';
 import { MobileSquadStripRect } from './mobileHudLayoutEngine';
 
 interface SlideChoice {
@@ -40,7 +39,10 @@ export function MobileSquadCommandStrip({
   const [expanded, setExpanded] = useState(false);
   const [selectedOrder, setSelectedOrder] = useState<SquadOrderType | null>(null);
   const selectedOrderRef = useRef<SquadOrderType | null>(null);
-  selectedOrderRef.current = selectedOrder;
+
+  useEffect(() => {
+    selectedOrderRef.current = selectedOrder;
+  }, [selectedOrder]);
 
   if (!hud.squad) return null;
 

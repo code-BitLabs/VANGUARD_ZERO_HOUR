@@ -715,6 +715,9 @@ export function AttachmentWorkbenchDrawer({
               data-testid="workbench-open-armory-btn"
               onClick={() => {
                 onUiClick();
+                if (hasUnsavedChanges) {
+                  applyWeaponAttachmentsBulk(weaponId, draft);
+                }
                 onOpenFullArmory();
               }}
               className="min-h-[44px]"

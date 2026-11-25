@@ -2,13 +2,11 @@ import {
   DialogueEventType,
   DialoguePriority,
   getOperatorVoiceProfile,
-  OperatorCommendation,
   OperatorVoiceProfile,
   SQUAD_DIALOGUE_CATALOG,
 } from '@/src/data/squadDialogue';
 import {
   CampaignEventId,
-  SquadOperatorMissionReport,
   SquadRoleId,
 } from '@/src/schemas/campaign.schema';
 
@@ -170,47 +168,4 @@ export class SquadDialogueDirector {
   }
 }
 
-/**
- * Computes earned field commendations for debrief presentation based strictly on real mission stats (TRN-46).
- */
-export function evaluateOperatorCommendations(
-  report: SquadOperatorMissionReport
-): OperatorCommendation[] {
-  const awards: OperatorCommendation[] = [];
-  if (report.revivesPerformed >= 1) {
-    awards.push({
-      id: 'guardian_angel',
-      title: 'Guardian Angel',
-      summary: `Performed ${report.revivesPerformed} combat triage rescue(s) under fire.`,
-    });
-  }
-  if (report.vehiclesDisabled >= 1) {
-    awards.push({
-      id: 'armor_breaker',
-      title: 'Armor Breaker',
-      summary: `Neutralized ${report.vehiclesDisabled} heavy armor or vehicle threat(s).`,
-    });
-  }
-  if (report.suppressionAssists >= 5) {
-    awards.push({
-      id: 'iron_wall',
-      title: 'Iron Wall',
-      summary: `Delivered ${report.suppressionAssists} suppressive pinning fire assists.`,
-    });
-  }
-  if (report.spotsMarked >= 4) {
-    awards.push({
-      id: 'eagle_eye',
-      title: 'Eagle Eye',
-      summary: `Marked ${report.spotsMarked} hostile threats for shared fireteam intel.`,
-    });
-  }
-  if (report.kills >= 4 && !report.becameMia) {
-    awards.push({
-      id: 'pointman_distinction',
-      title: 'Pointman Distinction',
-      summary: `Eliminated ${report.kills} hostiles while maintaining combat readiness.`,
-    });
-  }
-  return awards;
-}
+export { evaluateOperatorCommendations } from '@/src/data/squadDialogue';

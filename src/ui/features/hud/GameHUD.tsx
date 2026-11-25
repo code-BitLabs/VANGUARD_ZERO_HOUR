@@ -2,7 +2,7 @@ import React, { useCallback, useState } from 'react';
 import { isEnvDevModeAllowed } from '@/src/data/devMode';
 import { InputManager } from '@/src/engine/input/InputManager';
 import { DirectorTelemetrySnapshot } from '@/src/rendering/RenderingQualityDirector';
-import { SquadCommandSource, SquadOrderType } from '@/src/gameplay/squad/SquadIntentRouter';
+import { SquadCommandSource, SquadOrderType } from '@/src/schemas/events.schema';
 import { WeaponId } from '@/src/schemas/weapon.schema';
 import { useGameSessionStore } from '@/src/stores/gameSessionStore';
 import { useMissionSelectionStore } from '@/src/stores/missionSelectionStore';

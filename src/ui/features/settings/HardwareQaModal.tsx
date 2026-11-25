@@ -40,6 +40,17 @@ export function HardwareQaModal({ open, onClose, gpuRenderer }: HardwareQaModalP
     }
   }, [open, gpuRenderer]);
 
+  useEffect(() => {
+    if (!open) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   const snapshot = hardwareReadinessHarness.buildSnapshot('interactive_browser_session');

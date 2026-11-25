@@ -24,6 +24,15 @@ export function ToastAndRecoveryLayer() {
             <p className="text-xs text-zinc-400 mt-1">
               WebGL context interruption detected. Rebuilding shaders and render targets...
             </p>
+            <div className="mt-4 flex items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="min-h-[44px] px-4 py-2 bg-amber-500 hover:bg-amber-400 text-zinc-950 font-mono text-xs font-bold uppercase tracking-wider rounded-sm transition-colors cursor-pointer"
+              >
+                Reload Renderer
+              </button>
+            </div>
           </div>
         </div>
       )}
