@@ -88,8 +88,8 @@ export class WeaponSystem implements IResettable {
   private getProgressionSave(): Pick<ProgressionSave, 'weaponUpgrades' | 'weaponAttachments'> {
     return (
       this.progressionPort?.getSaveSnapshot() ?? {
-        weaponUpgrades: {} as any,
-        weaponAttachments: {} as any,
+        weaponUpgrades: {},
+        weaponAttachments: {},
       }
     );
   }
@@ -244,8 +244,8 @@ export class WeaponSystem implements IResettable {
     return this.viewPresenter;
   }
 
-  public get rigs(): Map<WeaponId, any> | undefined {
-    return (this.viewPresenter as any)?.rigs;
+  public get rigs(): ReadonlyMap<WeaponId, unknown> | undefined {
+    return this.viewPresenter?.rigs;
   }
 
   public reset(): void {
@@ -644,7 +644,7 @@ export class WeaponSystem implements IResettable {
   }
 
   getViewModelRig(id: WeaponId): unknown {
-    return (this.viewPresenter as any)?.getRig?.(id);
+    return this.viewPresenter?.getRig?.(id);
   }
 
   update(

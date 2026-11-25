@@ -30,6 +30,8 @@ export type WeaponReloadStage = 'READY' | 'MAG_OUT' | 'MAG_IN' | 'CHAMBER';
 export interface IWeaponViewPresenter {
   init(weaponIds?: readonly WeaponId[]): void;
   setActiveWeapon?(weaponId: WeaponId): void;
+  readonly rigs?: ReadonlyMap<WeaponId, unknown>;
+  getRig?(weaponId: WeaponId): unknown;
   syncWeaponVisuals(
     activeWeaponId: WeaponId,
     transform: WeaponViewTransform,

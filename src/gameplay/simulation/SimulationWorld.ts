@@ -14,7 +14,7 @@ import { CombatTelemetryRecorder } from '@/src/gameplay/combat/CombatTelemetryRe
 import { EnemyManager } from '@/src/gameplay/ai/EnemyManager';
 import { ExplosiveManager } from '@/src/gameplay/combat/ExplosiveManager';
 import { FriendlySquadManager, SquadEnemyReadView, SquadHudSummary } from '@/src/gameplay/squad/FriendlySquadManager';
-import { CargoLiftManager } from '@/src/gameplay/interactables/CargoLiftManager';
+import { CargoLiftManager, type CargoLiftOccupantProxy } from '@/src/gameplay/interactables/CargoLiftManager';
 import { HealthPickupManager } from '@/src/gameplay/interactables/HealthPickupManager';
 import { PlayerController } from '@/src/gameplay/player/PlayerController';
 import { ProjectileManager } from '@/src/gameplay/combat/ProjectileManager';
@@ -120,12 +120,7 @@ export class SimulationWorld implements IResettable {
   private roadWaypoints: THREE.Vector3[] = [];
 
   private readonly resettables: IResettable[] = [];
-  private readonly _liftOccupantsScratch: Array<{
-    id: string;
-    position: THREE.Vector3;
-    isJumping: boolean;
-    syncElevation: (elev: number) => void;
-  }> = [];
+  private readonly _liftOccupantsScratch: CargoLiftOccupantProxy[] = [];
   private readonly _proxScratch: Array<{ position: THREE.Vector3; radius: number }> = [];
   private readonly _squadForwardScratch = new THREE.Vector3();
   private readonly _squadEnemyViewsScratch: SquadEnemyReadView[] = [];
@@ -340,21 +335,22 @@ export class SimulationWorld implements IResettable {
     // 4. Environmental Dynamics & Platforms
     if (this.cargoLifts.getLiftCount() > 0) {
       this._liftOccupantsScratch.length = 0;
-      this.enemies.fillLiftOccupantProxies(this.player, this._liftOccupantsScratch as any);
-      this.cargoLifts.updateFixed(dt, this._liftOccupantsScratch as any);
+      this.enemies.fillLiftOccupantProxies(this.player, this._liftOccupantsScratch);
+      this.cargoLifts.updateFixed(dt, this._liftOccupantsScratch);
     }
 
     // 5. Player Kinematics, Stance & Vitals
+    const hadManualLookInput = this.inputAdapter.hasPendingLookDelta();
+    this.player.update(
+      dt,
+      this.inputAdapter,
+      this.collisionWorld,
+      this.weapons.isAds,
+      weaponCfg.mobilityFactor,
+      1.0,
+      inVehicle
+    );
     if (!inVehicle) {
-      this.player.update(
-        dt,
-        this.inputAdapter,
-        this.collisionWorld,
-        this.weapons.isAds,
-        weaponCfg.mobilityFactor,
-        1.0,
-        inVehicle
-      );
       this.player.syncCamera(
         this.camera,
         75,
@@ -365,7 +361,6 @@ export class SimulationWorld implements IResettable {
     }
 
     // 6. Vehicles & Roof Turrets
-    const hadLook = this.inputAdapter.hasPendingLookDelta();
     this.vehicles.update(
       dt,
       this.inputAdapter,
@@ -376,7 +371,7 @@ export class SimulationWorld implements IResettable {
       this.combatDamage.onTurretShotCheck,
       this.combatDamage.onVehicleConvoyDestroyed,
       75,
-      hadLook
+      hadManualLookInput
     );
 
     // 7. Weapons, Projectiles & Ballistics
