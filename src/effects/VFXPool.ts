@@ -156,6 +156,7 @@ export class VFXPool {
   private readonly textures: THREE.Texture[] = [];
   private flashTimer = 0;
   private maxBudgetRatio = 1.0;
+  private disposed = false;
 
   constructor(
     scene: THREE.Scene,
@@ -390,6 +391,7 @@ export class VFXPool {
   }
 
   spawnTracer(sx: number, sy: number, sz: number, ex: number, ey: number, ez: number): void {
+    if (this.disposed) return;
     const dx = ex - sx;
     const dy = ey - sy;
     const dz = ez - sz;
@@ -432,12 +434,14 @@ export class VFXPool {
   }
 
   public markTexturesNeedUpdate(): void {
+    if (this.disposed) return;
     for (const tex of this.textures) {
       tex.needsUpdate = true;
     }
   }
 
   spawnMuzzleLight(x: number, y: number, z: number): void {
+    if (this.disposed) return;
     if (this.lightBudgetManager) {
       this.lightBudgetManager.requestTransientLight({
         category: 'muzzle',
@@ -460,6 +464,7 @@ export class VFXPool {
   }
 
   spawnExhaustSmoke(x: number, y: number, z: number, scale = 1.0): void {
+    if (this.disposed) return;
     const clampedScale = Math.min(1.5, Math.max(0.25, scale));
     this.pushParticle(
       this.exhaustBatch,
@@ -477,6 +482,7 @@ export class VFXPool {
   }
 
   spawnImpact(x: number, y: number, z: number, kind: 'concrete' | 'metal' | 'blood' | 'dirt'): void {
+    if (this.disposed) return;
     const count = Math.max(2, Math.round(5 * this.maxBudgetRatio));
     const batch =
       kind === 'blood'
@@ -504,6 +510,7 @@ export class VFXPool {
 
 
   spawnExplosion(x: number, y: number, z: number, scale = 1.0): void {
+    if (this.disposed) return;
     const clampedScale = Math.min(2.2, Math.max(0.4, scale));
     if (this.lightBudgetManager) {
       this.lightBudgetManager.requestTransientLight({
@@ -561,6 +568,7 @@ export class VFXPool {
   }
 
   spawnStrategicNukeVfx(x: number, y: number, z: number, reducedMotion = false): void {
+    if (this.disposed) return;
     if (this.lightBudgetManager) {
       this.lightBudgetManager.requestTransientLight({
         category: 'explosion',
@@ -607,6 +615,7 @@ export class VFXPool {
   }
 
   update(dt: number, cameraPosition?: THREE.Vector3): void {
+    if (this.disposed) return;
     if (this.lightBudgetManager) {
       this.lightBudgetManager.update(dt);
     } else if (this.flashTimer > 0 && this.flashLight) {
@@ -796,31 +805,65 @@ export class VFXPool {
   }
 
   dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
     this.resetAll();
     this.lightBudgetManager?.dispose();
-    for (const b of this.particleBatches) {
-      b.mesh.geometry.dispose();
-      (b.mesh.material as THREE.Material).dispose();
-      b.mesh.dispose();
+
+    const geometries = new Set<THREE.BufferGeometry>();
+    const materials = new Set<THREE.Material>();
+    const instancedMeshes: THREE.InstancedMesh[] = [];
+    this.collectDisposableResources(this.rootGroup, geometries, materials, instancedMeshes);
+
+    for (const mesh of instancedMeshes) {
+      mesh.dispose();
     }
-    this.tracerBatch.mesh.geometry.dispose();
-    (this.tracerBatch.mesh.material as THREE.Material).dispose();
-    this.tracerBatch.mesh.dispose();
-    for (const seq of this.nukePool) {
-      seq.shockwaveRing.geometry.dispose();
-      (seq.shockwaveRing.material as THREE.Material).dispose();
-      seq.stemMesh.geometry.dispose();
-      (seq.stemMesh.material as THREE.Material).dispose();
-      seq.capMesh.geometry.dispose();
-      (seq.capMesh.material as THREE.Material).dispose();
-      seq.falloutRing.geometry.dispose();
-      (seq.falloutRing.material as THREE.Material).dispose();
+    for (const material of materials) {
+      material.dispose();
+    }
+    for (const geometry of geometries) {
+      geometry.dispose();
+    }
+    for (const texture of this.textures) {
+      texture.dispose();
+    }
+    this.textures.length = 0;
+
+    if (this.flashLight) {
+      this.flashLight.intensity = 0;
     }
     this.nukePool.length = 0;
-    if (this.flashLight) {
-      this.flashLight.dispose();
-    }
     this.rootGroup.clear();
-    this.rootGroup.parent?.remove(this.rootGroup);
+    const parent = this.rootGroup.parent;
+    if (parent) parent.remove(this.rootGroup);
+  }
+
+  isDisposed(): boolean {
+    return this.disposed;
+  }
+
+  private collectDisposableResources(
+    root: THREE.Object3D,
+    geometries: Set<THREE.BufferGeometry>,
+    materials: Set<THREE.Material>,
+    instancedMeshes: THREE.InstancedMesh[]
+  ): void {
+    root.traverse((obj) => {
+      const light = obj as THREE.Light;
+      if (light.isLight) {
+        light.dispose();
+      }
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      if (mesh.geometry) geometries.add(mesh.geometry);
+      const material = mesh.material;
+      if (Array.isArray(material)) {
+        for (const mat of material) materials.add(mat);
+      } else if (material) {
+        materials.add(material);
+      }
+      const instanced = obj as THREE.InstancedMesh;
+      if (instanced.isInstancedMesh) instancedMeshes.push(instanced);
+    });
   }
 }

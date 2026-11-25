@@ -55,6 +55,26 @@ import {
 
 export type { ElevatedNavSurfaceDescriptor, NavPortalInput };
 
+interface PendingJob {
+  version: number;
+  timerId: ReturnType<typeof setTimeout>;
+  mode: '2d' | '3d';
+  resolve2d?: (waypoints: PathWaypoint[] | null) => void;
+  resolve3d?: (waypoints: PathWaypoint3D[] | null) => void;
+}
+
+interface WorkerResponseWire {
+  jobId?: unknown;
+  jobVersion?: unknown;
+  type?: unknown;
+  computeMs?: unknown;
+  errorMessage?: unknown;
+  resultBuffer?: unknown;
+  resultCoordsBuffer?: unknown;
+  resultMetaBuffer?: unknown;
+  resultCount?: unknown;
+}
+
 const NAV_OBSTACLE_MASK =
   COLLISION_LAYER.WORLD |
   COLLISION_LAYER.COVER |
@@ -128,20 +148,22 @@ export class WorkerBridge {
   private synchronousMode = false;
   private syncSolver: NavigationSolver | null = null;
 
-  private pendingResolvers = new Map<
-    number,
-    {
-      version: number;
-      timerId: number;
-      mode: '2d' | '3d';
-      resolve2d?: (waypoints: PathWaypoint[] | null) => void;
-      resolve3d?: (waypoints: PathWaypoint3D[] | null) => void;
-    }
-  >();
+  private pendingResolvers = new Map<number, PendingJob>();
   private healthy = true;
+  private disposed = false;
   private consecutiveTimeouts = 0;
   private workerRecoveryAttempts = 0;
-  private static readonly MAX_RECOVERY_ATTEMPTS = 2;
+  private recoveryTimerId: ReturnType<typeof setTimeout> | null = null;
+  private readonly bridgeDiagnostics = {
+    recoveries: 0,
+    staleResponses: 0,
+    rejectedPayloads: 0,
+  };
+  private static readonly TIMEOUTS_BEFORE_RECOVERY = 3;
+  private static readonly REQUEST_TIMEOUT_MS = 250;
+  private static readonly RECOVERY_BASE_DELAY_MS = 120;
+  private static readonly RECOVERY_MAX_DELAY_MS = 30_000;
+  private static readonly RECOVERY_MAX_DOUBLINGS = 8;
   private static readonly MAX_PENDING_JOBS = 64;
   private pendingRegionDirty = false;
   private pendingMinX = Infinity;
@@ -172,14 +194,8 @@ export class WorkerBridge {
   }
 
   private initWorker(): void {
-    if (this.worker) {
-      try {
-        this.worker.terminate();
-      } catch {
-        // ignore
-      }
-      this.worker = null;
-    }
+    this.clearRecoveryTimer();
+    this.terminateWorker();
     const workerKey = `nav_worker_${this.scope}`;
     this.resourceManager.release(workerKey);
 
@@ -193,12 +209,7 @@ export class WorkerBridge {
       });
       worker.onmessage = this.handleMessage;
       worker.onerror = () => {
-        this.healthy = false;
-        this.flushPendingWithFallback();
-        if (this.worker) {
-          this.worker.terminate();
-          this.worker = null;
-        }
+        this.enterRecovery();
       };
       this.worker = worker;
       this.healthy = true;
@@ -208,13 +219,99 @@ export class WorkerBridge {
     }
   }
 
+  private terminateWorker(): void {
+    const worker = this.worker;
+    if (!worker) return;
+    this.worker = null;
+    worker.onmessage = null;
+    worker.onerror = null;
+    try {
+      worker.terminate();
+    } catch {
+      // Worker already terminated
+    }
+  }
+
+  /**
+   * Marks the bridge unhealthy, fails every in-flight job, drops the wedged worker and schedules a
+   * bounded exponential-backoff restart so a transient hang can never strand navigation permanently.
+   */
+  private enterRecovery(): void {
+    if (this.disposed) return;
+    this.healthy = false;
+    this.flushPendingWithFallback();
+    this.terminateWorker();
+    this.scheduleRecoveryAttempt();
+  }
+
+  private scheduleRecoveryAttempt(): void {
+    if (this.disposed || this.recoveryTimerId !== null) return;
+    if (typeof Worker === 'undefined') return;
+
+    const doubling = Math.min(this.workerRecoveryAttempts, WorkerBridge.RECOVERY_MAX_DOUBLINGS);
+    const delayMs = Math.min(
+      WorkerBridge.RECOVERY_MAX_DELAY_MS,
+      WorkerBridge.RECOVERY_BASE_DELAY_MS * 2 ** doubling
+    );
+    this.workerRecoveryAttempts = Math.min(
+      this.workerRecoveryAttempts + 1,
+      WorkerBridge.RECOVERY_MAX_DOUBLINGS
+    );
+
+    this.recoveryTimerId = setTimeout(() => {
+      this.recoveryTimerId = null;
+      if (this.disposed) return;
+      this.initWorker();
+      if (this.healthy && this.worker) {
+        this.workerRecoveryAttempts = 0;
+        this.consecutiveTimeouts = 0;
+        this.bridgeDiagnostics.recoveries++;
+        return;
+      }
+      this.scheduleRecoveryAttempt();
+    }, delayMs);
+  }
+
+  private clearRecoveryTimer(): void {
+    if (this.recoveryTimerId === null) return;
+    clearTimeout(this.recoveryTimerId);
+    this.recoveryTimerId = null;
+  }
+
   public tryRecoverWorker(): boolean {
-    if (this.healthy && this.worker) return true;
-    if (typeof Worker === 'undefined') return false;
-    if (this.workerRecoveryAttempts >= WorkerBridge.MAX_RECOVERY_ATTEMPTS) return false;
-    this.workerRecoveryAttempts++;
+    if (this.worker && this.healthy) return true;
+    if (this.disposed || typeof Worker === 'undefined') return false;
     this.initWorker();
-    return this.healthy && this.worker !== null;
+    if (this.healthy && this.worker) {
+      this.workerRecoveryAttempts = 0;
+      this.consecutiveTimeouts = 0;
+      this.bridgeDiagnostics.recoveries++;
+      return true;
+    }
+    this.scheduleRecoveryAttempt();
+    return false;
+  }
+
+  public getRecoveryDiagnostics(): {
+    healthy: boolean;
+    consecutiveTimeouts: number;
+    recoveryAttempts: number;
+    recoveryScheduled: boolean;
+    recoveries: number;
+    staleResponses: number;
+    rejectedPayloads: number;
+    pendingJobs: number;
+  } {
+    return {
+      healthy: this.healthy,
+      consecutiveTimeouts: this.consecutiveTimeouts,
+      recoveryAttempts: this.workerRecoveryAttempts,
+      recoveryScheduled: this.recoveryTimerId !== null,
+      recoveries: this.bridgeDiagnostics.recoveries,
+      staleResponses: this.bridgeDiagnostics.staleResponses,
+      rejectedPayloads: this.bridgeDiagnostics.rejectedPayloads,
+      pendingJobs: this.pendingResolvers.size,
+    };
   }
 
   uploadCollisionGrid(
@@ -261,7 +358,7 @@ export class WorkerBridge {
       originZ,
     });
 
-    this.worker.postMessage({ ...header, blockedBuffer: blocked.buffer }, [blocked.buffer]);
+    this.postJobMessage({ ...header, blockedBuffer: blocked.buffer }, [blocked.buffer]);
   }
 
   /**
@@ -444,7 +541,7 @@ export class WorkerBridge {
       originZ,
     });
 
-    this.worker.postMessage(
+    this.postJobMessage(
       {
         ...header,
         blockedBuffer: blocked.buffer,
@@ -488,7 +585,7 @@ export class WorkerBridge {
       dynamicWaitCost,
       activeOccupants,
     });
-    this.worker.postMessage(header);
+    this.postJobMessage(header);
   }
 
   /**
@@ -585,13 +682,17 @@ export class WorkerBridge {
       }
 
       if (this.worker && this.healthy) {
-        const header = WorkerJobRequestSchema.parse({
-          jobId: this.nextJobId++,
-          jobVersion: this.currentVersion,
-          type: 'update_cells',
-        });
+        if (!WorkerBridge.isAlignedCellUpdateBuffer(updates.buffer)) {
+          this.bridgeDiagnostics.rejectedPayloads++;
+        } else {
+          const header = WorkerJobRequestSchema.parse({
+            jobId: this.nextJobId++,
+            jobVersion: this.currentVersion,
+            type: 'update_cells',
+          });
 
-        this.worker.postMessage({ ...header, cellUpdatesBuffer: updates.buffer }, [updates.buffer]);
+          this.postJobMessage({ ...header, cellUpdatesBuffer: updates.buffer }, [updates.buffer]);
+        }
       }
     }
 
@@ -638,14 +739,18 @@ export class WorkerBridge {
         }
 
         if (this.worker && this.healthy) {
-          const sHeader = WorkerJobRequestSchema.parse({
-            jobId: this.nextJobId++,
-            jobVersion: this.currentVersion,
-            type: 'update_surface_cells',
-            surfaceId: d.surfaceId,
-          });
+          if (!WorkerBridge.isAlignedCellUpdateBuffer(sUpdates.buffer)) {
+            this.bridgeDiagnostics.rejectedPayloads++;
+          } else {
+            const sHeader = WorkerJobRequestSchema.parse({
+              jobId: this.nextJobId++,
+              jobVersion: this.currentVersion,
+              type: 'update_surface_cells',
+              surfaceId: d.surfaceId,
+            });
 
-          this.worker.postMessage({ ...sHeader, cellUpdatesBuffer: sUpdates.buffer }, [sUpdates.buffer]);
+            this.postJobMessage({ ...sHeader, cellUpdatesBuffer: sUpdates.buffer }, [sUpdates.buffer]);
+          }
         }
       }
     }
@@ -666,6 +771,7 @@ export class WorkerBridge {
     }
 
     if (!this.worker || !this.healthy) {
+      this.scheduleRecoveryAttempt();
       return Promise.resolve(null);
     }
     if (this.pendingResolvers.size >= WorkerBridge.MAX_PENDING_JOBS) {
@@ -689,26 +795,32 @@ export class WorkerBridge {
     }
 
     return new Promise((resolve) => {
-      const timerId = window.setTimeout(() => {
-        if (this.pendingResolvers.has(jobId)) {
-          this.pendingResolvers.delete(jobId);
-          this.consecutiveTimeouts++;
-          if (this.consecutiveTimeouts >= 3) {
-            this.healthy = false;
-          }
-          resolve(null);
+      const timerId = setTimeout(() => {
+        const pending = this.pendingResolvers.get(jobId);
+        if (!pending) return;
+        this.pendingResolvers.delete(jobId);
+        this.consecutiveTimeouts++;
+        this.rejectPending(pending);
+        if (this.consecutiveTimeouts >= WorkerBridge.TIMEOUTS_BEFORE_RECOVERY) {
+          this.enterRecovery();
         }
-      }, 250);
+      }, WorkerBridge.REQUEST_TIMEOUT_MS);
 
       this.pendingResolvers.set(jobId, { version: jobVersion, timerId, mode: '2d', resolve2d: resolve });
-      this.worker?.postMessage(
-        {
-          ...header,
-          queriesBuffer: buf.buffer,
-          queryCount: queries.length,
-        },
-        [buf.buffer]
-      );
+      if (
+        !this.postJobMessage(
+          {
+            ...header,
+            queriesBuffer: buf.buffer,
+            queryCount: queries.length,
+          },
+          [buf.buffer]
+        )
+      ) {
+        this.pendingResolvers.delete(jobId);
+        clearTimeout(timerId);
+        resolve(null);
+      }
     });
   }
 
@@ -742,6 +854,7 @@ export class WorkerBridge {
     }
 
     if (!this.worker || !this.healthy) {
+      this.scheduleRecoveryAttempt();
       return Promise.resolve(null);
     }
     if (this.pendingResolvers.size >= WorkerBridge.MAX_PENDING_JOBS) {
@@ -771,27 +884,33 @@ export class WorkerBridge {
     }
 
     return new Promise((resolve) => {
-      const timerId = window.setTimeout(() => {
-        if (this.pendingResolvers.has(jobId)) {
-          this.pendingResolvers.delete(jobId);
-          this.consecutiveTimeouts++;
-          if (this.consecutiveTimeouts >= 3) {
-            this.healthy = false;
-          }
-          resolve(null);
+      const timerId = setTimeout(() => {
+        const pending = this.pendingResolvers.get(jobId);
+        if (!pending) return;
+        this.pendingResolvers.delete(jobId);
+        this.consecutiveTimeouts++;
+        this.rejectPending(pending);
+        if (this.consecutiveTimeouts >= WorkerBridge.TIMEOUTS_BEFORE_RECOVERY) {
+          this.enterRecovery();
         }
-      }, 250);
+      }, WorkerBridge.REQUEST_TIMEOUT_MS);
 
       this.pendingResolvers.set(jobId, { version: jobVersion, timerId, mode: '3d', resolve3d: resolve });
-      this.worker?.postMessage(
-        {
-          ...header,
-          queriesCoordsBuffer: coords.buffer,
-          queriesMetaBuffer: meta.buffer,
-          queryCount: queries.length,
-        },
-        [coords.buffer, meta.buffer]
-      );
+      if (
+        !this.postJobMessage(
+          {
+            ...header,
+            queriesCoordsBuffer: coords.buffer,
+            queriesMetaBuffer: meta.buffer,
+            queryCount: queries.length,
+          },
+          [coords.buffer, meta.buffer]
+        )
+      ) {
+        this.pendingResolvers.delete(jobId);
+        clearTimeout(timerId);
+        resolve(null);
+      }
     });
   }
 
@@ -811,7 +930,7 @@ export class WorkerBridge {
         jobVersion: this.currentVersion,
         type: 'cancel_before',
       });
-      this.worker.postMessage(header);
+      this.postJobMessage(header);
     }
     this.flushPendingWithFallback();
   }
@@ -821,6 +940,10 @@ export class WorkerBridge {
   }
 
   dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.healthy = false;
+    this.clearRecoveryTimer();
     this.flushPendingWithFallback();
     this.pendingRegionDirty = false;
     this.groundHeightFn = undefined;
@@ -828,54 +951,115 @@ export class WorkerBridge {
     this.portalIdByKey.clear();
     this.elevatedDescriptors = [];
     this.syncSolver = null;
-    if (this.worker) {
-      this.worker.terminate();
-      this.worker = null;
+    this.terminateWorker();
+  }
+
+  private rejectPending(pending: PendingJob): void {
+    if (pending.mode === '3d') pending.resolve3d?.(null);
+    else pending.resolve2d?.(null);
+  }
+
+  private static hasValidJobId(message: unknown): boolean {
+    if (typeof message !== 'object' || message === null) return false;
+    const jobId = (message as { jobId?: unknown }).jobId;
+    return typeof jobId === 'number' && Number.isInteger(jobId) && jobId >= 0;
+  }
+
+  private static isAlignedCellUpdateBuffer(buffer: ArrayBuffer): boolean {
+    return buffer.byteLength > 0 && buffer.byteLength % (2 * Uint16Array.BYTES_PER_ELEMENT) === 0;
+  }
+
+  private postJobMessage(message: unknown, transfer: Transferable[] = []): boolean {
+    const worker = this.worker;
+    if (this.disposed || !worker || !this.healthy) return false;
+    if (!WorkerBridge.hasValidJobId(message)) {
+      this.bridgeDiagnostics.rejectedPayloads++;
+      return false;
+    }
+    try {
+      worker.postMessage(message, transfer);
+      return true;
+    } catch (err) {
+      this.bridgeDiagnostics.rejectedPayloads++;
+      const isCloneError = err instanceof DOMException && err.name === 'DataCloneError';
+      if (!isCloneError) this.enterRecovery();
+      return false;
     }
   }
 
+  /** Slices a worker result buffer only when its byte length matches the declared element stride. */
+  private decodeResultFloats(
+    buffer: unknown,
+    strideFloats: number,
+    count: number
+  ): Float32Array | null {
+    if (!(buffer instanceof ArrayBuffer)) return null;
+    const bytesPerElement = Float32Array.BYTES_PER_ELEMENT;
+    if (buffer.byteLength === 0 || buffer.byteLength % bytesPerElement !== 0) return null;
+    if (buffer.byteLength < count * strideFloats * bytesPerElement) return null;
+    return new Float32Array(buffer, 0, count * strideFloats);
+  }
+
+  private decodeResultInts(buffer: unknown, strideInts: number, count: number): Int32Array | null {
+    if (!(buffer instanceof ArrayBuffer)) return null;
+    const bytesPerElement = Int32Array.BYTES_PER_ELEMENT;
+    if (buffer.byteLength === 0 || buffer.byteLength % bytesPerElement !== 0) return null;
+    if (buffer.byteLength < count * strideInts * bytesPerElement) return null;
+    return new Int32Array(buffer, 0, count * strideInts);
+  }
+
+  private readResultCount(raw: WorkerResponseWire): number | null {
+    const count = raw.resultCount;
+    if (typeof count !== 'number' || !Number.isInteger(count) || count < 0) return null;
+    return count;
+  }
+
   private handleMessage = (ev: MessageEvent): void => {
-    const raw = ev.data as {
-      jobId?: number;
-      jobVersion?: number;
-      type?: string;
-      computeMs?: number;
-      errorMessage?: string;
-      resultBuffer?: ArrayBuffer;
-      resultCoordsBuffer?: ArrayBuffer;
-      resultMetaBuffer?: ArrayBuffer;
-      resultCount?: number;
-    };
-
-    const parsed = WorkerJobResponseSchema.safeParse(raw);
-    if (!parsed.success) return;
-
-    const pending = this.pendingResolvers.get(parsed.data.jobId);
-    if (!pending) return;
-
-    window.clearTimeout(pending.timerId);
-    this.pendingResolvers.delete(parsed.data.jobId);
-
-    if (parsed.data.jobVersion < this.currentVersion || parsed.data.type === 'worker_error') {
-      if (pending.mode === '3d') pending.resolve3d?.(null);
-      else pending.resolve2d?.(null);
+    const raw = ev.data as WorkerResponseWire | null;
+    if (!raw || typeof raw !== 'object') {
+      this.bridgeDiagnostics.rejectedPayloads++;
       return;
     }
 
-    if (
-      pending.mode === '3d' &&
-      parsed.data.type === 'paths_result' &&
-      raw.resultCoordsBuffer &&
-      raw.resultMetaBuffer &&
-      raw.resultCount
-    ) {
-      const maxCoords = Math.floor(raw.resultCoordsBuffer.byteLength / (3 * Float32Array.BYTES_PER_ELEMENT));
-      const maxMeta = Math.floor(raw.resultMetaBuffer.byteLength / (4 * Int32Array.BYTES_PER_ELEMENT));
-      const safeCount = Math.max(0, Math.min(raw.resultCount, maxCoords, maxMeta));
-      const coords = new Float32Array(raw.resultCoordsBuffer);
-      const meta = new Int32Array(raw.resultMetaBuffer);
+    const parsed = WorkerJobResponseSchema.safeParse(raw);
+    if (!parsed.success) {
+      this.bridgeDiagnostics.rejectedPayloads++;
+      return;
+    }
+    const response = parsed.data;
+
+    this.consecutiveTimeouts = 0;
+    this.workerRecoveryAttempts = 0;
+    if (this.worker) this.healthy = true;
+
+    const pending = this.pendingResolvers.get(response.jobId);
+    if (!pending) {
+      this.bridgeDiagnostics.staleResponses++;
+      return;
+    }
+
+    clearTimeout(pending.timerId);
+    this.pendingResolvers.delete(response.jobId);
+
+    const isStaleVersion =
+      response.jobVersion < this.currentVersion || response.jobVersion !== pending.version;
+    if (isStaleVersion || response.type === 'worker_error') {
+      if (isStaleVersion) this.bridgeDiagnostics.staleResponses++;
+      this.rejectPending(pending);
+      return;
+    }
+
+    if (pending.mode === '3d' && response.type === 'paths_result') {
+      const count = this.readResultCount(raw);
+      const coords = count === null ? null : this.decodeResultFloats(raw.resultCoordsBuffer, 3, count);
+      const meta = count === null ? null : this.decodeResultInts(raw.resultMetaBuffer, 4, count);
+      if (count === null || !coords || !meta) {
+        this.bridgeDiagnostics.rejectedPayloads++;
+        this.rejectPending(pending);
+        return;
+      }
       const out: PathWaypoint3D[] = [];
-      for (let i = 0; i < safeCount; i++) {
+      for (let i = 0; i < count; i++) {
         const portalId = meta[i * 4 + 1];
         const portal = portalId >= 0 ? this.portalMetaById.get(portalId) ?? null : null;
         out.push({
@@ -891,38 +1075,34 @@ export class WorkerBridge {
           targetFloorIndex: meta[i * 4 + 3] ?? -1,
         });
       }
-      this.consecutiveTimeouts = 0;
       pending.resolve3d?.(out);
       return;
     }
 
-    if (
-      pending.mode === '2d' &&
-      parsed.data.type === 'paths_result' &&
-      raw.resultBuffer &&
-      raw.resultCount
-    ) {
-      const maxEntries = Math.floor(raw.resultBuffer.byteLength / (2 * Float32Array.BYTES_PER_ELEMENT));
-      const safeCount = Math.max(0, Math.min(raw.resultCount, maxEntries));
-      const arr = new Float32Array(raw.resultBuffer);
+    if (pending.mode === '2d' && response.type === 'paths_result') {
+      const count = this.readResultCount(raw);
+      const arr = count === null ? null : this.decodeResultFloats(raw.resultBuffer, 2, count);
+      if (count === null || !arr) {
+        this.bridgeDiagnostics.rejectedPayloads++;
+        this.rejectPending(pending);
+        return;
+      }
       const out: PathWaypoint[] = [];
-      for (let i = 0; i < safeCount; i++) {
+      for (let i = 0; i < count; i++) {
         out.push({ wx: arr[i * 2], wz: arr[i * 2 + 1] });
       }
-      this.consecutiveTimeouts = 0;
       pending.resolve2d?.(out);
       return;
     }
 
-    if (pending.mode === '3d') pending.resolve3d?.(null);
-    else pending.resolve2d?.(null);
+    this.bridgeDiagnostics.rejectedPayloads++;
+    this.rejectPending(pending);
   };
 
   private flushPendingWithFallback(): void {
     for (const entry of this.pendingResolvers.values()) {
-      window.clearTimeout(entry.timerId);
-      if (entry.mode === '3d') entry.resolve3d?.(null);
-      else entry.resolve2d?.(null);
+      clearTimeout(entry.timerId);
+      this.rejectPending(entry);
     }
     this.pendingResolvers.clear();
   }

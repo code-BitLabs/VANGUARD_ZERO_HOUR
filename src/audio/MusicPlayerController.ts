@@ -57,6 +57,16 @@ interface ActiveTrackPlayback {
   stop: () => void;
 }
 
+const MUSIC_TRACK_LOAD_TIMEOUT_MS = 12_000;
+
+function isAbortError(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    (error as { name?: unknown }).name === 'AbortError'
+  );
+}
+
 /**
  * Authoritative multi-track background music controller.
  * Guarantees:
@@ -83,7 +93,9 @@ export class MusicPlayerController {
   private isPlaying = false;
   private isPausedByLifecycle = false;
   private resumeAfterLifecycle = false;
-  private isLoading = false;
+  private pendingTrackLoads = 0;
+  private readonly activeLoadAborts = new Set<AbortController>();
+  private disposed = false;
 
   private currentTimeSec = 0;
   private activeBuffer: AudioBuffer | null = null;
@@ -118,6 +130,7 @@ export class MusicPlayerController {
   }
 
   attachAudioContext(ctx: AudioContext, destinationMusicGain: GainNode): void {
+    if (this.disposed) return;
     if (this.ctx === ctx && this.outputNode === destinationMusicGain) return;
     this.teardownActiveSource();
     this.ctx = ctx;
@@ -137,6 +150,10 @@ export class MusicPlayerController {
 
   getActiveSourceCount(): number {
     return this.activePlayback ? 1 : 0;
+  }
+
+  private get isLoading(): boolean {
+    return this.pendingTrackLoads > 0;
   }
 
   getSnapshot(): MusicPlaybackSnapshot {
@@ -209,6 +226,7 @@ export class MusicPlayerController {
   }
 
   async play(opts?: { resetToStart?: boolean; fromUser?: boolean }): Promise<boolean> {
+    if (this.disposed) return false;
     if (opts?.fromUser) {
       this.userEnabled = true;
       this.isPausedByLifecycle = false;
@@ -280,7 +298,7 @@ export class MusicPlayerController {
   }
 
   private async loadBufferForTrack(track: MusicTrackMetadata): Promise<AudioBuffer | null> {
-    if (!this.ctx) return null;
+    if (!this.ctx || this.disposed) return null;
     const epoch = this.playbackEpoch;
     const cached = this.bufferLruCache.get(track.id);
     if (cached) {
@@ -293,22 +311,26 @@ export class MusicPlayerController {
       return cached;
     }
 
-    this.isLoading = true;
+    const abortController = new AbortController();
+    this.activeLoadAborts.add(abortController);
+    this.pendingTrackLoads++;
     this.emit();
+
+    let timeoutId: ReturnType<typeof setTimeout> | undefined;
     try {
-      let buf: AudioBuffer;
-      if (this.customLoader) {
-        buf = await this.customLoader.loadTrack(track, this.ctx);
-      } else if (track.sourceType === 'url' && track.url) {
-        const res = await fetch(track.url);
-        if (!res.ok) {
-          throw new Error(`HTTP ${res.status}`);
-        }
-        const raw = await res.arrayBuffer();
-        buf = await this.ctx.decodeAudioData(raw);
-      } else {
-        buf = await this.synthWorker.synthesizeTrackBuffer(this.ctx, track);
-      }
+      const timeout = new Promise<never>((_, reject) => {
+        timeoutId = setTimeout(
+          () => reject(new Error(`Track load timed out: ${track.title}`)),
+          MUSIC_TRACK_LOAD_TIMEOUT_MS
+        );
+      });
+      const buf = await this.awaitAbortable(
+        Promise.race([this.fetchTrackBuffer(track, abortController.signal), timeout]),
+        abortController.signal
+      );
+
+      if (this.disposed) return null;
+
       // Bounded 2-track LRU memory (~5.6 MB max): keeps active + prior mood track warm for instant switches
       this.bufferLruCache.delete(track.id);
       this.bufferLruCache.set(track.id, buf);
@@ -325,13 +347,58 @@ export class MusicPlayerController {
       }
       return buf;
     } catch (err) {
+      if (this.disposed || isAbortError(err)) return null;
       if (this.playbackEpoch === epoch) {
         this.lastError = err instanceof Error ? err.message : 'Failed to load audio track';
       }
       return null;
     } finally {
-      this.isLoading = false;
+      if (timeoutId !== undefined) clearTimeout(timeoutId);
+      this.activeLoadAborts.delete(abortController);
+      this.pendingTrackLoads = Math.max(0, this.pendingTrackLoads - 1);
+      if (!this.disposed) this.emit();
     }
+  }
+
+  private async fetchTrackBuffer(
+    track: MusicTrackMetadata,
+    signal: AbortSignal
+  ): Promise<AudioBuffer> {
+    const ctx = this.ctx;
+    if (!ctx) throw new Error('Audio context unavailable');
+    if (this.customLoader) {
+      return this.customLoader.loadTrack(track, ctx);
+    }
+    if (track.sourceType === 'url' && track.url) {
+      const res = await fetch(track.url, { signal });
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+      const raw = await res.arrayBuffer();
+      return ctx.decodeAudioData(raw);
+    }
+    return this.synthWorker.synthesizeTrackBuffer(ctx, track);
+  }
+
+  /** Rejects as soon as `signal` aborts so disposal never blocks on an in-flight decode. */
+  private awaitAbortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+    if (signal.aborted) {
+      return Promise.reject(new DOMException('Music load aborted', 'AbortError'));
+    }
+    return new Promise<T>((resolve, reject) => {
+      const onAbort = () => reject(new DOMException('Music load aborted', 'AbortError'));
+      signal.addEventListener('abort', onAbort, { once: true });
+      promise.then(
+        (value) => {
+          signal.removeEventListener('abort', onAbort);
+          resolve(value);
+        },
+        (reason: unknown) => {
+          signal.removeEventListener('abort', onAbort);
+          reject(reason);
+        }
+      );
+    });
   }
 
   private startBufferSource(buffer: AudioBuffer, epoch: number): void {
@@ -430,7 +497,6 @@ export class MusicPlayerController {
     this.playbackEpoch++;
     this.teardownActiveSource();
     this.isPlaying = false;
-    this.isLoading = false;
     if (opts?.fromUser) {
       this.userEnabled = false;
       this.isPausedByLifecycle = false;
@@ -444,7 +510,6 @@ export class MusicPlayerController {
     this.playbackEpoch++;
     this.teardownActiveSource();
     this.isPlaying = false;
-    this.isLoading = false;
     this.isPausedByLifecycle = false;
     this.resumeAfterLifecycle = false;
     this.currentTimeSec = 0;
@@ -743,13 +808,23 @@ export class MusicPlayerController {
   }
 
   dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
     this.playbackEpoch++;
+    for (const controller of this.activeLoadAborts) {
+      controller.abort();
+    }
+    this.activeLoadAborts.clear();
+    this.pendingTrackLoads = 0;
     this.teardownActiveSource();
+    this.isPlaying = false;
+    this.isPausedByLifecycle = false;
+    this.resumeAfterLifecycle = false;
     this.synthWorker.dispose();
     try {
       this.duckGainNode?.disconnect();
     } catch {
-      // ignore
+      // Already disconnected
     }
     this.duckGainNode = null;
     this.outputNode = null;
