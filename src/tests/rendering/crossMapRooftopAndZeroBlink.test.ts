@@ -185,8 +185,6 @@ describe('Cross-Map Rooftop Standardization, Prop Clearance & Zero-Blink Combat 
     const camera = new THREE.PerspectiveCamera(75, 16 / 9, 0.1, 560);
     const setSize = vi.fn();
     const setPixelRatio = vi.fn();
-    const composerSetSize = vi.fn();
-    const composerRender = vi.fn();
 
     const shadowCascades = new ShadowCascadeController(scene, camera, {
       cascades: 3,
@@ -224,8 +222,9 @@ describe('Cross-Map Rooftop Standardization, Prop Clearance & Zero-Blink Combat 
     Object.assign(fakeRenderer as unknown as Record<string, unknown>, {
       shadowCascades,
       qualityDirector,
-      composer: { setSize: composerSetSize, render: composerRender },
     });
+    const composerSetSize = vi.spyOn(fakeRenderer.postProcessing, 'setSize');
+    vi.spyOn(fakeRenderer.postProcessing, 'render').mockImplementation(() => {});
     setSize.mockClear();
     setPixelRatio.mockClear();
     composerSetSize.mockClear();

@@ -8,10 +8,8 @@ import type {
   BuiltWorldData,
   MapPopulator,
 } from './contracts/WorldBuildOutput';
-import {
-  createWorldShell,
-  populateCommonWorldAndFinalize,
-} from './pipeline/MapAssemblyPipeline';
+import { createWorldShell } from './pipeline/WorldShellBuilder';
+import { populateCommonWorldAndFinalize } from './pipeline/WorldPropPopulator';
 import { WorldChunkManager } from './WorldChunkManager';
 import { populateCityDistrict } from './maps/mapCityDistrict';
 import { populateDesertBase } from './maps/mapDesertBase';

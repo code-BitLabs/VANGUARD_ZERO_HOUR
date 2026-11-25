@@ -1,16 +1,5 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import {
-  BloomEffect,
-  EffectComposer,
-  EffectPass,
-  RenderPass,
-  SMAAEffect,
-  SMAAPreset,
-  ToneMappingEffect,
-  ToneMappingMode,
-  VignetteEffect,
-} from 'postprocessing';
 import { ResourceManager } from '@/src/core/ResourceManager';
 import { QualityTier } from '@/src/schemas/common.schema';
 import { AntiAliasingMode } from '@/src/schemas/settings.schema';
@@ -22,6 +11,7 @@ import {
 import type { GovernorProfile } from '@/src/schemas/settings.schema';
 import { RenderingQualityDirector } from './RenderingQualityDirector';
 import { ShadowCascadeController } from './ShadowCascadeController';
+import { PostProcessingPipeline } from './PostProcessingPipeline';
 import {
   evaluateRenderingVerticalSlice,
   RendererBackendOption,
@@ -45,24 +35,12 @@ export class EngineRenderer {
   public readonly qualityDirector: RenderingQualityDirector;
   public readonly isSoftwareGl: boolean;
 
-  private composer: EffectComposer | null = null;
-  private worldRenderPass: RenderPass | null = null;
-  private viewModelRenderPass: RenderPass | null = null;
-  private bloomEffect: BloomEffect | null = null;
-  private smaaEffect: SMAAEffect | null = null;
-  private vignetteEffect: VignetteEffect | null = null;
-  private toneMappingEffect: ToneMappingEffect | null = null;
-  private bloomPass: EffectPass | null = null;
-  private smaaPass: EffectPass | null = null;
-  private vignettePass: EffectPass | null = null;
+  public readonly postProcessing: PostProcessingPipeline;
   private envRT: THREE.WebGLRenderTarget | null = null;
   private softwareEnvTex: THREE.DataTexture | null = null;
   private renderScale = 1.0;
   private maxDprCap = 2.0;
   private bloomEnabled = true;
-  private baseVignetteDarkness = 0.42;
-  private baseVignetteOffset = 0.35;
-  private suppressionVignetteLevel = 0;
   private width = 1280;
   private height = 720;
   private appliedWidth = 0;
@@ -196,6 +174,14 @@ export class EngineRenderer {
     const vmRim = new THREE.DirectionalLight(0x7dd3fc, this.isSoftwareGl ? 1.55 : 1.05);
     vmRim.position.set(-1.8, 1.4, -1.3);
     this.viewModelScene.add(vmRim);
+
+    this.postProcessing = new PostProcessingPipeline(
+      this.renderer,
+      this.scene,
+      this.camera,
+      this.viewModelScene,
+      this.viewModelCamera
+    );
 
     if (this.isSoftwareGl) {
       // Lightweight procedural studio equirectangular IBL + soft fill for metallic specular parity on software-GL
@@ -357,145 +343,23 @@ export class EngineRenderer {
   }
 
   private disposePostProcessing(): void {
-    try {
-      this.worldRenderPass?.dispose();
-      this.viewModelRenderPass?.dispose();
-      this.bloomPass?.dispose();
-      this.smaaPass?.dispose();
-      this.vignettePass?.dispose();
-      this.bloomEffect?.dispose();
-      this.smaaEffect?.dispose();
-      this.vignetteEffect?.dispose();
-      this.toneMappingEffect?.dispose();
-      this.composer?.dispose();
-    } catch {
-      // Ignore errors when tearing down post-processing on a lost or destroyed WebGL context
-    }
-    this.worldRenderPass = null;
-    this.viewModelRenderPass = null;
-    this.bloomPass = null;
-    this.smaaPass = null;
-    this.vignettePass = null;
-    this.bloomEffect = null;
-    this.smaaEffect = null;
-    this.vignetteEffect = null;
-    this.toneMappingEffect = null;
-    this.composer = null;
-    // Direct fallback rendering owns ACESFilmicToneMapping when EffectComposer is not active
-    try {
-      this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    } catch {
-      // Ignore on lost context
-    }
+    this.postProcessing.dispose();
   }
 
   private buildPostProcessing(explicitConfig?: ResolvedAntiAliasingConfig): void {
-    this.disposePostProcessing();
-    let config = explicitConfig ?? this.computeDesiredAaConfig();
-    let composer: EffectComposer;
-    try {
-      composer = new EffectComposer(this.renderer, {
-        frameBufferType: THREE.HalfFloatType,
-        multisampling: config.multisampling,
-      });
-    } catch {
-      // Safe driver fallback if HalfFloat + MSAA FBO fails on a constrained WebGL2 driver
-      this.msaaFramebufferSupported = false;
-      config = {
-        activeMode: config.activeMode === 'off' ? 'off' : 'smaa',
-        multisampling: 0,
-        useSmaa: config.activeMode !== 'off',
-        reason: 'msaa_fbo_init_failed_fallback_smaa',
-      };
-      composer = new EffectComposer(this.renderer, {
-        frameBufferType: THREE.HalfFloatType,
-        multisampling: 0,
-      });
-    }
-
-    // World pass renders linear HDR scene into multisampled offscreen inputBuffer (no renderer tone mapping).
-    const renderPass = new RenderPass(this.scene, this.camera);
-    const bloom = new BloomEffect({
-      intensity: 0.36,
-      luminanceThreshold: 1.08,
-      luminanceSmoothing: 0.28,
-      mipmapBlur: true,
-    });
-    const vignette = new VignetteEffect({
-      eskil: false,
-      offset: this.baseVignetteOffset,
-      darkness: this.baseVignetteDarkness,
-    });
-    const toneMapping = new ToneMappingEffect({
-      mode: ToneMappingMode.ACES_FILMIC,
-    });
-
-    const bloomPass = new EffectPass(this.camera, bloom);
-    bloomPass.enabled = this.bloomEnabled;
-
-    // ViewModel pass runs AFTER world Bloom (so optics/rails never bloom-wash) and BEFORE ToneMapping/SMAA.
-    // Clears depth ONLY inside the composer's multisampled inputBuffer so the weapon inherits full MSAA/SMAA,
-    // never clips into world walls, and receives single-pass ACES Filmic tone mapping alongside the world.
-    const viewModelPass = new RenderPass(this.viewModelScene, this.viewModelCamera);
-    viewModelPass.clearPass.setClearFlags(false, true, false);
-    viewModelPass.clearPass.enabled = true;
-    viewModelPass.ignoreBackground = true;
-    viewModelPass.skipShadowMapUpdate = true;
-    viewModelPass.needsSwap = false;
-    viewModelPass.enabled = true;
-
-    const vignettePass = new EffectPass(this.camera, vignette, toneMapping);
-    vignettePass.enabled = true;
-
-    composer.addPass(renderPass);
-    composer.addPass(bloomPass);
-    composer.addPass(viewModelPass);
-    composer.addPass(vignettePass);
-
-    let smaaEffect: SMAAEffect | null = null;
-    let smaaPass: EffectPass | null = null;
-    if (config.useSmaa) {
-      try {
-        smaaEffect = new SMAAEffect({ preset: SMAAPreset.MEDIUM });
-        smaaPass = new EffectPass(this.camera, smaaEffect);
-        smaaPass.enabled = true;
-        composer.addPass(smaaPass);
-      } catch {
-        smaaEffect = null;
-        smaaPass = null;
-      }
-    }
-
-    composer.setSize(this.width, this.height);
-    // ToneMappingEffect applies ACES_FILMIC once in vignettePass; Three.js still uploads toneMappingExposure.
-    this.renderer.toneMapping = THREE.NoToneMapping;
-    this.composer = composer;
-    this.worldRenderPass = renderPass;
-    this.viewModelRenderPass = viewModelPass;
-    this.bloomEffect = bloom;
-    this.smaaEffect = smaaEffect;
-    this.vignetteEffect = vignette;
-    this.toneMappingEffect = toneMapping;
-    this.bloomPass = bloomPass;
-    this.smaaPass = smaaPass;
-    this.vignettePass = vignettePass;
-    this.activeAaConfig = config;
+    const config = explicitConfig ?? this.computeDesiredAaConfig();
+    this.activeAaConfig = this.postProcessing.build(
+      config,
+      this.width,
+      this.height,
+      this.bloomEnabled
+    );
+    this.msaaFramebufferSupported = this.postProcessing.isMsaaSupported;
     this.pendingAaRebuild = false;
-    this.applySuppressionVignetteUniforms();
   }
 
   public setSuppressionVignette(level: number): void {
-    const clamped = Math.max(0, Math.min(1, Number.isFinite(level) ? level : 0));
-    if (Math.abs(clamped - this.suppressionVignetteLevel) < 0.005) return;
-    this.suppressionVignetteLevel = clamped;
-    this.applySuppressionVignetteUniforms();
-  }
-
-  private applySuppressionVignetteUniforms(): void {
-    if (!this.vignetteEffect) return;
-    // Restrained peripheral tension only: center reticle stays completely clear
-    this.vignetteEffect.darkness = this.baseVignetteDarkness + this.suppressionVignetteLevel * 0.24;
-    this.vignetteEffect.offset = Math.max(0.24, this.baseVignetteOffset - this.suppressionVignetteLevel * 0.09);
+    this.postProcessing.setSuppressionVignette(level);
   }
 
   private bindContextEvents(): void {
@@ -559,16 +423,7 @@ export class EngineRenderer {
     const lockStructural = options?.lockSurfaceAndShadows === true;
     this.bloomEnabled = !this.isSoftwareGl && profile.bloomEnabled && bloomSetting;
     this.lightBudgetManager?.setQualityTier(profile.tier);
-
-    if (this.bloomPass) {
-      this.bloomPass.enabled = this.bloomEnabled;
-    }
-    if (this.bloomEffect) {
-      this.bloomEffect.blendMode.opacity.value = this.bloomEnabled ? 1 : 0;
-    }
-    if (this.vignettePass) {
-      this.vignettePass.enabled = true;
-    }
+    this.postProcessing.setBloomEnabled(this.bloomEnabled);
 
     const nextFar = Math.max(520, profile.drawDistance + 40);
     if (Math.abs(this.camera.far - nextFar) > 0.5) {
@@ -687,7 +542,7 @@ export class EngineRenderer {
 
     this.renderer.setPixelRatio(effectiveDpr);
     this.renderer.setSize(w, h, false);
-    this.composer?.setSize(w, h);
+    this.postProcessing.setSize(w, h);
     this.shadowCascades?.updateFrustums();
   }
 
@@ -699,8 +554,7 @@ export class EngineRenderer {
   ): void {
     const dims = this.qualityDirector.getActiveDimensions();
     this.bloomEnabled = !this.isSoftwareGl && dims.bloomEnabled;
-    if (this.bloomPass) this.bloomPass.enabled = this.bloomEnabled;
-    if (this.bloomEffect) this.bloomEffect.blendMode.opacity.value = this.bloomEnabled ? 1 : 0;
+    this.postProcessing.setBloomEnabled(this.bloomEnabled);
 
     // Live combat lock: keep canvas dimensions, DPR, shadow map textures, and CSM cascades
     // completely frozen during gameplay so zero buffer wipes (blinks) or GPU reallocations occur.
@@ -890,12 +744,8 @@ export class EngineRenderer {
     }
 
     this.renderer.info.reset();
-    if (this.composer && this.vignettePass) {
-      // ViewModel renders inside EffectComposer (after Bloom, before ToneMapping/SMAA) so it inherits full AA and single-pass ACES tone mapping.
-      if (this.viewModelRenderPass) {
-        this.viewModelRenderPass.enabled = renderViewModel;
-      }
-      this.composer.render();
+    if (this.postProcessing.isActive) {
+      this.postProcessing.render(renderViewModel);
     } else {
       this.renderer.setRenderTarget(null);
       this.renderer.clear();
@@ -950,20 +800,18 @@ export class EngineRenderer {
     singlePassToneMapping: boolean;
     gpuFrameMs: number | null;
   } {
-    const composerActive = Boolean(this.composer && this.vignettePass);
+    const postState = this.postProcessing.getState();
     return {
-      composerActive,
+      composerActive: postState.composerActive,
       bloomEnabled: this.bloomEnabled,
-      bloomPassEnabled: Boolean(this.bloomPass?.enabled),
-      vignetteEnabled: Boolean(this.vignettePass?.enabled && this.vignetteEffect),
-      toneMappingEnabled: Boolean(this.vignettePass?.enabled && this.toneMappingEffect),
-      smaaEnabled: Boolean(this.smaaPass?.enabled && this.smaaEffect),
+      bloomPassEnabled: postState.bloomPassEnabled,
+      vignetteEnabled: postState.vignetteEnabled,
+      toneMappingEnabled: postState.toneMappingEnabled,
+      smaaEnabled: postState.smaaEnabled,
       aaMode: this.activeAaConfig?.activeMode ?? 'off',
       multisampling: this.activeAaConfig?.multisampling ?? 0,
-      viewModelInComposer: composerActive && Boolean(this.viewModelRenderPass),
-      singlePassToneMapping: composerActive
-        ? this.renderer.toneMapping === THREE.NoToneMapping && Boolean(this.toneMappingEffect)
-        : this.renderer.toneMapping === THREE.ACESFilmicToneMapping,
+      viewModelInComposer: postState.viewModelInComposer,
+      singlePassToneMapping: postState.singlePassToneMapping,
       gpuFrameMs: this.lastGpuFrameMs,
     };
   }

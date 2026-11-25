@@ -133,15 +133,15 @@ describe('VANGUARD: ZERO HOUR — Tactical Combat, AI Scenarios & Rendering Corr
       expect(engRenderer.renderer.toneMapping).toBe(THREE.NoToneMapping);
       expect(engRenderer.getPostProcessState().composerActive).toBe(true);
 
-      // Inspect live passes array on EffectComposer
-      const passes = (engRenderer as any).composer.passes;
+      // Inspect live passes array on the post-processing pipeline
+      const passes = engRenderer.postProcessing.getPasses() as any[];
       expect(passes.length).toBeGreaterThanOrEqual(3);
 
       // Main scene pass is first
       expect(passes[0].scene).toBe(engRenderer.scene);
 
       // ViewModel pass has skipShadowMapUpdate = true, ignoreBackground = true
-      const vmPass = passes.find((p: any) => p.scene === engRenderer.viewModelScene);
+      const vmPass = passes.find((p: any) => p.scene === engRenderer.viewModelScene) as any;
       expect(vmPass).toBeDefined();
       expect(vmPass.skipShadowMapUpdate).toBe(true);
       expect(vmPass.ignoreBackground).toBe(true);

@@ -211,12 +211,7 @@ describe('Adaptive Graphics, Ownership, Telemetry & Lifecycle Suspend', () => {
   });
 
   it('TRN-03: keeps VignetteEffect and EffectComposer active across all quality tiers even when Bloom is disabled', () => {
-    const composerRender = vi.fn();
     const rendererRender = vi.fn();
-    const bloomPass = { enabled: true, dispose: vi.fn() };
-    const vignettePass = { enabled: true, dispose: vi.fn() };
-    const bloomEffect = { blendMode: { opacity: { value: 1 } }, dispose: vi.fn() };
-    const vignetteEffect = { dispose: vi.fn() };
 
     const container = document.createElement('div');
     Object.defineProperty(container, 'clientWidth', { value: 1280 });
@@ -233,13 +228,9 @@ describe('Adaptive Graphics, Ownership, Telemetry & Lifecycle Suspend', () => {
       { customRenderer: mockRenderer, isSoftwareGl: false }
     );
 
-    Object.assign(fakeInstance as unknown as Record<string, unknown>, {
-      composer: { render: composerRender, setSize: vi.fn() },
-      bloomEffect,
-      vignetteEffect,
-      bloomPass,
-      vignettePass,
-    });
+    const composerRender = vi
+      .spyOn(fakeInstance.postProcessing, 'render')
+      .mockImplementation(() => {});
 
     const tiers = ['low', 'medium', 'high', 'ultra'] as const;
     for (const tier of tiers) {
@@ -256,10 +247,9 @@ describe('Adaptive Graphics, Ownership, Telemetry & Lifecycle Suspend', () => {
         const expectedBloom = profile.bloomEnabled && userBloomSetting;
         expect(state.composerActive).toBe(true);
         expect(state.vignetteEnabled).toBe(true);
-        expect(vignettePass.enabled).toBe(true);
+        expect(fakeInstance.postProcessing.getState().vignetteEnabled).toBe(true);
         expect(state.bloomEnabled).toBe(expectedBloom);
         expect(state.bloomPassEnabled).toBe(expectedBloom);
-        expect(bloomEffect.blendMode.opacity.value).toBe(expectedBloom ? 1 : 0);
         // Composer always renders main scene so Vignette never vanishes on low/medium/bloom-off
         expect(composerRender).toHaveBeenCalledTimes(1);
         expect(rendererRender).not.toHaveBeenCalled();

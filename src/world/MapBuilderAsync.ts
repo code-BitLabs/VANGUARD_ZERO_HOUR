@@ -4,10 +4,8 @@ import type {
   MapPopulator,
   WorldShellState,
 } from './contracts/WorldBuildOutput';
-import {
-  createWorldShell,
-  populateCommonWorldAndFinalize,
-} from './pipeline/MapAssemblyPipeline';
+import { createWorldShell } from './pipeline/WorldShellBuilder';
+import { populateCommonWorldAndFinalize } from './pipeline/WorldPropPopulator';
 
 export type { BuiltWorldData, MapPopulator, WorldShellState };
 export { createWorldShell, populateCommonWorldAndFinalize };
