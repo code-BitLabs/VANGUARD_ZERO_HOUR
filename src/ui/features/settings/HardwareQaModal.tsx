@@ -7,6 +7,7 @@ import {
   ReleaseCandidateDeviceId,
 } from '@/src/gameplay/diagnostics/HardwareReadinessHarness';
 import { Button } from '@/src/ui/primitives/Button';
+import { DialogShell } from '@/src/ui/primitives/DialogShell';
 
 export interface HardwareQaModalProps {
   open: boolean;
@@ -39,17 +40,6 @@ export function HardwareQaModal({ open, onClose, gpuRenderer }: HardwareQaModalP
       setRevision((r) => r + 1);
     }
   }, [open, gpuRenderer]);
-
-  useEffect(() => {
-    if (!open) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [open, onClose]);
 
   if (!open) return null;
 
@@ -130,12 +120,11 @@ export function HardwareQaModal({ open, onClose, gpuRenderer }: HardwareQaModalP
   };
 
   return (
-    <div
-      data-testid="hardware-qa-modal"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Hardware Readiness and Playtest QA Harness"
+    <DialogShell
+      ariaLabel="Hardware Readiness and Playtest QA Harness"
+      testId="hardware-qa-modal"
       className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-4 overflow-y-auto"
+      onEscape={onClose}
     >
       <div className="w-full max-w-2xl bg-[#141920] border border-zinc-700 rounded-sm p-5 space-y-4 my-auto shadow-2xl">
         <div className="flex items-start justify-between gap-3 border-b border-zinc-800 pb-3">
@@ -331,7 +320,7 @@ export function HardwareQaModal({ open, onClose, gpuRenderer }: HardwareQaModalP
           </div>
         </div>
       </div>
-    </div>
+    </DialogShell>
   );
 }
 

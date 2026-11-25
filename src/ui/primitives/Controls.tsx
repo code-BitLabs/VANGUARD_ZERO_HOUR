@@ -44,12 +44,14 @@ export function Switch({
   id,
   'aria-label': ariaLabel,
   'aria-labelledby': ariaLabelledby,
+  'aria-describedby': ariaDescribedby,
 }: {
   checked: boolean;
   onCheckedChange: (checked: boolean) => void;
   id?: string;
   'aria-label'?: string;
   'aria-labelledby'?: string;
+  'aria-describedby'?: string;
 }) {
   return (
     <SwitchPrimitive.Root
@@ -57,6 +59,7 @@ export function Switch({
       checked={checked}
       aria-label={ariaLabel}
       aria-labelledby={ariaLabelledby}
+      aria-describedby={ariaDescribedby}
       onCheckedChange={onCheckedChange}
       className="w-10 h-5 bg-zinc-800 border border-zinc-700 rounded-full relative data-[state=checked]:bg-amber-500 data-[state=checked]:border-amber-400 transition-colors cursor-pointer after:absolute after:-inset-2.5 after:content-['']"
     >

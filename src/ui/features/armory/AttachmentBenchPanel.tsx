@@ -6,12 +6,7 @@ import {
   OPERATOR_HELMET_CATALOG,
   OPERATOR_PATCH_CATALOG,
 } from '@/src/data/attachments';
-import {
-  DEFAULT_EQUIPPED_ATTACHMENTS,
-  resolveWeaponConfig,
-  validateWeaponBuild,
-} from '@/src/campaign/AttachmentCompositionEngine';
-import { compareWeaponBuilds } from '@/src/campaign/WeaponBalanceTelemetry';
+import { DEFAULT_EQUIPPED_ATTACHMENTS } from '@/src/campaign/AttachmentCompositionEngine';
 import {
   AttachmentSlot,
   OperatorCamoId,
@@ -20,6 +15,9 @@ import {
 } from '@/src/schemas/campaign.schema';
 import { WeaponConfig } from '@/src/schemas/weapon.schema';
 import { useProgressionStore } from '@/src/stores/progressionStore';
+import { useAttachmentBuildModel } from '@/src/ui/features/armory/attachmentBenchModel';
+
+const NO_UPGRADES = { damage: 0, recoil: 0, capacity: 0, reload: 0 } as const;
 
 const SLOTS: Array<{ id: AttachmentSlot; label: string }> = [
   { id: 'optic', label: 'Optic' },
@@ -51,25 +49,23 @@ export function AttachmentBenchPanel({ weapon, onUiClick }: AttachmentBenchPanel
   const setOperatorCustomization = useProgressionStore((s) => s.setOperatorCustomization);
 
   const equipped = save.weaponAttachments[weapon.id] ?? DEFAULT_EQUIPPED_ATTACHMENTS;
-  const upgrades = save.weaponUpgrades[weapon.id] ?? { damage: 0, recoil: 0, capacity: 0, reload: 0 };
+  const upgrades = save.weaponUpgrades[weapon.id] ?? NO_UPGRADES;
   const weaponKills = save.weaponMasteryKills[weapon.id] ?? 0;
 
-  const resolved = useMemo(
-    () => resolveWeaponConfig(weapon, upgrades, equipped),
-    [weapon, upgrades, equipped]
-  );
-  const baseWithUpgrades = useMemo(
-    () => resolveWeaponConfig(weapon, upgrades, DEFAULT_EQUIPPED_ATTACHMENTS),
-    [weapon, upgrades]
-  );
-  const buildReport = useMemo(
-    () => validateWeaponBuild(weapon, equipped),
-    [weapon, equipped]
-  );
-  const telemetryComparison = useMemo(
-    () => compareWeaponBuilds(baseWithUpgrades, resolved),
-    [baseWithUpgrades, resolved]
-  );
+  const bench = useAttachmentBuildModel({
+    weapon,
+    upgrades,
+    configuredAttachments: equipped,
+    unlock: {
+      unlockedAttachments: save.unlockedAttachments,
+      requisitionPoints: save.requisitionPoints,
+      masteryKills: weaponKills,
+    },
+  });
+  const resolved = bench.configuredProfile;
+  const baseWithUpgrades = bench.baselineProfile;
+  const buildReport = bench.validation;
+  const telemetryComparison = bench.comparison;
 
   const slotOptions = useMemo(
     () => getAttachmentsForWeaponCategory(weapon.category, activeSlot),
@@ -252,12 +248,8 @@ export function AttachmentBenchPanel({ weapon, onUiClick }: AttachmentBenchPanel
             </button>
 
             {slotOptions.map((att) => {
-              const unlocked =
-                save.unlockedAttachments.includes(`${weapon.id}:${att.id}`) ||
-                save.unlockedAttachments.includes(att.id);
+              const access = bench.getAccess(att);
               const isEquipped = equipped[activeSlot] === att.id;
-              const meetsKills = weaponKills >= att.minMasteryKills;
-              const meetsReq = save.requisitionPoints >= att.reqCost;
 
               return (
                 <div
@@ -280,7 +272,7 @@ export function AttachmentBenchPanel({ weapon, onUiClick }: AttachmentBenchPanel
                   </div>
 
                   <div className="shrink-0">
-                    {unlocked ? (
+                    {access.unlocked ? (
                       <button
                         type="button"
                         onClick={() => {
@@ -298,7 +290,7 @@ export function AttachmentBenchPanel({ weapon, onUiClick }: AttachmentBenchPanel
                     ) : (
                       <button
                         type="button"
-                        disabled={!meetsKills || !meetsReq}
+                        disabled={!access.canUnlock}
                         onClick={() => {
                           onUiClick();
                           unlockAttachment(weapon.id, att.id);
@@ -306,7 +298,7 @@ export function AttachmentBenchPanel({ weapon, onUiClick }: AttachmentBenchPanel
                         className="min-h-[38px] px-3 py-1 rounded-xs border bg-[#141920] border-amber-500/60 text-amber-300 disabled:opacity-45 font-mono text-[10px] uppercase flex items-center gap-1 cursor-pointer disabled:cursor-not-allowed whitespace-nowrap"
                       >
                         <Lock className="w-3 h-3" />
-                        {meetsKills
+                        {access.masteryMet
                           ? `UNLOCK ${att.reqCost} REQ`
                           : `${weaponKills}/${att.minMasteryKills} KILLS · ${att.reqCost} REQ`}
                       </button>

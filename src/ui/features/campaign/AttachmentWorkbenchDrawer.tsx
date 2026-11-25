@@ -16,17 +16,19 @@ import {
   getAttachmentsForWeaponCategory,
 } from '@/src/data/attachments';
 import { WEAPON_BY_ID } from '@/src/data/weapons';
-import {
-  DEFAULT_EQUIPPED_ATTACHMENTS,
-  resolveWeaponConfig,
-  validateWeaponBuild,
-} from '@/src/campaign/AttachmentCompositionEngine';
-import { compareWeaponBuilds } from '@/src/campaign/WeaponBalanceTelemetry';
+import { DEFAULT_EQUIPPED_ATTACHMENTS } from '@/src/campaign/AttachmentCompositionEngine';
 import { AttachmentSlot, EquippedWeaponAttachments } from '@/src/schemas/campaign.schema';
 import { WeaponId } from '@/src/schemas/weapon.schema';
 import { progressionStore, useProgressionStore } from '@/src/stores/progressionStore';
+import {
+  areAttachmentLoadoutsEqual,
+  formatAttachmentDelta,
+  useAttachmentBuildModel,
+  withDefaultAttachments,
+} from '@/src/ui/features/armory/attachmentBenchModel';
 import { WeaponSilhouette } from '@/src/ui/features/armory/WeaponSilhouette';
 import { Button } from '@/src/ui/primitives/Button';
+import { DialogShell } from '@/src/ui/primitives/DialogShell';
 
 const ATTACHMENT_SLOTS: ReadonlyArray<{ id: AttachmentSlot; label: string }> = [
   { id: 'optic', label: 'Optic' },
@@ -36,6 +38,12 @@ const ATTACHMENT_SLOTS: ReadonlyArray<{ id: AttachmentSlot; label: string }> = [
   { id: 'magazine', label: 'Magazine' },
 ];
 
+const DELTA_TONE_CLASS: Record<'good' | 'bad' | 'neutral', string> = {
+  good: 'text-emerald-400',
+  bad: 'text-red-400',
+  neutral: 'text-zinc-500',
+};
+
 export interface AttachmentWorkbenchDrawerProps {
   open: boolean;
   weaponId: WeaponId;
@@ -43,16 +51,6 @@ export interface AttachmentWorkbenchDrawerProps {
   onClose: () => void;
   onOpenFullArmory: () => void;
   onUiClick: () => void;
-}
-
-function areAttachmentsEqual(a: EquippedWeaponAttachments, b: EquippedWeaponAttachments): boolean {
-  return (
-    a.optic === b.optic &&
-    a.muzzle === b.muzzle &&
-    a.barrel === b.barrel &&
-    a.underbarrel === b.underbarrel &&
-    a.magazine === b.magazine
-  );
 }
 
 export function AttachmentWorkbenchDrawer({
@@ -71,10 +69,7 @@ export function AttachmentWorkbenchDrawer({
 
   const weapon = WEAPON_BY_ID[weaponId];
   const persistedEquipped = useMemo<EquippedWeaponAttachments>(
-    () => ({
-      ...DEFAULT_EQUIPPED_ATTACHMENTS,
-      ...(save.weaponAttachments[weaponId] ?? {}),
-    }),
+    () => withDefaultAttachments(save.weaponAttachments[weaponId]),
     [save.weaponAttachments, weaponId]
   );
 
@@ -99,43 +94,27 @@ export function AttachmentWorkbenchDrawer({
     }
   }, [open, weaponId]);
 
-  const hasUnsavedChanges = !areAttachmentsEqual(draft, persistedEquipped);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        if (hasUnsavedChanges) {
-          setShowDiscardConfirm(true);
-        } else {
-          onClose();
-        }
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, hasUnsavedChanges, onClose]);
+  const hasUnsavedChanges = !areAttachmentLoadoutsEqual(draft, persistedEquipped);
 
   const weaponUpgrades = save.weaponUpgrades[weaponId];
   const masteryKills = save.weaponMasteryKills[weaponId] ?? 0;
 
-  const baselineProfile = useMemo(
-    () => resolveWeaponConfig(weapon, weaponUpgrades, persistedEquipped),
-    [weapon, weaponUpgrades, persistedEquipped]
-  );
-  const draftProfile = useMemo(
-    () => resolveWeaponConfig(weapon, weaponUpgrades, draft),
-    [weapon, weaponUpgrades, draft]
-  );
-  const comparison = useMemo(
-    () => compareWeaponBuilds(baselineProfile, draftProfile),
-    [baselineProfile, draftProfile]
-  );
-  const validation = useMemo(
-    () => validateWeaponBuild(weapon, draft),
-    [weapon, draft]
-  );
+  const bench = useAttachmentBuildModel({
+    weapon,
+    upgrades: weaponUpgrades,
+    baselineAttachments: persistedEquipped,
+    configuredAttachments: draft,
+    unlock: {
+      unlockedAttachments: save.unlockedAttachments,
+      requisitionPoints: save.requisitionPoints,
+      masteryKills,
+    },
+  });
+  const baselineProfile = bench.baselineProfile;
+  const draftProfile = bench.configuredProfile;
+  const comparison = bench.comparison;
+  const validation = bench.validation;
+  const isUnlocked = bench.isUnlocked;
 
   const slotAttachments = useMemo(
     () =>
@@ -149,13 +128,6 @@ export function AttachmentWorkbenchDrawer({
   );
 
   if (!open || !weapon) return null;
-
-  const isUnlocked = (attId: string): boolean => {
-    return (
-      save.unlockedAttachments.includes(`${weaponId}:${attId}`) ||
-      save.unlockedAttachments.includes(attId)
-    );
-  };
 
   const handleRequestClose = () => {
     onUiClick();
@@ -213,14 +185,8 @@ export function AttachmentWorkbenchDrawer({
   };
 
   const formatDelta = (delta: number, suffix = '', invertGood = false) => {
-    if (Math.abs(delta) < 0.01) return { label: '—', color: 'text-zinc-500' };
-    const positive = delta > 0;
-    const isGood = invertGood ? !positive : positive;
-    const sign = positive ? '+' : '';
-    return {
-      label: `${sign}${Number.isInteger(delta) ? delta : delta.toFixed(2)}${suffix}`,
-      color: isGood ? 'text-emerald-400' : 'text-red-400',
-    };
+    const formatted = formatAttachmentDelta(delta, suffix, invertGood);
+    return { label: formatted.label, color: DELTA_TONE_CLASS[formatted.tone] };
   };
 
   const recoilBefore = Math.round((baselineProfile.recoilPitch + baselineProfile.recoilYaw) * 100);
@@ -287,13 +253,12 @@ export function AttachmentWorkbenchDrawer({
   ];
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={`Attachment Workbench for ${weapon.name}`}
-      data-testid="attachment-workbench-drawer"
+    <DialogShell
+      ariaLabel={`Attachment Workbench for ${weapon.name}`}
+      testId="attachment-workbench-drawer"
       className="fixed inset-0 z-50 bg-black/75 flex justify-end items-end md:items-stretch"
       onClick={handleRequestClose}
+      onEscape={handleRequestClose}
     >
       <div
         className="w-full md:w-[min(94vw,680px)] h-[90dvh] md:h-full bg-[#0B0E11] border-t md:border-t-0 md:border-l border-zinc-700 flex flex-col overflow-hidden"
@@ -471,10 +436,11 @@ export function AttachmentWorkbenchDrawer({
             ) : (
               <div className="space-y-2">
                 {slotAttachments.map((att) => {
-                  const unlocked = isUnlocked(att.id);
+                  const access = bench.getAccess(att);
+                  const unlocked = access.unlocked;
                   const staged = draft[activeSlot] === att.id;
-                  const masteryMet = masteryKills >= att.minMasteryKills;
-                  const reqMet = save.requisitionPoints >= att.reqCost;
+                  const masteryMet = access.masteryMet;
+                  const reqMet = access.reqMet;
                   return (
                     <div
                       key={att.id}
@@ -752,6 +718,6 @@ export function AttachmentWorkbenchDrawer({
           </Button>
         </div>
       </div>
-    </div>
+    </DialogShell>
   );
 }

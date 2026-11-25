@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { ArrowLeft, BookOpen, Crosshair, Hand, ShieldAlert } from 'lucide-react';
 import { TIER3_MECHANIC_CARDS } from '@/src/data/tacticalGuide';
 import { useViewportMode } from '@/src/ui/app/useViewportMode';
 import { Button } from '@/src/ui/primitives/Button';
 import { Card, CardContent } from '@/src/ui/primitives/Card';
+import { DialogShell } from '@/src/ui/primitives/DialogShell';
 
 type ManualFilterCategory = 'all' | 'touch' | 'combat' | 'mechanics';
 
@@ -61,16 +62,6 @@ export function HowToPlayModal({ onBack }: { onBack: () => void }) {
   const isMobile = viewport.isCoarsePointer || viewport.isCompactLandscape || viewport.isPortrait;
   const [activeCategory, setActiveCategory] = useState<ManualFilterCategory>('all');
 
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        onBack();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onBack]);
-
   const filteredSections =
     activeCategory === 'all'
       ? SECTIONS
@@ -80,10 +71,8 @@ export function HowToPlayModal({ onBack }: { onBack: () => void }) {
   const showControls = filteredSections.length > 0;
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="Field Manual Tactical Mechanics Reference"
+    <DialogShell
+      ariaLabel="Field Manual Tactical Mechanics Reference"
       className="fixed inset-0 z-30 bg-[#0B0E11]/95 flex justify-center overflow-y-auto"
       style={{
         paddingTop: 'max(10px, env(safe-area-inset-top, 0px))',
@@ -91,6 +80,7 @@ export function HowToPlayModal({ onBack }: { onBack: () => void }) {
         paddingLeft: 'max(12px, env(safe-area-inset-left, 0px))',
         paddingRight: 'max(12px, env(safe-area-inset-right, 0px))',
       }}
+      onEscape={onBack}
     >
       <div className="max-w-5xl w-full space-y-3 sm:space-y-4 py-2 sm:py-3">
         {/* Sticky Header with Adaptive Height */}
@@ -276,6 +266,6 @@ export function HowToPlayModal({ onBack }: { onBack: () => void }) {
           </>
         )}
       </div>
-    </div>
+    </DialogShell>
   );
 }
