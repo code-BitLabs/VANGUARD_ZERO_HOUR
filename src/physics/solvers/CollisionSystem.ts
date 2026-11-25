@@ -4,6 +4,10 @@ import {
   OrientedSlopeRegion,
 } from '@/src/physics/OrientedSlope';
 import { COLLISION_LAYER, SpatialAABB, SpatialHash } from '@/src/physics/SpatialHash';
+import {
+  intersectRayBoxSlabs,
+  RAY_BOX_PARALLEL_EPSILON_STRICT,
+} from '@/src/physics/broadphase/rayMath';
 
 import {
   VaultParkourSolver,
@@ -16,6 +20,7 @@ import {
   VAULT_PROBE_LAYER_MASK,
   type VaultMode,
   type VaultProbeResult,
+  type VaultSolverContext,
 } from './VaultParkourSolver';
 
 export {
@@ -47,6 +52,19 @@ export type {
 export class CollisionSystem {
   private readonly queryScratch: SpatialAABB[] = [];
   private readonly vaultParkourSolver = new VaultParkourSolver();
+  /** Bound once so vault probing adds no per-call adapter allocation. */
+  private readonly vaultSolverContext: VaultSolverContext = {
+    testCircleBox2D: (px, pz, pr, pb, po) => this.testCircleBox2D(px, pz, pr, pb, po),
+    intersectRayBox: (ox, oy, oz, dx, dy, dz, md, b, pad, po) =>
+      this.intersectRayBox(ox, oy, oz, dx, dy, dz, md, b, pad, po),
+    hasVerticalCapsuleClearanceFast: (sh, px, fy, pz, pr, h, lm) =>
+      this.hasVerticalCapsuleClearanceFast(sh, px, fy, pz, pr, h, lm),
+    sweptCast: (sh, sx, sy, sz, dx, dy, dz, md, pr, lm, po, ic, sl, gt) =>
+      this.sweptCast(sh, sx, sy, sz, dx, dy, dz, md, pr, lm, po, ic, sl, gt),
+    incrementRaycasts: () => {
+      this.raycastsThisFrame++;
+    },
+  };
   private readonly vaultContact2D: CircleBoxContact2D = {
     overlaps: false,
     penetration: 0,
@@ -127,7 +145,7 @@ export class CollisionSystem {
       const ldx = dx * cos - dz * sin;
       const ldz = dx * sin + dz * cos;
 
-      const localHit = this.intersectRayAxisAlignedSlabs(
+      const localHit = intersectRayBoxSlabs(
         lox,
         oy,
         loz,
@@ -141,9 +159,11 @@ export class CollisionSystem {
         b.halfExtX + radius,
         b.maxY + radius,
         b.halfExtZ + radius,
+        RAY_BOX_PARALLEL_EPSILON_STRICT,
         out
       );
       if (!localHit) return false;
+      out.hit = true;
 
       // Rotate normal and contact point back to world space
       const wCos = Math.cos(b.yaw);
@@ -159,7 +179,7 @@ export class CollisionSystem {
       return true;
     }
 
-    const hit = this.intersectRayAxisAlignedSlabs(
+    const hit = intersectRayBoxSlabs(
       ox,
       oy,
       oz,
@@ -173,135 +193,15 @@ export class CollisionSystem {
       b.maxX + radius,
       b.maxY + radius,
       b.maxZ + radius,
+      RAY_BOX_PARALLEL_EPSILON_STRICT,
       out
     );
-    if (hit) {
-      out.collider = b;
-    }
-    return hit;
-  }
-
-  private intersectRayAxisAlignedSlabs(
-    ox: number,
-    oy: number,
-    oz: number,
-    dx: number,
-    dy: number,
-    dz: number,
-    maxDist: number,
-    minX: number,
-    minY: number,
-    minZ: number,
-    maxX: number,
-    maxY: number,
-    maxZ: number,
-    out: RaycastHitResult
-  ): boolean {
-    let tmin = 0;
-    let tmax = maxDist;
-    let nx = 0;
-    let ny = 0;
-    let nz = 0;
-
-    // X slab
-    if (Math.abs(dx) < 1e-8) {
-      if (ox < minX || ox > maxX) return false;
-    } else {
-      const inv = 1 / dx;
-      let t1 = (minX - ox) * inv;
-      let t2 = (maxX - ox) * inv;
-      let n1x = -1;
-      if (t1 > t2) {
-        const tmp = t1;
-        t1 = t2;
-        t2 = tmp;
-        n1x = 1;
-      }
-      if (t1 > tmin) {
-        tmin = t1;
-        nx = n1x;
-        ny = 0;
-        nz = 0;
-      }
-      tmax = Math.min(tmax, t2);
-      if (tmin > tmax) return false;
-    }
-
-    // Y slab
-    if (Math.abs(dy) < 1e-8) {
-      if (oy < minY || oy > maxY) return false;
-    } else {
-      const inv = 1 / dy;
-      let t1 = (minY - oy) * inv;
-      let t2 = (maxY - oy) * inv;
-      let n1y = -1;
-      if (t1 > t2) {
-        const tmp = t1;
-        t1 = t2;
-        t2 = tmp;
-        n1y = 1;
-      }
-      if (t1 > tmin) {
-        tmin = t1;
-        nx = 0;
-        ny = n1y;
-        nz = 0;
-      }
-      tmax = Math.min(tmax, t2);
-      if (tmin > tmax) return false;
-    }
-
-    // Z slab
-    if (Math.abs(dz) < 1e-8) {
-      if (oz < minZ || oz > maxZ) return false;
-    } else {
-      const inv = 1 / dz;
-      let t1 = (minZ - oz) * inv;
-      let t2 = (maxZ - oz) * inv;
-      let n1z = -1;
-      if (t1 > t2) {
-        const tmp = t1;
-        t1 = t2;
-        t2 = tmp;
-        n1z = 1;
-      }
-      if (t1 > tmin) {
-        tmin = t1;
-        nx = 0;
-        ny = 0;
-        nz = n1z;
-      }
-      tmax = Math.min(tmax, t2);
-      if (tmin > tmax) return false;
-    }
-
-    if (tmin < 0 || tmin > maxDist) return false;
-
-    // If ray started inside the expanded slab (tmin === 0), derive normal from nearest face or opposite ray dir
-    if (nx === 0 && ny === 0 && nz === 0) {
-      const dMinX = Math.abs(ox - minX);
-      const dMaxX = Math.abs(maxX - ox);
-      const dMinY = Math.abs(oy - minY);
-      const dMaxY = Math.abs(maxY - oy);
-      const dMinZ = Math.abs(oz - minZ);
-      const dMaxZ = Math.abs(maxZ - oz);
-      const minD = Math.min(dMinX, dMaxX, dMinY, dMaxY, dMinZ, dMaxZ);
-      if (minD === dMinX) nx = -1;
-      else if (minD === dMaxX) nx = 1;
-      else if (minD === dMinY) ny = -1;
-      else if (minD === dMaxY) ny = 1;
-      else if (minD === dMinZ) nz = -1;
-      else nz = 1;
-    }
-
+    if (!hit) return false;
     out.hit = true;
-    out.distance = tmin;
-    out.pointX = ox + dx * tmin;
-    out.pointY = oy + dy * tmin;
-    out.pointZ = oz + dz * tmin;
-    out.normalX = nx;
-    out.normalY = ny;
-    out.normalZ = nz;
+    out.pointX = ox + dx * out.distance;
+    out.pointY = oy + dy * out.distance;
+    out.pointZ = oz + dz * out.distance;
+    out.collider = b;
     return true;
   }
 
@@ -720,18 +620,7 @@ export class CollisionSystem {
     getTerrainHeightAt?: (x: number, z: number) => number
   ): boolean {
     return this.vaultParkourSolver.probeVaultObstacle(
-      {
-        testCircleBox2D: (px, pz, pr, pb, po) => this.testCircleBox2D(px, pz, pr, pb, po),
-        intersectRayBox: (ox, oy, oz, dx, dy, dz, md, b, pad, po) =>
-          this.intersectRayBox(ox, oy, oz, dx, dy, dz, md, b, pad, po),
-        hasVerticalCapsuleClearanceFast: (sh, px, fy, pz, pr, h, lm) =>
-          this.hasVerticalCapsuleClearanceFast(sh, px, fy, pz, pr, h, lm),
-        sweptCast: (sh, sx, sy, sz, dx, dy, dz, md, pr, lm, po, ic, sl, gt) =>
-          this.sweptCast(sh, sx, sy, sz, dx, dy, dz, md, pr, lm, po, ic, sl, gt),
-        incrementRaycasts: () => {
-          this.raycastsThisFrame++;
-        },
-      },
+      this.vaultSolverContext,
       spatialHash,
       x,
       feetY,

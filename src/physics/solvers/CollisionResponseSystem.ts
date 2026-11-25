@@ -6,10 +6,15 @@ import {
   OrientedSlopeRegion,
   resolveOrientedSlopeHorizontalBlock,
 } from '@/src/physics/OrientedSlope';
-import { SpatialAABB, SpatialHash } from '@/src/physics/SpatialHash';
+import { SpatialAABB, SpatialHash, type CollisionTag } from '@/src/physics/SpatialHash';
 import { CircleBoxContact2D, CollisionSystem } from './CollisionSystem';
 import { PhysicsDebugSystem } from '@/src/physics/debug/PhysicsDebugSystem';
-import { CharacterMoveResult, VehicleMoveResult } from '@/src/physics/contracts/PhysicsTypes';
+import {
+  BlockedMovementVector,
+  CharacterMoveResult,
+  PhysicsContactPoint,
+  VehicleMoveResult,
+} from '@/src/physics/contracts/PhysicsTypes';
 import { VehicleCollisionSolver } from './VehicleCollisionSolver';
 
 /**
@@ -51,6 +56,33 @@ export class CollisionResponseSystem {
     penetration: 0,
     reason: 'exterior_side',
   };
+  private readonly contactRecordScratch: Omit<PhysicsContactPoint, 'id' | 'timestampSec'> = {
+    entityId: '',
+    colliderId: '',
+    colliderTag: 'world',
+    pointX: 0,
+    pointY: 0,
+    pointZ: 0,
+    normalX: 0,
+    normalY: 1,
+    normalZ: 0,
+    penetrationDepth: 0,
+    impactSpeed: 0,
+  };
+  private readonly blockedMoveScratch: Omit<BlockedMovementVector, 'timestampSec'> = {
+    entityId: '',
+    originX: 0,
+    originY: 0,
+    originZ: 0,
+    desiredDx: 0,
+    desiredDz: 0,
+    resolvedDx: 0,
+    resolvedDz: 0,
+    blockerId: '',
+    normalX: 0,
+    normalY: 0,
+    normalZ: 0,
+  };
 
   constructor(
     private readonly collisionSystem: CollisionSystem,
@@ -61,6 +93,64 @@ export class CollisionResponseSystem {
 
   private readonly vehicleSolver: VehicleCollisionSolver;
   private readonly _terrainNormalScratch = { nx: 0, ny: 1, nz: 0, slopeDeg: 0 };
+
+  private recordContact(
+    entityId: string,
+    colliderId: string,
+    colliderTag: CollisionTag | 'world',
+    pointX: number,
+    pointY: number,
+    pointZ: number,
+    normalX: number,
+    normalY: number,
+    normalZ: number,
+    penetrationDepth: number,
+    impactSpeed: number
+  ): void {
+    const c = this.contactRecordScratch;
+    c.entityId = entityId;
+    c.colliderId = colliderId;
+    c.colliderTag = colliderTag;
+    c.pointX = pointX;
+    c.pointY = pointY;
+    c.pointZ = pointZ;
+    c.normalX = normalX;
+    c.normalY = normalY;
+    c.normalZ = normalZ;
+    c.penetrationDepth = penetrationDepth;
+    c.impactSpeed = impactSpeed;
+    this.debugSystem.recordContact(c);
+  }
+
+  private recordBlockedMovement(
+    entityId: string,
+    originX: number,
+    originY: number,
+    originZ: number,
+    desiredDx: number,
+    desiredDz: number,
+    resolvedDx: number,
+    resolvedDz: number,
+    blockerId: string,
+    normalX: number,
+    normalY: number,
+    normalZ: number
+  ): void {
+    const v = this.blockedMoveScratch;
+    v.entityId = entityId;
+    v.originX = originX;
+    v.originY = originY;
+    v.originZ = originZ;
+    v.desiredDx = desiredDx;
+    v.desiredDz = desiredDz;
+    v.resolvedDx = resolvedDx;
+    v.resolvedDz = resolvedDz;
+    v.blockerId = blockerId;
+    v.normalX = normalX;
+    v.normalY = normalY;
+    v.normalZ = normalZ;
+    this.debugSystem.recordBlockedMovement(v);
+  }
 
   /**
    * Computes terrain heightfield upward unit normal via central finite differences.
@@ -218,19 +308,19 @@ export class CollisionResponseSystem {
           if (vel.y > 0) vel.y = 0;
           res.hitCeiling = true;
           res.lastBlockerId = s.id;
-          this.debugSystem.recordContact({
+          this.recordContact(
             entityId,
-            colliderId: s.id,
-            colliderTag: 'stair_ramp',
-            pointX: pos.x,
-            pointY: ceilingY,
-            pointZ: pos.z,
-            normalX: -this.slopeEvalScratch.normalX,
-            normalY: -this.slopeEvalScratch.normalY,
-            normalZ: -this.slopeEvalScratch.normalZ,
-            penetrationDepth: Math.max(0.01, pen),
-            impactSpeed: Math.abs(vel.y),
-          });
+            s.id,
+            'stair_ramp',
+            pos.x,
+            ceilingY,
+            pos.z,
+            -this.slopeEvalScratch.normalX,
+            -this.slopeEvalScratch.normalY,
+            -this.slopeEvalScratch.normalZ,
+            Math.max(0.01, pen),
+            Math.abs(vel.y)
+          );
         }
       }
     }
@@ -275,19 +365,19 @@ export class CollisionResponseSystem {
           anyCorrectionThisPass = true;
 
           if (iter === 0) {
-            this.debugSystem.recordContact({
+            this.recordContact(
               entityId,
-              colliderId: res.lastBlockerId,
-              colliderTag: 'stair_ramp',
-              pointX: pos.x - nx * radius,
-              pointY: pos.y + height * 0.5,
-              pointZ: pos.z - nz * radius,
-              normalX: nx,
-              normalY: 0,
-              normalZ: nz,
-              penetrationDepth: this.slopeBlockScratch.penetration,
-              impactSpeed: Math.abs(vn),
-            });
+              res.lastBlockerId,
+              'stair_ramp',
+              pos.x - nx * radius,
+              pos.y + height * 0.5,
+              pos.z - nz * radius,
+              nx,
+              0,
+              nz,
+              this.slopeBlockScratch.penetration,
+              Math.abs(vn)
+            );
           }
         }
       }
@@ -334,19 +424,19 @@ export class CollisionResponseSystem {
             res.wallNormalX = 0;
             res.wallNormalY = -1;
             res.wallNormalZ = 0;
-            this.debugSystem.recordContact({
+            this.recordContact(
               entityId,
-              colliderId: box.id,
-              colliderTag: box.tag ?? 'world',
-              pointX: pos.x,
-              pointY: box.minY,
-              pointZ: pos.z,
-              normalX: 0,
-              normalY: -1,
-              normalZ: 0,
-              penetrationDepth: headY - box.minY,
-              impactSpeed: Math.abs(vel.y),
-            });
+              box.id,
+              box.tag ?? 'world',
+              pos.x,
+              box.minY,
+              pos.z,
+              0,
+              -1,
+              0,
+              headY - box.minY,
+              Math.abs(vel.y)
+            );
             continue;
           }
         }
@@ -437,19 +527,19 @@ export class CollisionResponseSystem {
           anyCorrectionThisPass = true;
 
           if (iter === 0) {
-            this.debugSystem.recordContact({
+            this.recordContact(
               entityId,
-              colliderId: box.id,
-              colliderTag: box.tag ?? 'world',
-              pointX: this.contact2D.contactX,
-              pointY: pos.y + height * 0.5,
-              pointZ: this.contact2D.contactZ,
-              normalX: nx,
-              normalY: 0,
-              normalZ: nz,
-              penetrationDepth: pen,
-              impactSpeed: Math.abs(vn),
-            });
+              box.id,
+              box.tag ?? 'world',
+              this.contact2D.contactX,
+              pos.y + height * 0.5,
+              this.contact2D.contactZ,
+              nx,
+              0,
+              nz,
+              pen,
+              Math.abs(vn)
+            );
           }
         }
       }
@@ -458,20 +548,20 @@ export class CollisionResponseSystem {
     }
 
     if (res.hitWall && res.lastBlockerId) {
-      this.debugSystem.recordBlockedMovement({
+      this.recordBlockedMovement(
         entityId,
-        originX: startX,
-        originY: pos.y,
-        originZ: startZ,
-        desiredDx: vel.x * (1 / 60),
-        desiredDz: vel.z * (1 / 60),
-        resolvedDx: pos.x - startX,
-        resolvedDz: pos.z - startZ,
-        blockerId: res.lastBlockerId,
-        normalX: res.wallNormalX,
-        normalY: 0,
-        normalZ: res.wallNormalZ,
-      });
+        startX,
+        pos.y,
+        startZ,
+        vel.x * (1 / 60),
+        vel.z * (1 / 60),
+        pos.x - startX,
+        pos.z - startZ,
+        res.lastBlockerId,
+        res.wallNormalX,
+        0,
+        res.wallNormalZ
+      );
     }
 
     // 2.5 Generalized OrientedSlopeRegion underside ceiling clamping (only when tall enough to stand/jump underneath;
@@ -491,19 +581,19 @@ export class CollisionResponseSystem {
           if (vel.y > 0) vel.y = 0;
           res.hitCeiling = true;
           res.lastBlockerId = s.id;
-          this.debugSystem.recordContact({
+          this.recordContact(
             entityId,
-            colliderId: s.id,
-            colliderTag: 'stair_ramp',
-            pointX: pos.x,
-            pointY: ceilingY,
-            pointZ: pos.z,
-            normalX: -this.slopeEvalScratch.normalX,
-            normalY: -this.slopeEvalScratch.normalY,
-            normalZ: -this.slopeEvalScratch.normalZ,
-            penetrationDepth: Math.max(0.01, pen),
-            impactSpeed: Math.abs(vel.y),
-          });
+            s.id,
+            'stair_ramp',
+            pos.x,
+            ceilingY,
+            pos.z,
+            -this.slopeEvalScratch.normalX,
+            -this.slopeEvalScratch.normalY,
+            -this.slopeEvalScratch.normalZ,
+            Math.max(0.01, pen),
+            Math.abs(vel.y)
+          );
         }
       }
     }

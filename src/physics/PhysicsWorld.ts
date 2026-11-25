@@ -57,9 +57,9 @@ export class PhysicsWorld implements IColliderRegistry {
   public static readonly DEFAULT_WORLD_BOUND = 106;
 
   public readonly spatialHash = new SpatialHash(8);
-  public readonly collisionSystem = new CollisionSystem();
-  public readonly debugSystem = new PhysicsDebugSystem();
-  public readonly responseSystem: CollisionResponseSystem;
+  private readonly collisionSystem = new CollisionSystem();
+  private readonly debugSystem = new PhysicsDebugSystem();
+  private readonly responseSystem: CollisionResponseSystem;
 
   private slopes: OrientedSlopeRegion[] = [];
   private readonly slopeCellSize = 8;
@@ -402,6 +402,21 @@ export class PhysicsWorld implements IColliderRegistry {
   private readonly getTerrainOnlyHeightAt = (x: number, z: number): number => {
     return this.terrainHeightFn(x, z);
   };
+
+  setDetailedRecordingEnabled(enabled: boolean): void {
+    this.debugSystem.setDetailedRecordingEnabled(enabled);
+  }
+
+  recordTunnelingPrevented(
+    projectileId: string,
+    x: number,
+    y: number,
+    z: number,
+    speed: number,
+    blockerId: string
+  ): void {
+    this.debugSystem.recordTunnelingPrevented(projectileId, x, y, z, speed, blockerId);
+  }
 
   /**
    * Resolves a character capsule (Player or Enemy) with iterative collide-and-slide,

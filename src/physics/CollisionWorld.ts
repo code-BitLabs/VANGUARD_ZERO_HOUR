@@ -47,8 +47,43 @@ export type SlopeRegion = OrientedSlopeRegion;
  * Preserves full compatibility with all gameplay systems while routing every movement,
  * capsule, vehicle, ceiling, and swept-ray query through PhysicsWorld.
  */
+export interface VehicleMovementResolution {
+  newYaw: number;
+  newSpeed: number;
+  hitObstacle: boolean;
+  impactSpeed: number;
+  hullDamageApplied: number;
+  lastBlockerId: string | null;
+  blockerCollider: SpatialAABB | null;
+  clampedBoundary: boolean;
+  result: VehicleMoveResult;
+}
+
 export class CollisionWorld implements IColliderRegistry {
   private readonly _physicsWorld = new PhysicsWorld();
+  private readonly _vehicleResolutionScratch: VehicleMovementResolution = {
+    newYaw: 0,
+    newSpeed: 0,
+    hitObstacle: false,
+    impactSpeed: 0,
+    hullDamageApplied: 0,
+    lastBlockerId: null,
+    blockerCollider: null,
+    clampedBoundary: false,
+    result: {
+      collidedBuilding: false,
+      collidedBarrier: false,
+      collidedVehicleId: null,
+      clampedWorldBounds: false,
+      impactSpeed: 0,
+      hullDamageApplied: 0,
+      normalX: 0,
+      normalY: 0,
+      normalZ: 0,
+      blockerId: null,
+      blockerCollider: null,
+    },
+  };
   private readonly _vehicleMoveFacadeScratch: SpatialAABB = {
     id: '',
     minX: 0,
@@ -115,7 +150,7 @@ export class CollisionWorld implements IColliderRegistry {
   }
 
   setDetailedRecordingEnabled(enabled: boolean): void {
-    this._physicsWorld.debugSystem.setDetailedRecordingEnabled(enabled);
+    this._physicsWorld.setDetailedRecordingEnabled(enabled);
   }
 
   recordTunnelingPrevented(
@@ -126,38 +161,31 @@ export class CollisionWorld implements IColliderRegistry {
     speed: number,
     blockerId: string
   ): void {
-    this._physicsWorld.debugSystem.recordTunnelingPrevented(
-      projectileId,
-      x,
-      y,
-      z,
-      speed,
-      blockerId
-    );
+    this._physicsWorld.recordTunnelingPrevented(projectileId, x, y, z, speed, blockerId);
   }
 
   addStaticBox(box: SpatialAABB): void {
-    this.physicsWorld.addStaticCollider(box);
+    this._physicsWorld.addStaticCollider(box);
   }
 
   getStaticBoxes(): SpatialAABB[] {
-    return this.spatialHash.getAllBoxes();
+    return this._physicsWorld.spatialHash.getAllBoxes();
   }
 
   addSlope(slope: SlopeRegion): void {
-    this.physicsWorld.addSlope(slope);
+    this._physicsWorld.addSlope(slope);
   }
 
   getSlopes(): readonly OrientedSlopeRegion[] {
-    return this.physicsWorld.getSlopes();
+    return this._physicsWorld.getSlopes();
   }
 
   addLadder(ladder: LadderVolume): void {
-    this.physicsWorld.addLadder(ladder);
+    this._physicsWorld.addLadder(ladder);
   }
 
   getLadders(): readonly LadderVolume[] {
-    return this.physicsWorld.getLadders();
+    return this._physicsWorld.getLadders();
   }
 
   findMountableLadder(
@@ -168,23 +196,23 @@ export class CollisionWorld implements IColliderRegistry {
     lookZ: number,
     maxDist = 1.25
   ): LadderMountCandidate | null {
-    return this.physicsWorld.findMountableLadder(x, feetY, z, lookX, lookZ, maxDist);
+    return this._physicsWorld.findMountableLadder(x, feetY, z, lookX, lookZ, maxDist);
   }
 
   setTerrainHeightFn(fn: (x: number, z: number) => number): void {
-    this.physicsWorld.setTerrainHeightFn(fn);
+    this._physicsWorld.setTerrainHeightFn(fn);
   }
 
   getTerrainHeightOnly = (x: number, z: number): number => {
-    return this.physicsWorld.getTerrainHeightOnly(x, z);
+    return this._physicsWorld.getTerrainHeightOnly(x, z);
   };
 
   getGroundHeightAt = (x: number, z: number, referenceFeetY?: number): number => {
-    return this.physicsWorld.getGroundHeightAt(x, z, referenceFeetY);
+    return this._physicsWorld.getGroundHeightAt(x, z, referenceFeetY);
   };
 
   getVehicleSupportHeightAt = (x: number, refY: number, z: number): number => {
-    return this.physicsWorld.getVehicleSupportHeightAt(x, refY, z);
+    return this._physicsWorld.getVehicleSupportHeightAt(x, refY, z);
   };
 
   getSupportHeightAt(
@@ -195,11 +223,11 @@ export class CollisionWorld implements IColliderRegistry {
     stepHeight = 0.55,
     maxSlopeDeg = 45
   ): number {
-    return this.physicsWorld.getSupportHeightAt(x, feetY, z, capsuleHeight, stepHeight, maxSlopeDeg);
+    return this._physicsWorld.getSupportHeightAt(x, feetY, z, capsuleHeight, stepHeight, maxSlopeDeg);
   }
 
   getMaxObstacleHeightInArea(x: number, z: number, radius: number): number {
-    return this.physicsWorld.getMaxObstacleHeightInArea(x, z, radius);
+    return this._physicsWorld.getMaxObstacleHeightInArea(x, z, radius);
   }
 
   /**
@@ -217,7 +245,7 @@ export class CollisionWorld implements IColliderRegistry {
     outResult?: CharacterMoveResult,
     maxSlopeDeg = 45
   ): boolean {
-    return this.physicsWorld.resolveCharacterCapsule(
+    return this._physicsWorld.resolveCharacterCapsule(
       entityId,
       pos,
       vel,
@@ -277,7 +305,7 @@ export class CollisionWorld implements IColliderRegistry {
     out.penetrationCorrected = 0;
     out.activeContacts = 0;
     out.maxPenetrationDepth = 0;
-    this.physicsWorld.resolveCharacterCapsule(
+    this._physicsWorld.resolveCharacterCapsule(
       entityId,
       pos,
       vel,
@@ -305,7 +333,7 @@ export class CollisionWorld implements IColliderRegistry {
     entityId = 'player',
     layerMask: number = PHYSICS_MASKS.CHARACTER_SOLID
   ): boolean {
-    return this.physicsWorld.canStandUp(entityId, pos, radius, targetHeight, layerMask);
+    return this._physicsWorld.canStandUp(entityId, pos, radius, targetHeight, layerMask);
   }
 
   /**
@@ -322,7 +350,7 @@ export class CollisionWorld implements IColliderRegistry {
     maxReach = VAULT_MAX_PROBE_DISTANCE,
     layerMask = VAULT_PROBE_LAYER_MASK
   ): boolean {
-    return this.physicsWorld.probeVaultObstacle(
+    return this._physicsWorld.probeVaultObstacle(
       pos,
       dirX,
       dirZ,
@@ -346,17 +374,7 @@ export class CollisionWorld implements IColliderRegistry {
     dt: number,
     vehicleId: string,
     selfColliderOrId: SpatialAABB | string
-  ): {
-    newYaw: number;
-    newSpeed: number;
-    hitObstacle: boolean;
-    impactSpeed: number;
-    hullDamageApplied: number;
-    lastBlockerId: string | null;
-    blockerCollider: SpatialAABB | null;
-    clampedBoundary: boolean;
-    result: VehicleMoveResult;
-  } {
+  ): VehicleMovementResolution {
     let selfCol: SpatialAABB;
     if (typeof selfColliderOrId === 'string') {
       selfCol = this._vehicleMoveFacadeScratch;
@@ -371,7 +389,7 @@ export class CollisionWorld implements IColliderRegistry {
     } else {
       selfCol = selfColliderOrId;
     }
-    const res = this.physicsWorld.resolveVehicleMovement(
+    const res = this._physicsWorld.resolveVehicleMovement(
       vehicleId,
       pos,
       yaw,
@@ -383,19 +401,17 @@ export class CollisionWorld implements IColliderRegistry {
       selfCol
     );
     const r = res.result;
-    const hitObstacle =
-      r.collidedBuilding || r.collidedBarrier || r.collidedVehicleId !== null;
-    return {
-      newYaw: res.newYaw,
-      newSpeed: res.newSpeed,
-      hitObstacle,
-      impactSpeed: r.impactSpeed,
-      hullDamageApplied: r.hullDamageApplied,
-      lastBlockerId: r.blockerId,
-      blockerCollider: r.blockerCollider,
-      clampedBoundary: r.clampedWorldBounds,
-      result: r,
-    };
+    const out = this._vehicleResolutionScratch;
+    out.newYaw = res.newYaw;
+    out.newSpeed = res.newSpeed;
+    out.hitObstacle = r.collidedBuilding || r.collidedBarrier || r.collidedVehicleId !== null;
+    out.impactSpeed = r.impactSpeed;
+    out.hullDamageApplied = r.hullDamageApplied;
+    out.lastBlockerId = r.blockerId;
+    out.blockerCollider = r.blockerCollider;
+    out.clampedBoundary = r.clampedWorldBounds;
+    out.result = r;
+    return out;
   }
 
   /**
@@ -414,7 +430,7 @@ export class CollisionWorld implements IColliderRegistry {
     outHit: RayHit,
     ignoreColliderId?: string | null
   ): boolean {
-    return this.physicsWorld.raycast(
+    return this._physicsWorld.raycast(
       ox,
       oy,
       oz,
@@ -444,7 +460,7 @@ export class CollisionWorld implements IColliderRegistry {
     outHit: RayHit,
     ignoreColliderId?: string | null
   ): boolean {
-    return this.physicsWorld.sphereCast(
+    return this._physicsWorld.sphereCast(
       ox,
       oy,
       oz,
@@ -460,6 +476,6 @@ export class CollisionWorld implements IColliderRegistry {
   }
 
   clear(): void {
-    this.physicsWorld.clear();
+    this._physicsWorld.clear();
   }
 }
