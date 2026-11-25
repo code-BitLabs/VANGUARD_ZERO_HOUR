@@ -924,11 +924,9 @@ export class FriendlySquadManager implements IResettable {
 
       // Compute movement target (respecting active unreachable-anchor recovery hold)
       let goalX = directive.targetPosX;
-      let goalY = directive.targetPosY;
       let goalZ = directive.targetPosZ;
       if (op.recoveryHoldSec > 0) {
         goalX = op.recoveryAnchorX;
-        goalY = op.recoveryAnchorY;
         goalZ = op.recoveryAnchorZ;
       }
 

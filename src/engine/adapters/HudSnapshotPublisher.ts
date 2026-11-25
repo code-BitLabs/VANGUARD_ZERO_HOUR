@@ -17,7 +17,7 @@ import { progressionStore } from '@/src/stores/progressionStore';
 import { settingsStore } from '@/src/stores/settingsStore';
 import { uiStore } from '@/src/stores/uiStore';
 import { DestructionSystem } from '@/src/world/DestructionSystem';
-import { BuiltWorldData } from '@/src/world/MapBuilder';
+import type { BuiltWorldData } from '@/src/world/MapBuilderAsync';
 import { InputManager } from '@/src/engine/input/InputManager';
 
 export interface HudPublishContext {

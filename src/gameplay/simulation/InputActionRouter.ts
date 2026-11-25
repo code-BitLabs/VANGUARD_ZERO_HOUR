@@ -1,7 +1,6 @@
 import type { InputQueryPort } from '@/src/gameplay/contracts/GameplayPorts';
 import type {
   PlayerInputFrame,
-  VehicleControlInput,
 } from '@/src/gameplay/contracts/SimulationContracts';
 import type { ExtendedInputAction } from '@/src/schemas/settings.schema';
 import { ACTION_BITS } from '@/src/gameplay/simulation/InputCommandLog';

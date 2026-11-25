@@ -227,7 +227,6 @@ export function resolveOrientedSlopeHorizontalBlock(
   const t = Math.max(0, Math.min(1, (cu + slope.halfLength) / fullLen));
   const topY = slope.startY + t * (slope.endY - slope.startY);
   const bottomY = topY - slope.thickness;
-  const headY = feetY + height;
   const railExtra = slope.hasSideRails ? 0.92 : 0.0;
 
   // 1. If capsule is cleanly above the slope deck + rails, no horizontal block

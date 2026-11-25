@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { CollisionWorld } from '@/src/physics/CollisionWorld';
-import { COLLISION_LAYER, SpatialAABB } from '@/src/physics/SpatialHash';
+import { COLLISION_LAYER } from '@/src/physics/SpatialHash';
 
 export type CargoLiftState =
   | 'idle'

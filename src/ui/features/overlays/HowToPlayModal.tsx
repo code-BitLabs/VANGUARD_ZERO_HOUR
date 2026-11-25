@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { ArrowLeft, BookOpen, Crosshair, Hand, ShieldAlert, Smartphone } from 'lucide-react';
+import { useState } from 'react';
+import { ArrowLeft, BookOpen, Crosshair, Hand, ShieldAlert } from 'lucide-react';
 import { TIER3_MECHANIC_CARDS } from '@/src/gameplay/interactables/TacticalGuidanceSystem';
 import { useViewportMode } from '@/src/ui/app/useViewportMode';
 import { Button } from '@/src/ui/primitives/Button';

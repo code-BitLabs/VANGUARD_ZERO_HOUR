@@ -86,7 +86,6 @@ export class MusicPlayerController {
   private isLoading = false;
 
   private currentTimeSec = 0;
-  private activeBufferTrackId: string | null = null;
   private activeBuffer: AudioBuffer | null = null;
   private readonly bufferLruCache = new Map<string, AudioBuffer>();
   private readonly maxCachedTracks = 2;
@@ -289,7 +288,6 @@ export class MusicPlayerController {
       this.bufferLruCache.delete(track.id);
       this.bufferLruCache.set(track.id, cached);
       if (this.playbackEpoch === epoch) {
-        this.activeBufferTrackId = track.id;
         this.activeBuffer = cached;
       }
       return cached;
@@ -323,7 +321,6 @@ export class MusicPlayerController {
         }
       }
       if (this.playbackEpoch === epoch) {
-        this.activeBufferTrackId = track.id;
         this.activeBuffer = buf;
       }
       return buf;
@@ -758,7 +755,6 @@ export class MusicPlayerController {
     this.outputNode = null;
     this.ctx = null;
     this.activeBuffer = null;
-    this.activeBufferTrackId = null;
     this.bufferLruCache.clear();
     this.listeners.clear();
   }

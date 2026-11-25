@@ -1,4 +1,3 @@
-import React from 'react';
 import { WeaponId } from '@/src/schemas/weapon.schema';
 
 export function WeaponSilhouette({

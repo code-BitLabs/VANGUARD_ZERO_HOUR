@@ -4,8 +4,6 @@ import { ResourceManager } from '@/src/core/ResourceManager';
 import type { IResettable } from '@/src/core/contracts/IResettable';
 import { CollisionWorld } from '@/src/physics/CollisionWorld';
 import { DestructionSystem } from '@/src/world/DestructionSystem';
-import { Difficulty } from '@/src/schemas/common.schema';
-import { DeploymentMode } from '@/src/schemas/campaign.schema';
 import { WeaponId } from '@/src/schemas/weapon.schema';
 import { AirCombatManager } from '@/src/gameplay/vehicles/AirCombatManager';
 import { BallisticSolver } from '@/src/gameplay/combat/BallisticSolver';

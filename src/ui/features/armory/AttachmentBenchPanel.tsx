@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Check, Lock, Palette, Wrench } from 'lucide-react';
 import {
   getAttachmentsForWeaponCategory,

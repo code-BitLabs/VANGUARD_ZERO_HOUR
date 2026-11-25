@@ -1,8 +1,6 @@
 import { z } from 'zod';
-import {
-  DifficultySchema,
+import type {
   Difficulty,
-  GradeSchema,
   MissionGrade,
   ReplayModifierId,
 } from './common.schema';

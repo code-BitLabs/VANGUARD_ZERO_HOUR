@@ -10,7 +10,6 @@ import { CargoLiftManager } from '@/src/gameplay/interactables/CargoLiftManager'
 import { CombatEngagementCoordinator } from '@/src/gameplay/combat/CombatEngagementCoordinator';
 import { CombatTelemetryRecorder } from '@/src/gameplay/combat/CombatTelemetryRecorder';
 import { EnemyManager } from '@/src/gameplay/ai/EnemyManager';
-import { PlayerController } from '@/src/gameplay/player/PlayerController';
 import { ProjectileManager } from '@/src/gameplay/combat/ProjectileManager';
 import {
   AGENT_PROFILE_ALL_INFANTRY_MASK,

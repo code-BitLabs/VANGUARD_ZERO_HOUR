@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { WeaponId } from '@/src/schemas/weapon.schema';
 
 export type HandGripPoseId =
   | 'pistol_grip_trigger'

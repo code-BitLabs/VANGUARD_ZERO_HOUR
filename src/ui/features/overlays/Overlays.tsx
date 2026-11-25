@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { Award, BookOpen, GitBranch, Maximize2, Minimize2, MonitorCheck, Play, RotateCcw, Settings, Users, XCircle } from 'lucide-react';
 import { TACTICAL_CHALLENGES } from '@/src/data/challenges';
 import { ACHIEVEMENT_DEFINITIONS, getRankForXp } from '@/src/data/ranks';

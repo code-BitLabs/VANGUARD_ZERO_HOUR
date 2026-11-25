@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import { useMemo } from 'react';
 import {
   AlertOctagon,
   AlertTriangle,
@@ -108,9 +108,6 @@ export function StepReviewDeploy({
   const activeFormation = FORMATION_TACTICAL_PROFILES.find(
     (f) => f.id === (loadout.initialFormation ?? 'WEDGE')
   );
-
-  const countMods = (weaponId: string) =>
-    Object.values(save.weaponAttachments?.[weaponId] ?? {}).filter(Boolean).length;
 
   return (
     <div

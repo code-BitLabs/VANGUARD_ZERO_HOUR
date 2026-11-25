@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useTransition } from 'react';
+import { useMemo, useState, useTransition } from 'react';
 import {
   ArrowLeft,
   ArrowRight,

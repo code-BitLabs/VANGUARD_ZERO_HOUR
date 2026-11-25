@@ -10,7 +10,6 @@ import {
   Monitor,
   Play,
   RotateCcw,
-  Sliders,
   Undo2,
 } from 'lucide-react';
 import { isEnvDevModeAllowed } from '@/src/data/devMode';
@@ -1073,7 +1072,13 @@ export function SettingsPanel({
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     {onResumeAndTest && (
-                      <Button variant="primary" size="sm" className="min-h-[40px]" onClick={onResumeAndTest}>
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        data-testid="test-controls-in-mission"
+                        className="min-h-[40px]"
+                        onClick={onResumeAndTest}
+                      >
                         <Play className="w-3.5 h-3.5 fill-current" /> Resume &amp; Test
                       </Button>
                     )}

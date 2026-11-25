@@ -1,6 +1,3 @@
-import * as THREE from 'three';
-import { QualityTier } from '@/src/schemas/common.schema';
-
 export type RendererBackendOption = 'auto' | 'webgpu' | 'webgl2';
 
 export type EvaluatedBackendId =

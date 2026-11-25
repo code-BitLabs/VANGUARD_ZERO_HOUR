@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import { useEffect } from 'react';
 import { ShieldAlert } from 'lucide-react';
 import { uiStore, useUIStore } from '@/src/stores/uiStore';
 

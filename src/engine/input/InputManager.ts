@@ -1,7 +1,6 @@
 import { ResourceManager } from '@/src/core/ResourceManager';
 import type { InputQueryPort } from '@/src/gameplay/contracts/GameplayPorts';
 import {
-  ControlBindings,
   ExtendedInputAction,
   InputAction,
   InputSettings,

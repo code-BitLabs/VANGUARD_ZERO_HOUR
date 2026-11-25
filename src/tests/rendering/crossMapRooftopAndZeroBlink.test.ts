@@ -183,7 +183,6 @@ describe('Cross-Map Rooftop Standardization, Prop Clearance & Zero-Blink Combat 
   it('locks canvas size, DPR, and shadow allocations during live combat adaptation (zero blinks & zero GPU stalls)', () => {
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(75, 16 / 9, 0.1, 560);
-    const vmCamera = new THREE.PerspectiveCamera(75, 16 / 9, 0.05, 20);
     const setSize = vi.fn();
     const setPixelRatio = vi.fn();
     const composerSetSize = vi.fn();

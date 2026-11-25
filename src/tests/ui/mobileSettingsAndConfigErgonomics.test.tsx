@@ -1,9 +1,7 @@
-import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { settingsStore } from '@/src/stores/settingsStore';
 import { progressionStore } from '@/src/stores/progressionStore';
-import { uiStore } from '@/src/stores/uiStore';
 import { WEAPON_BY_ID } from '@/src/data/weapons';
 import { useViewportMode } from '@/src/ui/app/useViewportMode';
 import { AttachmentBenchPanel } from '@/src/ui/features/armory/AttachmentBenchPanel';
@@ -26,13 +24,6 @@ function setMockViewport(width: number, height: number, coarse = true) {
   act(() => {
     window.dispatchEvent(new Event('resize'));
   });
-}
-
-function activateRadixTab(tab: HTMLElement) {
-  fireEvent.pointerDown(tab, { button: 0, ctrlKey: false });
-  fireEvent.mouseDown(tab, { button: 0, ctrlKey: false });
-  fireEvent.focus(tab);
-  fireEvent.click(tab);
 }
 
 describe('Mobile Settings, Controls Guide & HUD Editor Ergonomics', () => {
@@ -107,7 +98,7 @@ describe('Mobile Settings, Controls Guide & HUD Editor Ergonomics', () => {
   it('1:1 HUD Editor passes safe-area insets, supports size nudge buttons, and shows portrait warning when rotated', () => {
     setMockViewport(844, 390, true);
     const onClose = vi.fn();
-    const { rerender } = render(<MobileHudEditorModal onClose={onClose} />);
+    render(<MobileHudEditorModal onClose={onClose} />);
 
     // Editor handles rendered
     expect(screen.getByTestId('editor-handle-fire_right')).toBeTruthy();

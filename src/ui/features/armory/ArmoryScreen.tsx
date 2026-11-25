@@ -1,4 +1,4 @@
-import React, { useState, useTransition } from 'react';
+import { useState, useTransition } from 'react';
 import { ArrowUpCircle, Play } from 'lucide-react';
 import { WEAPON_CATALOG } from '@/src/data/weapons';
 import { WeaponId, WeaponUpgradeKey } from '@/src/schemas/weapon.schema';

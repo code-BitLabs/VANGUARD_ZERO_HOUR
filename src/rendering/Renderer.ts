@@ -612,6 +612,10 @@ export class EngineRenderer {
     return this.verticalSliceReport;
   }
 
+  getRendererBackendPreference(): RendererBackendOption {
+    return this.backendPreference;
+  }
+
   getRenderingSliceReport(): RenderingVerticalSliceReport {
     return this.verticalSliceReport;
   }

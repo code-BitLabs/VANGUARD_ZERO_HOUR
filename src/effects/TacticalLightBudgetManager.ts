@@ -100,6 +100,10 @@ export class TacticalLightBudgetManager {
     this.enforceBudgetCaps();
   }
 
+  getQualityTier(): QualityTier {
+    return this.currentTier;
+  }
+
   getBudget(): TacticalLightTierBudget {
     return this.budget;
   }

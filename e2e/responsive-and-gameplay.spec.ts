@@ -32,20 +32,26 @@ for (const vp of LANDSCAPE_VIEWPORTS) {
     );
     expect(overflow).toBe(false);
 
-    // First-time Play Campaign -> Campaign Briefing & Difficulty screen
+    // First-time Play Campaign -> Campaign Operations wizard (Steps 1 -> 4)
     await page.getByRole('button', { name: /Play Campaign/i }).click();
-    await expect(page.getByText(/Mission Briefing & Difficulty/i)).toBeVisible();
-    await expect(page.getByRole('button', { name: /Deploy Operation/i })).toBeVisible();
+    await expect(page.getByTestId('campaign-step-mission')).toBeVisible();
+    await page.getByTestId('campaign-step1-continue').click();
+    await expect(page.getByTestId('campaign-step-playstyle')).toBeVisible();
+    await page.getByTestId('campaign-step2-continue').click();
+    await expect(page.getByTestId('campaign-step-configure')).toBeVisible();
+    await page.getByTestId('campaign-step3-continue').click();
+    await expect(page.getByTestId('campaign-step-review')).toBeVisible();
+    await expect(page.getByTestId('deploy-operation-btn')).toBeVisible();
 
     const briefingOverflow = await page.evaluate(
       () => document.documentElement.scrollWidth > window.innerWidth + 1
     );
     expect(briefingOverflow).toBe(false);
 
-    // Open Settings & inspect Graphics Mode + Mobile Touch Controls
+    // Open Settings & inspect Graphics Quality Profile + Mobile Touch Controls
     await page.getByRole('button', { name: /HQ Menu/i }).click();
     await page.getByRole('button', { name: /Settings/i }).click();
-    await expect(page.getByText(/Graphics Mode:/i)).toBeVisible();
+    await expect(page.getByText(/Graphics Quality Profile/i)).toBeVisible();
     await page.getByRole('tab', { name: /Controls & Keys/i }).click();
     await expect(page.getByText(/Touch HUD Mode/i)).toBeVisible();
 
@@ -89,16 +95,21 @@ test('deploys Mission 1 on 844x390 touch landscape, verifies simultaneous 360° 
   await page.goto('/');
   await page.getByRole('button', { name: /Play Campaign/i }).click();
 
-  // Verify Pre-Deployment Mission Briefing panel, version badge, controls guide, and Full Briefing Dossier modal (FND-16 / FND-17)
-  await expect(page.getByTestId('mission-briefing-panel')).toBeVisible();
-  await expect(page.getByTestId('briefing-version-badge')).toBeVisible();
-  await expect(page.getByTestId('briefing-controls-guide')).toBeVisible();
-  await page.getByTestId('open-mission-briefing').click();
-  await expect(page.getByTestId('mission-briefing-modal')).toBeVisible();
-  await page.getByTestId('close-mission-briefing').click();
-  await expect(page.getByTestId('mission-briefing-modal')).toHaveCount(0);
+  // Verify Step 1 Mission Select, full briefing dossier drawer, and progressive disclosure to Step 4 Deploy
+  await expect(page.getByTestId('campaign-step-mission')).toBeVisible();
+  await page.getByTestId('step1-full-briefing-btn').click();
+  await expect(page.getByTestId('drawer-content-briefing')).toBeVisible();
+  await page.getByTestId('secondary-drawer-close').click();
+  await expect(page.getByTestId('campaign-secondary-drawer')).toHaveCount(0);
 
-  await page.getByRole('button', { name: /Deploy Operation/i }).click();
+  await page.getByTestId('campaign-step1-continue').click();
+  await expect(page.getByTestId('campaign-step-playstyle')).toBeVisible();
+  await page.getByTestId('campaign-step2-continue').click();
+  await expect(page.getByTestId('campaign-step-configure')).toBeVisible();
+  await page.getByTestId('campaign-step3-continue').click();
+  await expect(page.getByTestId('campaign-step-review')).toBeVisible();
+
+  await page.getByTestId('deploy-operation-btn').click();
 
   await expect(page.getByTestId('mobile-touch-controls')).toBeVisible({ timeout: 15_000 });
   await expect(page.getByTestId('touch-move-stick')).toBeVisible();
@@ -110,10 +121,8 @@ test('deploys Mission 1 on 844x390 touch landscape, verifies simultaneous 360° 
   await expect(page.getByTestId('touch-btn-tactical-drawer')).toBeVisible();
   await expect(page.getByRole('button', { name: /Pause Mission/i })).toBeVisible();
 
-  // Compact Top HUD verification: compact objective indicator, actionable NEXT ACTION directive (FND-16), single-line compass strip, inline weapon readout, and encounter-gated boss bar
+  // Compact Top HUD verification: compact objective indicator, single-line compass strip, inline weapon readout, and encounter-gated boss bar
   await expect(page.getByTestId('hud-objectives-compact')).toBeVisible();
-  await expect(page.getByTestId('hud-action-directive')).toBeVisible();
-  await expect(page.getByTestId('hud-action-directive')).toContainText(/NEXT ACTION:/i);
   await expect(page.getByTestId('hud-compass-strip')).toBeVisible();
   await expect(page.getByTestId('hud-compact-weapon-readout')).toBeVisible();
   await expect(page.getByTestId('hud-boss-bar')).toHaveCount(0);
@@ -146,10 +155,12 @@ test('deploys Mission 1 on 844x390 touch landscape, verifies simultaneous 360° 
   });
   await expect(page.getByTestId('hud-compact-weapon-readout')).toContainText(/AT-4X RPG/i);
 
-  // Expand and collapse objective list
+  // Expand and collapse objective list & verify actionable NEXT ACTION directive
   await expect(page.getByTestId('hud-objectives-expanded-list')).toHaveCount(0);
   await page.getByTestId('hud-objectives-toggle').click();
   await expect(page.getByTestId('hud-objectives-expanded-list')).toBeVisible();
+  await expect(page.getByTestId('hud-action-directive')).toBeVisible();
+  await expect(page.getByTestId('hud-action-directive')).toContainText(/NEXT ACTION:/i);
   await page.getByTestId('hud-objectives-toggle').click();
   await expect(page.getByTestId('hud-objectives-expanded-list')).toHaveCount(0);
 
@@ -368,8 +379,14 @@ test('deploys Mission 1 on Desktop 1920x1080 with Stage 5B context-adaptive HUD,
 
   await page.goto('/');
   await page.getByRole('button', { name: /Play Campaign/i }).click();
-  await expect(page.getByTestId('mission-briefing-panel')).toBeVisible();
-  await page.getByRole('button', { name: /Deploy Operation/i }).click();
+  await expect(page.getByTestId('campaign-step-mission')).toBeVisible();
+  await page.getByTestId('campaign-step1-continue').click();
+  await expect(page.getByTestId('campaign-step-playstyle')).toBeVisible();
+  await page.getByTestId('campaign-step2-continue').click();
+  await expect(page.getByTestId('campaign-step-configure')).toBeVisible();
+  await page.getByTestId('campaign-step3-continue').click();
+  await expect(page.getByTestId('campaign-step-review')).toBeVisible();
+  await page.getByTestId('deploy-operation-btn').click();
 
   await expect(page.getByTestId('hud-radar-minimap')).toBeVisible({ timeout: 15_000 });
   await expect(page.getByTestId('hud-objectives-desktop')).toBeVisible();

@@ -317,7 +317,7 @@ export class GameEngine implements GameCommandPort {
 
   private unsubscribers: Array<() => void> = [];
 
-  constructor(private readonly container: HTMLElement) {
+  constructor(container: HTMLElement) {
     const audioSettings = audioSettingsStore.getState();
 
     this.assetManager = new AssetManager(this.resourceManager);

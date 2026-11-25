@@ -70,22 +70,6 @@ describe('Phase R1 Batch R1A Bugfix & Defect Repair Verification', () => {
 
   it('EC-02: MusicSynthWorkerClient dispose rejects pending jobs with AbortError instead of freezing main thread', async () => {
     const client = new MusicSynthWorkerClient();
-    const track = {
-      id: 'test_track',
-      title: 'Test',
-      mood: 'recon' as const,
-      moodLabel: 'Recon',
-      bpm: 120,
-      durationSec: 10,
-      energy: 0.5,
-      bass: 0.5,
-      synth: 0.5,
-      drums: 0.5,
-      tags: [],
-    };
-
-    // Start synthesis promise (in node/test environment, ensureWorker returns null so it resolves or with fake worker rejects)
-    // We can call dispose directly and verify clean teardown
     client.dispose();
     expect(client).toBeDefined();
   });
@@ -301,6 +285,7 @@ describe('Phase R1 Batch R1A Bugfix & Defect Repair Verification', () => {
 
     // Prototype pollution stripped
     expect((Object.prototype as any).isAdmin).toBeUndefined();
+    expect(recoveredFromCorruption).toBe(false);
 
     // Valid mission m1 preserved!
     expect(save.missionRecords['m1']).toBeDefined();

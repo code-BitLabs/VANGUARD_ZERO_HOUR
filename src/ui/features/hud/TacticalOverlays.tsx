@@ -1,4 +1,3 @@
-import React from 'react';
 import { X } from 'lucide-react';
 import type { HudSnapshot } from '@/src/schemas/events.schema';
 import type { gameSessionStore } from '@/src/stores/gameSessionStore';

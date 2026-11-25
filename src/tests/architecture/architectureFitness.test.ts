@@ -45,6 +45,8 @@ function resolveImport(srcAbs: string, spec: string, fileSet: Set<string>): stri
 
 const IMPORT_EXPORT_RE =
   /(?:^|\n)\s*(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?['"]([^'"]+)['"]/g;
+const DYNAMIC_IMPORT_RE = /\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g;
+const WORKER_IMPORT_RE = /new\s+Worker\s*\(\s*new\s+URL\s*\(\s*['"]([^'"]+)['"]/g;
 
 function extractModuleSpecifiers(absPath: string): string[] {
   const raw = fs.readFileSync(absPath, 'utf8');
@@ -52,6 +54,12 @@ function extractModuleSpecifiers(absPath: string): string[] {
   const stripped = raw.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
   const specs: string[] = [];
   for (const match of stripped.matchAll(IMPORT_EXPORT_RE)) {
+    if (match[1]) specs.push(match[1]);
+  }
+  for (const match of stripped.matchAll(DYNAMIC_IMPORT_RE)) {
+    if (match[1]) specs.push(match[1]);
+  }
+  for (const match of stripped.matchAll(WORKER_IMPORT_RE)) {
     if (match[1]) specs.push(match[1]);
   }
   return specs;
@@ -131,6 +139,22 @@ const ENGINE_TO_STORES_ALLOWLIST = new Set<string>([
   'src/engine/telemetry/PerformanceMonitor.ts -> src/stores/gameSessionStore.ts',
   'src/rendering/GraphicsAdaptiveCoordinator.ts -> src/stores/settingsStore.ts',
   'src/rendering/GraphicsAdaptiveCoordinator.ts -> src/stores/uiStore.ts',
+]);
+
+const UI_BOUNDARY_ALLOWLIST = new Set<string>([
+  'src/ui/features/debug/CombatDebugOverlay.tsx -> src/gameplay/combat/CombatTelemetryRecorder.ts',
+  'src/ui/features/debug/CombatDebugOverlay.tsx -> src/gameplay/diagnostics/DiagnosticExporter.ts',
+  'src/ui/features/debug/CombatDebugTabs.tsx -> src/gameplay/combat/CombatTelemetryRecorder.ts',
+  'src/ui/features/debug/CombatDebugTabs.tsx -> src/gameplay/diagnostics/DiagnosticExporter.ts',
+  'src/ui/features/hud/GameHUD.tsx -> src/gameplay/squad/SquadIntentRouter.ts',
+  'src/ui/features/hud/HudSlices.tsx -> src/gameplay/vehicles/VehicleCameraRig.ts',
+  'src/ui/features/hud/HudSlices.tsx -> src/gameplay/squad/SquadIntentRouter.ts',
+  'src/ui/features/hud/MobileSquadCommandStrip.tsx -> src/gameplay/squad/SquadIntentRouter.ts',
+  'src/ui/features/hud/SquadCommandHud.tsx -> src/gameplay/squad/SquadIntentRouter.ts',
+  'src/ui/features/overlays/HowToPlayModal.tsx -> src/gameplay/interactables/TacticalGuidanceSystem.ts',
+  'src/ui/features/overlays/Overlays.tsx -> src/gameplay/squad/SquadDialogueDirector.ts',
+  'src/ui/features/settings/HardwareQaModal.tsx -> src/gameplay/diagnostics/HardwareReadinessHarness.ts',
+  'src/ui/features/touch/MobileTouchControls.tsx -> src/gameplay/squad/SquadIntentRouter.ts',
 ]);
 
 describe('Architecture Fitness Gates (Rules A, A2, B, C, E, F)', () => {
@@ -230,6 +254,40 @@ describe('Architecture Fitness Gates (Rules A, A2, B, C, E, F)', () => {
             isViolation = true;
           }
         }
+        // Storage: cannot import gameplay/world/engine/rendering/stores/ui
+        else if (
+          srcLayer === 'storage' &&
+          (dstLayer === 'gameplay' ||
+            dstLayer === 'world' ||
+            dstLayer === 'engine' ||
+            dstLayer === 'rendering' ||
+            dstLayer === 'stores' ||
+            dstLayer === 'ui')
+        ) {
+          isViolation = true;
+        }
+        // Navigation: cannot import gameplay/world/engine/rendering/stores/ui
+        else if (
+          srcLayer === 'navigation' &&
+          (dstLayer === 'gameplay' ||
+            dstLayer === 'world' ||
+            dstLayer === 'engine' ||
+            dstLayer === 'rendering' ||
+            dstLayer === 'stores' ||
+            dstLayer === 'ui')
+        ) {
+          isViolation = true;
+        }
+        // World: cannot import gameplay/engine/stores/ui
+        else if (
+          srcLayer === 'world' &&
+          (dstLayer === 'gameplay' ||
+            dstLayer === 'engine' ||
+            dstLayer === 'stores' ||
+            dstLayer === 'ui')
+        ) {
+          isViolation = true;
+        }
         // Engine: cannot import UI
         else if (srcLayer === 'engine' && dstLayer === 'ui') {
           isViolation = true;
@@ -246,24 +304,31 @@ describe('Architecture Fitness Gates (Rules A, A2, B, C, E, F)', () => {
 
   it('Rule A2: enforces engine->stores adapter boundary and ui->gameplay intent boundary', () => {
     const engineStoreViolations: string[] = [];
+    const uiGameplayViolations: string[] = [];
 
     for (const [src, targets] of graph.entries()) {
       const srcLayer = getLayer(src);
-      if (srcLayer !== 'engine' && srcLayer !== 'rendering') continue;
-      // Adapters are the designated bridge between engine and stores/telemetry
-      if (src.includes('/adapters/')) continue;
 
       for (const dst of targets) {
-        if (getLayer(dst) === 'stores') {
+        const dstLayer = getLayer(dst);
+        if ((srcLayer === 'engine' || srcLayer === 'rendering') && !src.includes('/adapters/')) {
+          if (dstLayer === 'stores') {
+            const edge = `${src} -> ${dst}`;
+            if (!ENGINE_TO_STORES_ALLOWLIST.has(edge)) {
+              engineStoreViolations.push(edge);
+            }
+          }
+        } else if (srcLayer === 'ui' && dstLayer === 'gameplay') {
           const edge = `${src} -> ${dst}`;
-          if (!ENGINE_TO_STORES_ALLOWLIST.has(edge)) {
-            engineStoreViolations.push(edge);
+          if (!UI_BOUNDARY_ALLOWLIST.has(edge)) {
+            uiGameplayViolations.push(edge);
           }
         }
       }
     }
 
     expect(engineStoreViolations).toEqual([]);
+    expect(uiGameplayViolations).toEqual([]);
   });
 
   it('Rule B: maintains strictly zero static circular dependencies (value & import type)', () => {
@@ -349,12 +414,19 @@ describe('Architecture Fitness Gates (Rules A, A2, B, C, E, F)', () => {
     expect(dumpViolations).toEqual([]);
   });
 
-  it('Rule F: enforces simulation determinism (zero Math.random in src/gameplay, zero Date.now/performance.now in simulation engine)', () => {
-    const gameplayFiles = absFiles.filter((f) => toRel(f).startsWith('src/gameplay/'));
+  it('Rule F: enforces simulation determinism (zero Math.random in gameplay/physics/navigation, zero Date.now/performance.now in simulation engine)', () => {
+    const simulationFiles = absFiles.filter((f) => {
+      const rel = toRel(f);
+      return (
+        rel.startsWith('src/gameplay/') ||
+        rel.startsWith('src/physics/') ||
+        rel.startsWith('src/navigation/')
+      );
+    });
     const mathRandomViolations: string[] = [];
     const clockViolations: string[] = [];
 
-    const simulationEngineFiles = gameplayFiles.filter((f) => {
+    const simulationEngineFiles = simulationFiles.filter((f) => {
       const rel = toRel(f);
       return (
         !rel.endsWith('SimulationClock.ts') &&
@@ -362,7 +434,7 @@ describe('Architecture Fitness Gates (Rules A, A2, B, C, E, F)', () => {
       );
     });
 
-    for (const file of gameplayFiles) {
+    for (const file of simulationFiles) {
       const rel = toRel(file);
       const content = fs.readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
       if (/\bMath\.random\s*\(/.test(content)) {
@@ -398,5 +470,40 @@ describe('Architecture Fitness Gates (Rules A, A2, B, C, E, F)', () => {
       }
     }
     expect(shimViolations).toEqual([]);
+  });
+
+  it('Rule H: enforces zero orphan source files (every production source file is reachable from entrypoints or tests)', () => {
+    const reachable = new Set<string>();
+    for (const targets of graph.values()) {
+      for (const t of targets) reachable.add(t);
+    }
+    // Also include test imports
+    const testFiles = absFiles.filter((f) => toRel(f).includes('/tests/'));
+    for (const tf of testFiles) {
+      for (const s of rawSpecifiers.get(toRel(tf)) ?? []) {
+        const t = resolveImport(tf, s, fileSet);
+        if (t) reachable.add(t);
+      }
+    }
+
+    const ENTRYPOINTS = new Set([
+      'src/main.tsx',
+      'src/App.tsx',
+      'src/index.css',
+      'src/vite-env.d.ts',
+    ]);
+
+    const orphanFiles: string[] = [];
+    for (const f of absFiles) {
+      const rel = toRel(f);
+      if (rel.includes('/tests/')) continue;
+      if (rel.startsWith('src/workers/')) continue;
+      if (ENTRYPOINTS.has(rel)) continue;
+      if (!reachable.has(rel)) {
+        orphanFiles.push(rel);
+      }
+    }
+
+    expect(orphanFiles).toEqual([]);
   });
 });

@@ -14,7 +14,6 @@ import { AGENT_TRAVERSAL_PROFILES } from '@/src/navigation/AgentTraversalProfile
 import { CollisionWorld, LadderVolume } from '@/src/physics/CollisionWorld';
 import { COLLISION_LAYER } from '@/src/physics/SpatialHash';
 import {
-  DIFFICULTY_COMBAT_PROFILES,
   DifficultyCombatProfile,
   PlayerHitZone,
 } from '@/src/schemas/combat.schema';

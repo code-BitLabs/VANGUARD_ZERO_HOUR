@@ -1,4 +1,3 @@
-import React from 'react';
 import * as THREE from 'three';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';

@@ -1,5 +1,8 @@
 # VANGUARD: ZERO HOUR — Pre-Release Codebase Architecture & Engineering Audit
 
+> [!NOTE]
+> **ARCHIVED AUDIT REPORT (2026-11-25):** This comprehensive codebase audit records the pre-modernization state of `VANGUARD: ZERO HOUR` as of commit `c83d5e0`. It serves as historical evidence and baseline analysis for the modernization roadmap. For current architecture documentation, refer to [`docs/architecture.md`](./docs/architecture.md) and [`ARCHITECTURE_MODERNIZATION_ROADMAP.md`](./ARCHITECTURE_MODERNIZATION_ROADMAP.md).
+
 **Audit Date:** 2026-11-25  
 **Repository:** `/home/tanzim/project/game/VANGUARD_ZERO_HOUR` (`main @ c83d5e0` + uncommitted Batches 0–4 working tree)  
 **Method:** Independent multi-specialist read-only investigation across 6 bounded domains (Engine/Runtime, Clean Code/OOP/23 GoF Patterns, React 19/Zustand 5, DOD/GPU/Physics/World, Persistence/Security/Reliability/Tests, Agent Context/Restructuring), cross-checked against static TypeScript/Rolldown AST complexity & dependency sweeps (`282` source files, `116,822` LOC), refreshed `codebase-memory-mcp` graph (`4,251` nodes, `17,054` edges), and direct `tsc --noEmit` / `vitest run` / `vite build` verification.  

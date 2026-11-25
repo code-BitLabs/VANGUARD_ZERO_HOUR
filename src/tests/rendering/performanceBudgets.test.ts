@@ -405,7 +405,6 @@ describe('Stage 10 PERF-12 — Performance Budgets, Allocation Stability & React
   it('ANTI-BLINK & ANTI-FREEZE: EngineRenderer skips redundant setSize blinks, defers mid-combat resize before draw, locks CSM cascade count mid-combat, and prewarms VFX/decal shaders', () => {
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(75, 16 / 9, 0.1, 300);
-    const vmCamera = new THREE.PerspectiveCamera(58, 16 / 9, 0.03, 12);
     const setSize = vi.fn();
     const setPixelRatio = vi.fn();
     const composerSetSize = vi.fn();

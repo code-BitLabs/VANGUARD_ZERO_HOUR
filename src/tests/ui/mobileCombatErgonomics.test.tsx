@@ -1,13 +1,10 @@
 /** @vitest-environment jsdom */
-import React from 'react';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { ResourceManager } from '@/src/core/ResourceManager';
 import { InputManager } from '@/src/engine/input/InputManager';
 import { gameSessionStore } from '@/src/stores/gameSessionStore';
 import { settingsStore } from '@/src/stores/settingsStore';
-import { uiStore } from '@/src/stores/uiStore';
-import { GameHUD } from '@/src/ui/features/hud/GameHUD';
 import { computeMobileHudLayout } from '@/src/ui/features/hud/mobileHudLayoutEngine';
 import { MobileTouchControls } from '@/src/ui/features/touch/MobileTouchControls';
 import { DownedActionOverlay, TacticalOverviewDrawer } from '@/src/ui/features/hud/TacticalOverlays';

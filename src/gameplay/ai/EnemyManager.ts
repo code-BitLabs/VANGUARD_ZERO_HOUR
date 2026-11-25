@@ -9,19 +9,17 @@ import {
   AUTHORITATIVE_COMBAT_CONFIG,
   DIFFICULTY_COMBAT_PROFILES,
   ENEMY_WEAPON_PROFILES,
-  EnemyAwarenessState,
   EnemyWeaponClass,
 } from '@/src/schemas/combat.schema';
 import { Difficulty } from '@/src/schemas/common.schema';
 import { EnemyArchetype, SquadRole } from '@/src/schemas/enemy.schema';
-import { HitKind, IncomingThreatWarning, MiniMapBlip } from '@/src/schemas/events.schema';
+import { IncomingThreatWarning, MiniMapBlip } from '@/src/schemas/events.schema';
 import {
   AgentProfileId,
   getAgentTraversalProfile,
-  PortalKind,
 } from '@/src/navigation/AgentTraversalProfile';
 import { WorkerBridge, PathWaypoint3D } from '@/src/workers/WorkerBridge';
-import { buildSoldierRig, SoldierRigBuild } from '@/src/world/rigs/EnemyRigBuilder';
+import { buildSoldierRig } from '@/src/world/rigs/EnemyRigBuilder';
 import { EnemyRigPool } from '@/src/world/rigs/EnemyRigPool';
 import { SimulationRng } from '@/src/gameplay/simulation/SimulationRng';
 import {
@@ -40,7 +38,7 @@ import {
   CoverCandidateSlot,
   evaluateTacticalCover,
 } from './EnemyTacticalPerceptionSolver';
-import { SquadTacticalOrder, SquadTacticsCoordinator } from './SquadTacticsCoordinator';
+import { SquadTacticsCoordinator } from './SquadTacticsCoordinator';
 import { BallisticSolver } from '@/src/gameplay/combat/BallisticSolver';
 import { CargoLiftManager, CargoLiftOccupantProxy } from '@/src/gameplay/interactables/CargoLiftManager';
 import { CombatEngagementCoordinator } from '@/src/gameplay/combat/CombatEngagementCoordinator';
@@ -1581,7 +1579,6 @@ export class EnemyManager implements IResettable {
     let moveX = 0;
     let moveZ = 0;
     let holdForLift = false;
-    const agentProf = getAgentTraversalProfile(u.agentProfile);
     let preferredRange =
       u.archetype === 'sniper'
         ? 52

@@ -1,4 +1,4 @@
-import type { SpatialAABB, SpatialBroadphasePort } from '@/src/physics/SpatialHash';
+import type { SpatialBroadphasePort } from '@/src/physics/SpatialHash';
 import type { Difficulty } from '@/src/schemas/common.schema';
 import type { DeploymentMode } from '@/src/schemas/campaign.schema';
 
