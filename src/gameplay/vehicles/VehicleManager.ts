@@ -28,12 +28,13 @@ import {
   computeRadialDamageFalloff,
   formatSpreadDeg,
 } from './VehicleAirCombatHelpers';
-import { resetSuspensionState, stepVehicleSuspension } from './VehicleKinematics';
 import { HitscanTarget } from '@/src/gameplay/weapons/WeaponSystem';
 import type { SquadVehicleSeatView } from '@/src/gameplay/squad/FriendlySquadManager';
 import { VehicleEntity } from './VehicleTypes';
 import { VehicleMountService } from './VehicleMountService';
 import { VehicleCombatAi } from './VehicleCombatAi';
+import { VehicleWheelContact } from './VehicleWheelContact';
+import { VehicleEgressResolver, type EgressPoint } from './VehicleEgressResolver';
 
 export type { VehicleEntity } from './VehicleTypes';
 
@@ -53,6 +54,9 @@ export class VehicleManager implements IResettable {
   private readonly cameraRig = new VehicleCameraRig();
   private readonly mountService = new VehicleMountService();
   private readonly combatAi = new VehicleCombatAi();
+  private readonly wheelContact = new VehicleWheelContact();
+  private readonly egressResolver = new VehicleEgressResolver();
+  private readonly seatExitPoint: EgressPoint = { x: 0, y: 0, z: 0 };
   private readonly _muzzlePos = new THREE.Vector3();
   private readonly _turretDir = new THREE.Vector3();
   private prewarmProbeMesh: THREE.Mesh | null = null;
@@ -175,12 +179,20 @@ export class VehicleManager implements IResettable {
             v.passengerOccupantIds.push(operatorId);
             return true;
           },
-          releaseSeat: (operatorId: string) => {
+          releaseSeat: (operatorId: string, collision?: CollisionWorld) => {
             const idx = v.passengerOccupantIds.indexOf(operatorId);
             if (idx >= 0) {
               v.passengerOccupantIds.splice(idx, 1);
             }
             const sideSign = idx % 2 === 0 ? 1 : -1;
+            if (collision) {
+              this.egressResolver.resolve(collision, v, sideSign, this.seatExitPoint);
+              return {
+                x: this.seatExitPoint.x,
+                y: this.seatExitPoint.y,
+                z: this.seatExitPoint.z,
+              };
+            }
             const exitDist = v.halfWidth + 1.5;
             return {
               x: v.position.x + Math.cos(v.yaw) * exitDist * sideSign,
@@ -357,7 +369,7 @@ export class VehicleManager implements IResettable {
   }
 
   public resetVehicleSuspension(veh: VehicleEntity): void {
-    resetSuspensionState(veh);
+    this.wheelContact.resetSuspension(veh);
   }
 
   public updateVehicleSuspension(
@@ -367,29 +379,7 @@ export class VehicleManager implements IResettable {
     netLongitudinalInput: number,
     impactImpulse = 0
   ): void {
-    stepVehicleSuspension(veh, dt, collision, netLongitudinalInput, impactImpulse);
-  }
-
-  private syncVehicleCollider(v: VehicleEntity, collision: CollisionWorld): void {
-    const halfW = v.halfWidth;
-    const halfL = v.halfLength;
-    const cosY = Math.abs(Math.cos(v.yaw));
-    const sinY = Math.abs(Math.sin(v.yaw));
-    const worldHalfX = halfW * cosY + halfL * sinY;
-    const worldHalfZ = halfW * sinY + halfL * cosY;
-
-    v.collider.minX = v.position.x - worldHalfX;
-    v.collider.maxX = v.position.x + worldHalfX;
-    v.collider.minY = v.position.y;
-    v.collider.maxY = v.position.y + 2.4;
-    v.collider.minZ = v.position.z - worldHalfZ;
-    v.collider.maxZ = v.position.z + worldHalfZ;
-    v.collider.yaw = v.yaw;
-    v.collider.centerX = v.position.x;
-    v.collider.centerZ = v.position.z;
-    v.collider.halfExtX = halfW;
-    v.collider.halfExtZ = halfL;
-    collision.updateCollider(v.collider);
+    this.wheelContact.stepSuspension(veh, dt, collision, netLongitudinalInput, impactImpulse);
   }
 
   getPlayerVehicle(): VehicleEntity | null {
@@ -670,19 +660,7 @@ export class VehicleManager implements IResettable {
         const ctrl = input.getVehicleControls();
         v.handbrakeActive = ctrl.handbrake;
 
-        // Sample terrain slope pitch along vehicle forward axis (-sin(yaw), -cos(yaw))
-        const fwdX = -Math.sin(v.yaw);
-        const fwdZ = -Math.cos(v.yaw);
-        const probeHalf = Math.max(1.2, halfL * 0.78);
-        const frontY = collision.getGroundHeightAt(
-          v.position.x + fwdX * probeHalf,
-          v.position.z + fwdZ * probeHalf
-        );
-        const rearY = collision.getGroundHeightAt(
-          v.position.x - fwdX * probeHalf,
-          v.position.z - fwdZ * probeHalf
-        );
-        const slopePitchRad = Math.atan2(frontY - rearY, probeHalf * 2);
+        const slopePitchRad = this.wheelContact.measureSlopePitchRad(v, collision);
 
         const step = stepVehicleHandling({
           type: v.type,
@@ -710,13 +688,7 @@ export class VehicleManager implements IResettable {
         v.yaw += step.yawDeltaRad;
 
         // Visual front wheel steer & rolling wheel spin
-        for (let wi = 0; wi < v.wheels.length; wi++) {
-          const wheel = v.wheels[wi];
-          wheel.rotation.x -= v.speed * dt * 1.4;
-          if (wi < 2) {
-            wheel.rotation.y = -v.steerAngle * 0.52;
-          }
-        }
+        this.wheelContact.animateWheels(v, dt, true);
 
         const moveRes = collision.resolveVehicleMovement(
           v.position,
@@ -763,7 +735,7 @@ export class VehicleManager implements IResettable {
           }
         }
 
-        this.syncVehicleCollider(v, collision);
+        this.wheelContact.syncCollider(v, collision);
         player.position.copy(v.position);
 
         const netLongitudinal = ctrl.gas - ctrl.brakeReverse;
@@ -823,15 +795,13 @@ export class VehicleManager implements IResettable {
           this.coordinator ?? null,
           this.telemetry ?? null,
           this.audio,
-          (veh, col) => this.syncVehicleCollider(veh, col),
+          (veh, col) => this.wheelContact.syncCollider(veh, col),
           (veh, deltaT, col, long, imp) => this.updateVehicleSuspension(veh, deltaT, col, long, imp)
         );
       }
 
       if (!v.occupiedByPlayer) {
-        for (const w of v.wheels) {
-          w.rotation.x -= v.speed * dt * 1.4;
-        }
+        this.wheelContact.animateWheels(v, dt, false);
       }
       v.centerPos.set(v.position.x, v.position.y + 1.2, v.position.z);
     }

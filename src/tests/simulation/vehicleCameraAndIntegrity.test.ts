@@ -267,6 +267,70 @@ describe('Vehicle Camera System, Rig Integrity, Grenade CCD & Destruction Parity
     expect(nearHits).toHaveLength(0);
   });
 
+  it('never ejects the player into blocking geometry when every door lane is obstructed (collision-checked fallback)', () => {
+    vehicles.spawnVehicle('military_jeep', { x: 0, y: 0, z: 0 }, 0, false, false, collision, 'mission:1');
+    const jeep = vehicles.getVehicles()[0];
+
+    const blockers = [
+      { id: 'block_left', minX: -4, maxX: -2.4, minZ: -3, maxZ: 3 },
+      { id: 'block_right', minX: 2.4, maxX: 4, minZ: -3, maxZ: 3 },
+      { id: 'block_rear', minX: -4, maxX: 4, minZ: 3.2, maxZ: 4.2 },
+      { id: 'block_front', minX: -4, maxX: 4, minZ: -4.2, maxZ: -3.2 },
+    ];
+    for (const b of blockers) {
+      collision.addStaticBox({
+        id: b.id,
+        minX: b.minX,
+        minY: 0,
+        minZ: b.minZ,
+        maxX: b.maxX,
+        maxY: 4,
+        maxZ: b.maxZ,
+        layer: COLLISION_LAYER.WORLD,
+      });
+    }
+
+    expect(vehicles.togglePlayerVehicle(player, collision)).toBe(true);
+    expect(vehicles.togglePlayerVehicle(player, collision)).toBe(false);
+    expect(jeep.occupiedByPlayer).toBe(false);
+
+    for (const b of blockers) {
+      const insideWallLane =
+        player.position.x > b.minX &&
+        player.position.x < b.maxX &&
+        player.position.z > b.minZ &&
+        player.position.z < b.maxZ &&
+        player.position.y < 4;
+      expect(insideWallLane).toBe(false);
+    }
+    expect(Number.isFinite(player.position.x)).toBe(true);
+    expect(Number.isFinite(player.position.y)).toBe(true);
+    expect(Number.isFinite(player.position.z)).toBe(true);
+    expect(collision.canStandUp(player.position, 0.45, 1.8, 'player')).toBe(true);
+  });
+
+  it('validates friendly passenger seat release against blocking geometry before placing the operator', () => {
+    vehicles.spawnVehicle('military_jeep', { x: 0, y: 0, z: 0 }, 0, false, false, collision, 'mission:1');
+    collision.addStaticBox({
+      id: 'seat_wall',
+      minX: 2.4,
+      minY: 0,
+      minZ: -6,
+      maxX: 6,
+      maxY: 4,
+      maxZ: 6,
+      layer: COLLISION_LAYER.WORLD,
+    });
+
+    const seatView = vehicles.getFriendlySeatViews()[0];
+    expect(seatView.tryBoardSeat('op_test')).toBe(true);
+    const exit = seatView.releaseSeat('op_test', collision);
+    expect(exit).not.toBeNull();
+    expect(exit!.x).toBeLessThan(2.4);
+    const exitPos = new THREE.Vector3(exit!.x, exit!.y, exit!.z);
+    expect(collision.canStandUp(exitPos, 0.45, 1.8, 'player')).toBe(true);
+  });
+
   it('absorbs explosion and weapon damage into the occupied vehicle hull first and safely ejects the player on vehicle destruction', async () => {
     const { ExplosiveManager } = await import('@/src/gameplay/combat/ExplosiveManager');
     const { EnemyManager } = await import('@/src/gameplay/ai/EnemyManager');

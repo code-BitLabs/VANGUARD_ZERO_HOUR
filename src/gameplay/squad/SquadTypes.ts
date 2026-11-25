@@ -4,6 +4,7 @@ import {
   SquadRoleId,
 } from '@/src/schemas/campaign.schema';
 import { Difficulty } from '@/src/schemas/common.schema';
+import type { CollisionWorld } from '@/src/physics/CollisionWorld';
 import {
   BipedLocomotionUnit,
 } from '@/src/gameplay/ai/EnemyLocomotionSolver';
@@ -37,7 +38,10 @@ export interface SquadVehicleSeatView {
   maxPassengerSeats: number;
   occupantIds: string[];
   tryBoardSeat: (operatorId: string) => boolean;
-  releaseSeat: (operatorId: string) => { x: number; y: number; z: number } | null;
+  releaseSeat: (
+    operatorId: string,
+    collision?: CollisionWorld
+  ) => { x: number; y: number; z: number } | null;
 }
 
 export interface FriendlyOperatorHudState {

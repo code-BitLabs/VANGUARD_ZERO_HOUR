@@ -6,7 +6,6 @@ import {
   SQUAD_ARCHETYPE_FLYWEIGHTS,
 } from '@/src/data/squadRoster';
 import type { CharacterMoveResult } from '@/src/physics/contracts/PhysicsTypes';
-import { PHYSICS_MASKS } from '@/src/physics/contracts/PhysicsLayers';
 import {
   stepEnemyLocomotion,
 } from '@/src/gameplay/ai/EnemyLocomotionSolver';
@@ -24,10 +23,12 @@ import {
   assignFormationSlotIndicesByRole,
   computeCrossfireClearanceOffset,
   FormationWorldSlot,
-  projectFormationSlotsInto,
-  selectDynamicFormation,
   SquadFormationType,
 } from './SquadFormationSolver';
+import {
+  SquadFormationEngine,
+  SquadFormationInput,
+} from './SquadFormationEngine';
 import {
   SquadCommandPayload,
   SquadIntentRouter,
@@ -100,7 +101,6 @@ export class FriendlySquadManager implements IResettable {
   private visualPalette: FriendlySquadVisualPalette | null = null;
   private difficulty: Difficulty = 'normal';
   private squadMedCharges = 2;
-  private activeFormation: SquadFormationType = 'WEDGE';
   private plannerAccumSec = 0;
   private plannerRoundRobin = 0;
   private nowSec = 0;
@@ -109,6 +109,7 @@ export class FriendlySquadManager implements IResettable {
   private readonly reviveDirector = new SquadReviveDirector();
   private readonly combatCoordinator = new SquadCombatCoordinator();
   private readonly visualSync = new SquadVisualRigSync();
+  private readonly formationEngine = new SquadFormationEngine();
 
   get playerRevivingOperatorId(): string | null {
     return this.reviveDirector.playerRevivingOperatorId;
@@ -125,7 +126,23 @@ export class FriendlySquadManager implements IResettable {
   private squadGroup: THREE.Group | null = null;
 
   // Pre-allocated hot-path scratch objects (zero-allocation frame loop)
-  private readonly formationSlotsScratch: FormationWorldSlot[] = [];
+  private readonly formationInput: SquadFormationInput = {
+    playerX: 0,
+    playerY: 0,
+    playerZ: 0,
+    playerForwardX: 0,
+    playerForwardZ: 0,
+    firingLineIntent: false,
+    operators: [],
+    threats: [],
+  };
+  private readonly formationFallbackSlot: FormationWorldSlot = {
+    x: 0,
+    y: 0,
+    z: 0,
+    slotIndex: 0,
+    formation: 'WEDGE',
+  };
   private readonly whiskerRayHitScratch: RayHit = {
     hit: false,
     distance: 0,
@@ -182,7 +199,7 @@ export class FriendlySquadManager implements IResettable {
 
     this.difficulty = params.difficulty;
     this.squadMedCharges = Math.max(1, 2 + (params.bonusMedCharges ?? 0));
-    this.activeFormation = params.initialFormation ?? 'WEDGE';
+    this.formationEngine.reset(params.initialFormation ?? 'WEDGE');
     this.plannerAccumSec = 0;
     this.plannerRoundRobin = 0;
     this.nowSec = 0;
@@ -211,15 +228,13 @@ export class FriendlySquadManager implements IResettable {
       }
     }
 
-    projectFormationSlotsInto(
+    const spawnSlots = this.formationEngine.projectSlots(
       params.spawnOrigin.x,
       params.spawnOrigin.y,
       params.spawnOrigin.z,
       0,
       -1,
-      this.activeFormation,
-      resolved.operators.length,
-      this.formationSlotsScratch
+      resolved.operators.length
     );
 
     const roleSlots = assignFormationSlotIndicesByRole(resolved.operators.map((r) => r.role));
@@ -227,7 +242,7 @@ export class FriendlySquadManager implements IResettable {
     this.operators = resolved.operators.map((rec, idx) => {
       const archetype = SQUAD_ARCHETYPE_FLYWEIGHTS[rec.role];
       const slotIdx = roleSlots[idx] ?? idx;
-      const slot = this.formationSlotsScratch[slotIdx] ?? this.formationSlotsScratch[idx] ?? {
+      const slot = spawnSlots[slotIdx] ?? spawnSlots[idx] ?? {
         x: params.spawnOrigin.x + (idx - 1) * 2.2,
         y: params.spawnOrigin.y,
         z: params.spawnOrigin.z + 2.5,
@@ -396,7 +411,8 @@ export class FriendlySquadManager implements IResettable {
     damage: number,
     suppressionAdded: number,
     isExplosive: boolean,
-    vehicles: readonly SquadVehicleSeatView[]
+    vehicles: readonly SquadVehicleSeatView[],
+    collision?: CollisionWorld
   ): { downed: boolean; becameMia: boolean } {
     const op = this.operators.find((o) => o.id === operatorId);
     if (!op || op.state === 'MIA') return { downed: false, becameMia: false };
@@ -435,7 +451,7 @@ export class FriendlySquadManager implements IResettable {
       // Atomically release vehicle seat reservation if downed while mounted/boarding
       if (op.inVehicleId) {
         const veh = vehicles.find((v) => v.id === op.inVehicleId);
-        const exitPos = veh?.releaseSeat(op.id);
+        const exitPos = veh?.releaseSeat(op.id, collision);
         if (exitPos) {
           op.position.set(exitPos.x, exitPos.y, exitPos.z);
         }
@@ -558,60 +574,20 @@ export class FriendlySquadManager implements IResettable {
       }
     }
 
-    // 3. Probe local corridor width at player to drive automatic dynamic formation selection
-    const corridorWidth = this.measureCorridorWidth(
-      params.collision,
-      params.playerPos.x,
-      params.playerPos.y + 1.05,
-      params.playerPos.z,
-      params.playerForward.x,
-      params.playerForward.z
-    );
-    const anyOnElevationChange = this.operators.some(
-      (op) => op.alive && Math.abs(op.position.y - params.playerPos.y) > 0.75
-    );
-    const anyLiftRiding = this.operators.some((op) => op.alive && op.isRidingLift);
+    // 3. Adaptive formation selection + world-space slot projection (engine owns formation state)
     const squadIntent = this.intentRouter.getSquadWideIntent();
-    const avgSuppression =
-      this.operators.length > 0
-        ? this.operators.reduce((s, o) => s + o.suppressionLevel, 0) / this.operators.length
-        : 0;
-
-    const activeThreats = this.threatBoard.getAllThreats();
-    let hasDistantOrElevatedThreats = false;
-    for (let t = 0; t < activeThreats.length; t++) {
-      const th = activeThreats[t];
-      if (
-        th.isElevated ||
-        Math.hypot(th.x - params.playerPos.x, th.z - params.playerPos.z) >= 28
-      ) {
-        hasDistantOrElevatedThreats = true;
-        break;
-      }
-    }
-
-    this.activeFormation = selectDynamicFormation({
-      corridorWidthMeters: corridorWidth,
-      onVerticalPortalOrBridge: anyOnElevationChange || corridorWidth < 2.2,
-      nearCargoLiftOrCluster: anyLiftRiding,
-      isFiringLineIntent:
-        squadIntent?.order === 'HOLD' ||
-        squadIntent?.order === 'DEFEND' ||
-        squadIntent?.order === 'SUPPRESS',
-      threatExposure: avgSuppression,
-      hasDistantOrElevatedThreats,
-    });
-
-    projectFormationSlotsInto(
-      params.playerPos.x,
-      params.playerPos.y,
-      params.playerPos.z,
-      params.playerForward.x,
-      params.playerForward.z,
-      this.activeFormation,
-      this.operators.length,
-      this.formationSlotsScratch
-    );
+    this.formationInput.playerX = params.playerPos.x;
+    this.formationInput.playerY = params.playerPos.y;
+    this.formationInput.playerZ = params.playerPos.z;
+    this.formationInput.playerForwardX = params.playerForward.x;
+    this.formationInput.playerForwardZ = params.playerForward.z;
+    this.formationInput.firingLineIntent =
+      squadIntent?.order === 'HOLD' ||
+      squadIntent?.order === 'DEFEND' ||
+      squadIntent?.order === 'SUPPRESS';
+    this.formationInput.operators = this.operators;
+    this.formationInput.threats = this.threatBoard.getAllThreats();
+    this.formationEngine.update(this.formationInput, params.collision);
 
     // 4. Advance downed bleedout timers & emergency vehicle dismount checks
     for (let i = 0; i < this.operators.length; i++) {
@@ -621,7 +597,7 @@ export class FriendlySquadManager implements IResettable {
       if (op.inVehicleId) {
         const veh = params.vehicles.find((v) => v.id === op.inVehicleId);
         if (!veh || !veh.alive || veh.healthRatio <= 0.15) {
-          const exitPos = veh?.releaseSeat(op.id);
+          const exitPos = veh?.releaseSeat(op.id, params.collision);
           if (exitPos) {
             op.position.set(exitPos.x, exitPos.y, exitPos.z);
           }
@@ -697,14 +673,15 @@ export class FriendlySquadManager implements IResettable {
         const op = this.operators[i];
         if (!forcePlanSet.has(op.id) && op.lastDirective) continue;
         const intent = this.intentRouter.getActiveIntentForOperator(op.id);
-        const slot =
-          this.formationSlotsScratch[op.roleSlotIndex] ??
-          this.formationSlotsScratch[i] ?? {
-            x: params.playerPos.x,
-            y: params.playerPos.y,
-            z: params.playerPos.z,
-            formation: this.activeFormation,
-          };
+        const worldSlots = this.formationEngine.getWorldSlots();
+        let slot = worldSlots[op.roleSlotIndex] ?? worldSlots[i];
+        if (!slot) {
+          this.formationFallbackSlot.x = params.playerPos.x;
+          this.formationFallbackSlot.y = params.playerPos.y;
+          this.formationFallbackSlot.z = params.playerPos.z;
+          this.formationFallbackSlot.formation = this.formationEngine.getActiveFormation();
+          slot = this.formationFallbackSlot;
+        }
         op.lastDirective = evaluateOperatorDirective({
           operator: this.plannerSnapshotsScratch[i],
           allOperators: this.plannerSnapshotsScratch,
@@ -763,7 +740,7 @@ export class FriendlySquadManager implements IResettable {
       const opIntent = this.intentRouter.getActiveIntentForOperator(op.id);
       if (opIntent?.order === 'EXIT_VEHICLE' && op.inVehicleId) {
         const veh = params.vehicles.find((v) => v.id === op.inVehicleId);
-        const exitPos = veh?.releaseSeat(op.id);
+        const exitPos = veh?.releaseSeat(op.id, params.collision);
         if (exitPos) {
           op.position.set(exitPos.x, exitPos.y, exitPos.z);
         }
@@ -992,50 +969,6 @@ export class FriendlySquadManager implements IResettable {
     }
   }
 
-  private measureCorridorWidth(
-    collision: CollisionWorld,
-    x: number,
-    y: number,
-    z: number,
-    fwdX: number,
-    fwdZ: number
-  ): number {
-    const len = Math.hypot(fwdX, fwdZ);
-    const fx = len > 1e-4 ? fwdX / len : 0;
-    const fz = len > 1e-4 ? fwdZ / len : -1;
-    const rx = -fz;
-    const rz = fx;
-    const probeDist = 3.2;
-
-    const hitR = collision.sweptSegmentTest(
-      x,
-      y,
-      z,
-      rx,
-      0,
-      rz,
-      probeDist,
-      PHYSICS_MASKS.CHARACTER_SOLID,
-      this.whiskerRayHitScratch
-    );
-    const distR = hitR ? this.whiskerRayHitScratch.distance : probeDist;
-
-    const hitL = collision.sweptSegmentTest(
-      x,
-      y,
-      z,
-      -rx,
-      0,
-      -rz,
-      probeDist,
-      PHYSICS_MASKS.CHARACTER_SOLID,
-      this.whiskerRayHitScratch
-    );
-    const distL = hitL ? this.whiskerRayHitScratch.distance : probeDist;
-
-    return distL + distR;
-  }
-
   private buildPlannerSnapshots(): void {
     this.plannerSnapshotsScratch.length = this.operators.length;
     for (let i = 0; i < this.operators.length; i++) {
@@ -1119,7 +1052,7 @@ export class FriendlySquadManager implements IResettable {
         state: op.state,
         morale: op.morale,
         suppressionLevel: Number(op.suppressionLevel.toFixed(2)),
-        reasonTag: op.lastDirective?.reasonTag ?? `Formation: ${this.activeFormation}`,
+        reasonTag: op.lastDirective?.reasonTag ?? `Formation: ${this.formationEngine.getActiveFormation()}`,
         bleedoutRemainingSec: Number(op.bleedoutRemainingSec.toFixed(1)),
         reviveProgress:
           this.playerRevivingOperatorId === op.id
@@ -1133,8 +1066,8 @@ export class FriendlySquadManager implements IResettable {
     });
 
     return {
-      activeOrderLabel: intent?.label ?? `Formation: ${this.activeFormation}`,
-      activeFormation: this.activeFormation,
+      activeOrderLabel: intent?.label ?? `Formation: ${this.formationEngine.getActiveFormation()}`,
+      activeFormation: this.formationEngine.getActiveFormation(),
       squadMedCharges: this.squadMedCharges,
       operators: ops,
       downedCount,
@@ -1153,7 +1086,7 @@ export class FriendlySquadManager implements IResettable {
   }
 
   getActiveFormation(): SquadFormationType {
-    return this.activeFormation;
+    return this.formationEngine.getActiveFormation();
   }
 
   getActiveOrderPingTarget(): { x: number; y: number; z: number; label: string } | null {
