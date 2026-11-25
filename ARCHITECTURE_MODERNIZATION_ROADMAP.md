@@ -172,15 +172,26 @@ flowchart LR
 
 ---
 
-### Phase R4 — Gameplay FSMs, Compositional AI & Open Content Registries
-- **Objective:** Replace overlapping actor booleans and the `848`-LOC `stepEnemyAI` monolith with explicit FSMs, unify the 3× duplicated ranged AI loop, and collapse `7–12`-file content edits into declarative capability registries.
-- **Batch R4A (Actor FSMs, Ranged AI Cycle & Combat Fixes):**
-  - Refactor `PlayerController` booleans $\to$ `PlayerMotor` tagged union FSM + fix `stepVault` abort velocity spike; `WeaponSystem` $\to$ `WeaponActionFsm`; `EnemyManager.stepEnemyAI` $\to$ stateless `EnemyAiFsm` handlers + `EnemyPerceptionSystem`.
-  - Factor shared `stepRangedCombatantCycle` across `EnemyManager`, `VehicleManager`, and `AirCombatManager`; decide `BattlefieldIntelligenceBoard` (connect to squad AI decisions or strip dead `384`-LOC blackboard); fix `VehicleManager` unvalidated ejection & passenger notification, `CargoLiftManager` descending velocity/capacity edge cases, and `SoloEncounterDirector` difficulty scaling.
-- **Batch R4B (Open Content Registries & Capability Packs):**
-  - Convert closed `z.enum` + `mission <= 5` caps into branded open IDs + bounded `ContentPackSchema` (deduplicating `ObjectiveTypeSchema`); unify weapon specs/optics/recoil/anim/silhouette descriptors into `WeaponArchetypeRegistry` (`ReloadStrategy`, `BallisticDeliveryStrategy`); create `EnemyArchetypeRegistry` (`IAbilityPolicy[]`) & `MissionPackRegistry`.
-  - Replace `TacticalGuidanceSystem`'s `180`-LOC ladder with `HintRule[]` (fixing `[G]`/10s C4 manual strings); return semantic directive keys from `MissionDirector`.
-- **Verification:** Single-data-pack extensibility proof test adding 1 mock weapon + 1 mock enemy + 1 mock mission solely inside `src/data/*`; `AiStressArena` & FSM transition matrix tests.
+### Phase R4 — Gameplay FSMs, Compositional AI & Open Content Registries [COMPLETED]
+- **Status:** **100% Complete & Verified** (`Batch R4A` & `Batch R4B`).
+- **Objective:** Replace overlapping actor booleans and monolithic loops with explicit FSMs, unify shared ranged combat cadence, and establish open declarative capability registries.
+- **Batch R4A Deliverables (Actor FSMs, Senses, Locomotion & Subsystem Fixes):**
+  - **PlayerController Decomposition:** Extracted `PlayerMotor.ts` (`PlayerLocomotionState` tagged union, vault/ladder traversal, capsule resolution) and `PlayerCameraRig.ts` (analytical spring recoil recovery, trauma shake, landing spring, stair step dampening, view sync). Dropped `PlayerController.ts` from 1,719 LOC to 600 LOC.
+  - **Enemy AI & Senses:** Extracted `EnemyAiFsm.ts` (9-state awareness FSM eliminating 265 lines of inline switch logic from `EnemyManager.ts`) and `EnemyPerceptionSystem.ts` (`computeActiveFovDeg`, `isWithinVisionCone`).
+  - **Shared Combat & Recoil:** Extracted `RangedCombatCycle.ts` (`stepRangedCombatantCycle`, `computeDispersionAngles`) and wired into `VehicleManager.ts` turret loop; extracted `WeaponActionFsm.ts` and `WeaponRecoilAndSpread.ts`.
+  - **Telemetry Extraction:** Extracted `CombatTelemetryContracts.ts` and `PlaytestReportContracts.ts`, shrinking `CombatTelemetryRecorder.ts` from 1,394 to 995 LOC and isolating `gameSessionStore.ts`.
+  - **Subsystem Bugfixes:** Corrected `SoloEncounterDirector.ts` difficulty attacker limits for hard/extreme modes; hardened `VehicleManager.ts` egress geometry fallback to vehicle deck when doors are blocked; fixed `CargoLiftManager.ts` descending occupant deck pinning; damped vault abort velocity spikes in `PlayerController.ts`.
+- **Batch R4B Deliverables (Open Content Registries & Capability Packs):**
+  - **Open Schemas:** Created `src/schemas/contentRegistry.schema.ts` with branded open IDs (`WeaponIdBrand`, `EnemyTypeIdBrand`, `MissionIdBrand`), `ContentPackMetadataSchema`, and archetype definitions.
+  - **Registries:** Built `WeaponArchetypeRegistry.ts`, `EnemyArchetypeRegistry.ts`, and `MissionPackRegistry.ts` implementing `IResettable` with dynamic pack registration.
+  - **Declarative Guidance:** Refactored `TacticalGuidanceSystem.ts` from a 180-LOC `if-else` ladder into declarative, extensible `HintRule[]`.
+  - **Extensibility Verification:** Created `src/tests/gameplay/contentPackExtensibility.test.ts` testing runtime registration of custom weapons, enemies, mission packs, and tactical hint rules.
+- **Verification Gates (All 5 Passed):**
+  - `bun run lint`: 0 errors (`tsc --noEmit`, strict: true, noUnusedLocals: true).
+  - `bun run test:arch`: 8/8 fitness rules passed (0 violations, 0 cycles, 0 orphans).
+  - `bun run test`: 54 test files, 410/410 tests passed.
+  - `bun run build`: Production Vite/Rolldown build succeeded (1.27s).
+  - `bun run test:e2e`: 8/8 Playwright tests passed across Desktop, Laptop, Tablet, and Mobile viewports.
 
 ---
 

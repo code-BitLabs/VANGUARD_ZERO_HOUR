@@ -1,12 +1,12 @@
 import { createStore } from 'zustand/vanilla';
 import { useStore } from 'zustand';
 import { subscribeWithSelector } from 'zustand/middleware';
-import {
+import type {
   CombatDebugSnapshot,
   DamageTelemetryRecord,
   FatalDamageAttribution,
-} from '@/src/gameplay/combat/CombatTelemetryRecorder';
-import { PlaytestExperienceReport } from '@/src/gameplay/diagnostics/PlaytestTelemetrySummary';
+} from '@/src/gameplay/contracts/CombatTelemetryContracts';
+import type { PlaytestExperienceReport } from '@/src/gameplay/contracts/PlaytestReportContracts';
 import { AssetLoadProgress } from '@/src/schemas/asset.schema';
 import { DamageArc, HitFeedback, HitKind, HudSnapshot, KillFeedItem } from '@/src/schemas/events.schema';
 import {

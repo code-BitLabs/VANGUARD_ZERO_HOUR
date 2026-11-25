@@ -508,9 +508,11 @@ export class CargoLiftManager {
                 }
               } else {
                 // Descending: carry standing occupants cleanly downward so they never float/bounce
-                if (isStandingOnDeck && (!occ.vel || occ.vel.y <= 0.1)) {
-                  occ.pos.y += deltaY;
-                  if (occ.vel && occ.vel.y < 0) occ.vel.y = 0;
+                if (isStandingOnDeck) {
+                  occ.pos.y = nextY;
+                  if (occ.vel) {
+                    occ.vel.y = Math.min(occ.vel.y, deltaY / Math.max(1e-4, dt));
+                  }
                 }
               }
             }

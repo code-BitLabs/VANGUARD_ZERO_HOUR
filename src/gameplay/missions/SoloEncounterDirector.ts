@@ -203,18 +203,26 @@ export class SoloEncounterDirector {
         : this.difficulty === 'normal'
           ? 2
           : this.difficulty === 'hard'
-            ? 2
-            : 2;
+            ? 3
+            : 4;
 
     const effectiveMax =
       this.pressureState === 'RELIEF_WINDOW' ? 1 : baseMaxAttackers;
 
     return {
       maxGlobalAttackers: effectiveMax,
-      maxClimaxGlobalAttackers: this.pressureState === 'RELIEF_WINDOW' ? 1 : Math.min(2, baseMaxAttackers + 1),
+      maxClimaxGlobalAttackers:
+        this.pressureState === 'RELIEF_WINDOW' ? 1 : Math.min(5, baseMaxAttackers + 1),
       maxSquadAttackers: effectiveMax,
-      maxSquadSuppressors: this.pressureState === 'RELIEF_WINDOW' ? 0 : 1,
-      maxSimultaneousFocusSquads: 1,
+      maxSquadSuppressors:
+        this.pressureState === 'RELIEF_WINDOW'
+          ? 0
+          : this.difficulty === 'easy'
+            ? 0
+            : this.difficulty === 'normal'
+              ? 1
+              : 2,
+      maxSimultaneousFocusSquads: this.difficulty === 'extreme' ? 2 : 1,
     };
   }
 

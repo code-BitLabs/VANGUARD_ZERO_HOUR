@@ -39,6 +39,8 @@ import {
   evaluateTacticalCover,
 } from './EnemyTacticalPerceptionSolver';
 import { SquadTacticsCoordinator } from './SquadTacticsCoordinator';
+import { stepEnemyAwarenessFsm } from './EnemyAiFsm';
+import { computeActiveFovDeg, isWithinVisionCone } from './EnemyPerceptionSystem';
 import { BallisticSolver } from '@/src/gameplay/combat/BallisticSolver';
 import { CargoLiftManager, CargoLiftOccupantProxy } from '@/src/gameplay/interactables/CargoLiftManager';
 import { CombatEngagementCoordinator } from '@/src/gameplay/combat/CombatEngagementCoordinator';
@@ -1096,18 +1098,18 @@ export class EnemyManager implements IResettable {
     // 2. Vision Cone & 5-Point Physical LOS Check
     const toPlayerX = player.position.x - u.position.x;
     const toPlayerZ = player.position.z - u.position.z;
-    const angleToPlayer = Math.atan2(toPlayerX, toPlayerZ);
-    const yawDiff = Math.abs(this.normalizeAngle(angleToPlayer - u.yaw));
-
-    const activeFovDeg =
-      u.state === 'UNAWARE' || u.state === 'SUSPICIOUS' || u.state === 'INVESTIGATING'
-        ? dist <= AUTHORITATIVE_COMBAT_CONFIG.peripheralRangeMeters
-          ? AUTHORITATIVE_COMBAT_CONFIG.peripheralFovDeg
-          : AUTHORITATIVE_COMBAT_CONFIG.primaryFovDeg
-        : AUTHORITATIVE_COMBAT_CONFIG.alertedFovDeg;
-
-    const halfFovRad = ((activeFovDeg * 0.5) * Math.PI) / 180;
-    const withinVisionCone = player.alive && dist <= cfg.detectionRange && yawDiff <= halfFovRad;
+    const activeFovDeg = computeActiveFovDeg(u.state, dist);
+    const withinVisionCone = isWithinVisionCone(
+      u.position.x,
+      u.position.z,
+      u.yaw,
+      player.position.x,
+      player.position.z,
+      player.alive,
+      dist,
+      cfg.detectionRange,
+      activeFovDeg
+    );
 
     let rawLos = u.hasLos;
     let exposedTargetPoint = u.lastExposedPoint ?? player.position;
@@ -1242,271 +1244,28 @@ export class EnemyManager implements IResettable {
     // 4. 9-State Awareness & Tactical FSM Transitions
     const prevState = u.state;
 
-    if (u.health < u.maxHealth * 0.28 && u.state !== 'RETREATING') {
-      u.state = 'RETREATING';
-      u.stateTimerSec = 4.5;
-      u.coverTarget = this.findTacticalCover(
-        u,
-        coverNodes,
-        u.lastKnownPosition ?? player.position,
-        true,
-        collision
-      );
-      this.coordinator?.releaseLease(u.id, 'retreating');
-    } else {
-      switch (u.state) {
-        case 'UNAWARE': {
-          if (rawLos) {
-            u.state = 'ALERTED';
-            u.reactionTimerSec = this.computeReactionDelay(u, dist, diffProfile, false);
-            this.audio.playSpatial('enemy_callout', u.position.x, u.position.y + 1.5, u.position.z, 3, 0.45);
-          } else if (closeProximitySense) {
-            u.state = 'ALERTED';
-            u.reactionTimerSec = Math.min(0.28, this.computeReactionDelay(u, dist, diffProfile, true));
-            this.audio.playSpatial('enemy_callout', u.position.x, u.position.y + 1.5, u.position.z, 3, 0.45);
-          } else if (heardPlayer || (sharedSighting && sharedSighting.ageSec < 3.0)) {
-            u.state = 'SUSPICIOUS';
-            u.stateTimerSec = AUTHORITATIVE_COMBAT_CONFIG.suspiciousDurationSec;
-          }
-          break;
-        }
-
-        case 'SUSPICIOUS': {
-          u.stateTimerSec -= dt;
-          if (rawLos) {
-            u.state = 'ALERTED';
-            u.reactionTimerSec = this.computeReactionDelay(u, dist, diffProfile, true);
-            this.audio.playSpatial('enemy_callout', u.position.x, u.position.y + 1.5, u.position.z, 3, 0.45);
-          } else if (u.stateTimerSec <= 0) {
-            if (u.lastKnownPosition && lkpAgeSec < AUTHORITATIVE_COMBAT_CONFIG.lkpDecaySec) {
-              u.state = 'INVESTIGATING';
-              u.stateTimerSec = AUTHORITATIVE_COMBAT_CONFIG.investigateDurationSec;
-            } else {
-              u.state = 'UNAWARE';
-            }
-          }
-          break;
-        }
-
-        case 'INVESTIGATING': {
-          u.stateTimerSec -= dt;
-          if (rawLos) {
-            u.state = 'ALERTED';
-            u.reactionTimerSec = this.computeReactionDelay(u, dist, diffProfile, true);
-            this.audio.playSpatial('enemy_callout', u.position.x, u.position.y + 1.5, u.position.z, 3, 0.45);
-          } else if (u.stateTimerSec <= 0 || lkpAgeSec > AUTHORITATIVE_COMBAT_CONFIG.lkpDecaySec) {
-            u.state = 'UNAWARE';
-          }
-          break;
-        }
-
-        case 'ALERTED': {
-          u.reactionTimerSec = Math.max(0, u.reactionTimerSec - dt);
-          if (u.reactionTimerSec <= 0) {
-            if (rawLos && dist <= cfg.attackRange) {
-              const leaseKind = cfg.canUseRockets ? 'HEAVY' : 'DIRECT';
-              const granted =
-                this.coordinator?.requestLease({
-                  unitId: u.id,
-                  squadId: u.squadId,
-                  domain: 'ground',
-                  role: u.role,
-                  kind: leaseKind,
-                  distanceMeters: dist,
-                  hasLos: true,
-                  isWeaponReady: !u.isReloading && u.hitReactTimer <= 0,
-                }) ?? true;
-
-              if (granted) {
-                u.state = 'ENGAGING';
-              } else {
-                u.state = 'REPOSITIONING';
-                u.stateTimerSec = 1.6;
-                u.coverTarget = this.findTacticalCover(
-                  u,
-                  coverNodes,
-                  u.lastKnownPosition ?? u.position,
-                  false,
-                  collision
-                );
-              }
-            } else if (!rawLos && u.lastKnownPosition && lkpAgeSec <= AUTHORITATIVE_COMBAT_CONFIG.suppressionMaxAgeSec) {
-              const grantedSuppress =
-                (u.role === 'suppressor' || u.role === 'rifleman') &&
-                (this.coordinator?.requestLease({
-                  unitId: u.id,
-                  squadId: u.squadId,
-                  domain: 'ground',
-                  role: u.role,
-                  kind: 'SUPPRESS',
-                  distanceMeters: dist,
-                  hasLos: false,
-                  isWeaponReady: !u.isReloading && u.hitReactTimer <= 0,
-                }) ?? false);
-
-              u.state = grantedSuppress ? 'SUPPRESSING' : 'SEARCHING';
-              u.stateTimerSec = grantedSuppress ? 2.6 : 6.0;
-            } else {
-              u.state = 'SEARCHING';
-              u.stateTimerSec = 6.0;
-            }
-          }
-          break;
-        }
-
-        case 'ENGAGING': {
-          if (u.isReloading || u.hitReactTimer > 0) {
-            this.coordinator?.releaseLease(u.id, u.isReloading ? 'reloading' : 'staggered');
-            u.state = 'REPOSITIONING';
-            u.stateTimerSec = 1.4;
-            if (!u.coverTarget) {
-              u.coverTarget = this.findTacticalCover(
-                u,
-                coverNodes,
-                u.lastKnownPosition ?? player.position,
-                false,
-                collision
-              );
-            }
-            break;
-          }
-
-          if (!rawLos) {
-            if (u.losLostDurationSec >= AUTHORITATIVE_COMBAT_CONFIG.losGraceSec) {
-              this.coordinator?.releaseLease(u.id, 'los_grace_expired');
-              if (
-                u.lastKnownPosition &&
-                lkpAgeSec <= AUTHORITATIVE_COMBAT_CONFIG.suppressionMaxAgeSec &&
-                (u.role === 'suppressor' || u.role === 'rifleman')
-              ) {
-                const supGranted =
-                  this.coordinator?.requestLease({
-                    unitId: u.id,
-                    squadId: u.squadId,
-                    domain: 'ground',
-                    role: u.role,
-                    kind: 'SUPPRESS',
-                    distanceMeters: dist,
-                    hasLos: false,
-                    isWeaponReady: !u.isReloading,
-                  }) ?? false;
-                u.state = supGranted ? 'SUPPRESSING' : 'SEARCHING';
-                u.stateTimerSec = supGranted ? 2.4 : 6.0;
-              } else {
-                u.state = 'SEARCHING';
-                u.stateTimerSec = 6.0;
-              }
-            }
-          } else {
-            // Confirm lease is still active (e.g., not rotated out by anti-starvation)
-            const leaseKind = cfg.canUseRockets ? 'HEAVY' : 'DIRECT';
-            const stillHasLease =
-              this.coordinator?.requestLease({
-                unitId: u.id,
-                squadId: u.squadId,
-                domain: 'ground',
-                role: u.role,
-                kind: leaseKind,
-                distanceMeters: dist,
-                hasLos: true,
-                isWeaponReady: !u.isReloading && u.hitReactTimer <= 0,
-              }) ?? true;
-
-            if (!stillHasLease) {
-              u.state = 'REPOSITIONING';
-              u.stateTimerSec = 1.5;
-              u.coverTarget = this.findTacticalCover(
-                u,
-                coverNodes,
-                u.lastKnownPosition ?? u.position,
-                false,
-                collision
-              );
-            } else if (u.squadOrder?.shouldRelocateOverwatch && !u.isReloading) {
-              // Overwatch/Sniper relocation after firing shots so they displace tactically instead of turret-camping
-              this.coordinator?.releaseLease(u.id, 'tactical_relocate');
-              u.shotsFiredSinceRelocate = 0;
-              u.state = 'REPOSITIONING';
-              u.stateTimerSec = 2.0;
-              u.coverTarget = this.findTacticalCover(
-                u,
-                coverNodes,
-                u.lastKnownPosition ?? player.position,
-                u.squadOrder.order === 'REGROUP_FALLBACK',
-                collision
-              );
-            } else if (u.squadOrder?.order === 'REGROUP_FALLBACK') {
-              this.coordinator?.releaseLease(u.id, 'squad_fallback');
-              u.state = 'RETREATING';
-              u.stateTimerSec = 4.5;
-              u.coverTarget = this.findTacticalCover(
-                u,
-                coverNodes,
-                u.lastKnownPosition ?? player.position,
-                true,
-                collision
-              );
-            }
-          }
-          break;
-        }
-
-        case 'SUPPRESSING': {
-          u.stateTimerSec -= dt;
-          if (rawLos) {
-            this.coordinator?.releaseLease(u.id, 'regained_los');
-            u.state = 'ALERTED';
-            u.reactionTimerSec = 0.18;
-          } else if (
-            u.isReloading ||
-            u.stateTimerSec <= 0 ||
-            lkpAgeSec > AUTHORITATIVE_COMBAT_CONFIG.suppressionMaxAgeSec
-          ) {
-            this.coordinator?.releaseLease(u.id, 'suppression_complete');
-            u.state = 'SEARCHING';
-            u.stateTimerSec = 5.5;
-          }
-          break;
-        }
-
-        case 'REPOSITIONING': {
-          u.stateTimerSec -= dt;
-          if (u.stateTimerSec <= 0) {
-            if (rawLos) {
-              u.state = 'ALERTED';
-              u.reactionTimerSec = 0.2;
-            } else {
-              u.state = 'SEARCHING';
-              u.stateTimerSec = 5.5;
-            }
-          }
-          break;
-        }
-
-        case 'SEARCHING': {
-          u.stateTimerSec -= dt;
-          if (rawLos) {
-            u.state = 'ALERTED';
-            u.reactionTimerSec = this.computeReactionDelay(u, dist, diffProfile, true);
-          } else if (lkpAgeSec > AUTHORITATIVE_COMBAT_CONFIG.lkpDecaySec || u.stateTimerSec <= 0) {
-            u.state = 'INVESTIGATING';
-            u.stateTimerSec = 3.0;
-          }
-          break;
-        }
-
-        case 'RETREATING': {
-          u.stateTimerSec -= dt;
-          const reachedCover = u.coverTarget !== null && u.position.distanceTo(u.coverTarget) < 2.2;
-          if (reachedCover || !u.coverTarget || u.stateTimerSec <= 0) {
-            u.state = rawLos ? 'ALERTED' : 'SEARCHING';
-            u.reactionTimerSec = 0.35;
-            u.stateTimerSec = 4.0;
-          }
-          break;
-        }
-      }
-    }
+    stepEnemyAwarenessFsm({
+      unit: u,
+      dt,
+      dist,
+      rawLos,
+      heardPlayer,
+      closeProximitySense,
+      sharedSighting,
+      lkpAgeSec,
+      diffProfile,
+      attackRange: cfg.attackRange,
+      canUseRockets: cfg.canUseRockets ?? false,
+      coverNodes,
+      collision,
+      playerPosition: player.position,
+      coordinator: this.coordinator,
+      audio: this.audio,
+      findCover: (unit, nodes, targetPos, isRetreat, col) =>
+        this.findTacticalCover(unit, nodes, targetPos, isRetreat, col),
+      computeReactionDelay: (unit, d, profile, isAlerted) =>
+        this.computeReactionDelay(unit, d, profile, isAlerted),
+    });
 
     if (u.state !== prevState) {
       this.telemetry?.recordStateTransition(u.id, u.squadId, 'ground', prevState, u.state);

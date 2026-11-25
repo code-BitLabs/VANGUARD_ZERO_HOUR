@@ -1,62 +1,12 @@
 import { Difficulty, MissionGrade } from '@/src/schemas/common.schema';
 import { ReplayModifierId } from '@/src/data/challenges';
 
-export interface BoundedDeathSample {
-  elapsedSec: number;
-  x: number;
-  y: number;
-  z: number;
-  attackerArchetype: string;
-  weaponLabel: string;
-}
-
-export interface PlaytestFrictionFinding {
-  code: string;
-  severity: 'info' | 'warning' | 'critical';
-  area: 'squad' | 'economy' | 'pacing' | 'combat';
-  summary: string;
-  recommendation: string;
-}
-
-export interface PlaytestExperienceReport {
-  schemaVersion: 'stage8_local_playtest_v2';
-  privacyNotice: 'Local-only anonymous gameplay metrics; never transmitted externally.';
-  missionId: number;
-  difficulty: Difficulty;
-  activeModifiers: ReplayModifierId[];
-  outcome: 'victory' | 'defeat' | 'abandoned';
-  grade: MissionGrade | 'F';
-  durationSec: number;
-  timeFirstDetectionSec: number | null;
-  timeFirstDamageSec: number | null;
-  timeFirstKillSec: number | null;
-  kills: number;
-  headshots: number;
-  playerAccuracyPct: number;
-  deathsCount: number;
-  deathLocations: BoundedDeathSample[];
-  ammoExhaustionEvents: number;
-  resupplyStationsUsed: number;
-  healthPickupsCollected: number;
-  vehicleUsageSec: number;
-  extractionAttempts: number;
-  optionalObjectivesCompleted: number;
-  checkpointRestarts: number;
-  objectiveCompletedAtSec: Record<string, number | null>;
-  killsByWeapon: Record<string, number>;
-  damageByDomain: { ground: number; air: number; vehicle: number };
-  // Stage 8 TRN-48 Squad & Pacing Telemetry
-  squadCommandsIssued: number;
-  squadCommandBreakdown: Record<string, number>;
-  avgCommandLatencyMs: number;
-  maxCommandLatencyMs: number;
-  squadDownedEvents: number;
-  squadMiaEvents: number;
-  operatorRescuesByMedic: number;
-  operatorRescuesByPlayer: number;
-  formationTimeSec: Record<string, number>;
-  encounterStageDurationsSec: Record<string, number>;
-}
+export * from '@/src/gameplay/contracts/PlaytestReportContracts';
+import type {
+  BoundedDeathSample,
+  PlaytestExperienceReport,
+  PlaytestFrictionFinding,
+} from '@/src/gameplay/contracts/PlaytestReportContracts';
 
 /**
  * Bounded, privacy-conscious local player-experience telemetry tracker (TRN-35 + TRN-48).

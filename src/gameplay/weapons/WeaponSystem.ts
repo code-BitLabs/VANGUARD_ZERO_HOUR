@@ -33,6 +33,13 @@ import {
   WEAPON_ANIM_PROFILES,
   WEAPON_SOCKET_OFFSETS,
 } from './WeaponAnimProfiles';
+import {
+  computeCurrentReloadStage,
+} from './WeaponActionFsm';
+import {
+  computeWeaponSpreadRad,
+  tickRecoilDecay,
+} from './WeaponRecoilAndSpread';
 import type { IWeaponViewPresenter, WeaponReloadStage } from '@/src/gameplay/contracts/WeaponViewContracts';
 import { FirstPersonAnimationGraph } from '@/src/gameplay/player/FirstPersonAnimationGraph';
 import {
@@ -135,10 +142,10 @@ export class WeaponSystem implements IResettable {
   private sprintToFireTimer = 0;
   private wasSprinting = false;
   private muzzleFlashTimer = 0;
-  private recoilKickZ = 0;
-  private recoilKickPitch = 0;
-  private recoilKickRoll = 0;
-  private recoilRollSign = 1;
+  public recoilKickZ = 0;
+  public recoilKickPitch = 0;
+  public recoilKickRoll = 0;
+  public recoilRollSign = 1;
   private shotAnimAge = 99;
   private swayX = 0;
   private swayY = 0;
@@ -707,10 +714,18 @@ export class WeaponSystem implements IResettable {
 
   getReloadStage(): WeaponReloadStage {
     if (!this.isReloading) return 'READY';
-    const prog = this.getReloadProgress();
-    if (prog < 0.35) return 'MAG_OUT';
-    if (prog < 0.78) return 'MAG_IN';
-    return 'CHAMBER';
+    return computeCurrentReloadStage({
+      isReloading: this.isReloading,
+      reloadTimer: this.reloadTimer,
+      activeReloadTotalSec: this.activeReloadTotalSec,
+      isTacticalReload: this.isTacticalReload,
+      shotgunShellIntervalSec: this.shotgunShellIntervalSec,
+      shotgunShellAccumSec: this.shotgunShellAccumSec,
+      lastReloadStage: this.lastReloadStage,
+      equipTimer: this.equipTimer,
+      burstRemaining: this.burstRemaining,
+      sprintToFireTimer: this.sprintToFireTimer,
+    });
   }
 
   getEquipTimerSec(): number {
@@ -854,10 +869,7 @@ export class WeaponSystem implements IResettable {
     }
     this.wasSprinting = player.isSprinting;
     this.muzzleFlashTimer = Math.max(0, this.muzzleFlashTimer - dt);
-    const recoilDecayAlpha = 1 - Math.exp(-18 * dt);
-    this.recoilKickZ = THREE.MathUtils.lerp(this.recoilKickZ, 0, recoilDecayAlpha);
-    this.recoilKickPitch = THREE.MathUtils.lerp(this.recoilKickPitch, 0, 1 - Math.exp(-15 * dt));
-    this.recoilKickRoll = THREE.MathUtils.lerp(this.recoilKickRoll, 0, 1 - Math.exp(-15 * dt));
+    tickRecoilDecay(this, dt);
 
     // Post-shot mechanical bolt / pump cycle Foley synchronized with viewmodel action timing
     if (!this.postShotCycleSoundPlayed && !this.isReloading) {
@@ -1141,11 +1153,7 @@ export class WeaponSystem implements IResettable {
     }
 
     // Hitscan pellets (crouching tightens dispersion; running loosens dispersion)
-    const stanceSpreadFactor = player.isCrouching ? 0.8 : 1.0;
-    const spread =
-      (this.isAds ? cfg.spreadAdsRad : cfg.spreadHipRad) *
-      (player.currentSpeed > 4 ? 1.35 : 1.0) *
-      stanceSpreadFactor;
+    const spread = computeWeaponSpreadRad(cfg, this.isAds, player.isCrouching, player.currentSpeed);
 
     for (let p = 0; p < cfg.pelletCount; p++) {
       const sx = (this.rng.next() - 0.5) * 2 * spread;

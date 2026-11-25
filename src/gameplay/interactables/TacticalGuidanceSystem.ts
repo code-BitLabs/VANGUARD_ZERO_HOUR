@@ -124,6 +124,154 @@ export const TIER3_MECHANIC_CARDS: readonly Tier3MechanicCard[] = [
   },
 ];
 
+export interface HintRule {
+  id: string;
+  tier: 1;
+  priority: 'critical' | 'tactical' | 'onboarding';
+  durationSec: number;
+  minCooldownSec: number;
+  maxTimesPerSession?: number;
+  dismissible: boolean;
+  match: (ctx: TacticalEvaluationContext) => boolean;
+  isInvalidated?: (ctx: TacticalEvaluationContext) => boolean;
+  build: (ctx: TacticalEvaluationContext, isTouch: boolean) => { text: string; actionKey: string };
+}
+
+export const DEFAULT_HINT_RULES: readonly HintRule[] = [
+  // 1. Critical Survival Rules
+  {
+    id: 'critical_find_cover',
+    tier: 1,
+    priority: 'critical',
+    durationSec: 2.5,
+    minCooldownSec: 0,
+    dismissible: false,
+    match: (ctx) => ctx.healthPct > 0 && ctx.healthPct <= 0.28,
+    isInvalidated: (ctx) => ctx.healthPct > 0.35,
+    build: (_ctx, isTouch) => ({
+      text: 'CRITICAL TRAUMA — BREAK LINE OF SIGHT & SEEK HARD COVER',
+      actionKey: isTouch ? 'COVER' : 'C / SPRINT',
+    }),
+  },
+  {
+    id: 'critical_reload_now',
+    tier: 1,
+    priority: 'critical',
+    durationSec: 2.0,
+    minCooldownSec: 0,
+    dismissible: false,
+    match: (ctx) => ctx.magazineAmmo === 0 && ctx.reserveAmmo > 0 && !ctx.isReloading && !ctx.isInsideVehicle,
+    isInvalidated: (ctx) => ctx.magazineAmmo > 0 || ctx.isReloading,
+    build: (_ctx, isTouch) => ({
+      text: isTouch ? 'MAGAZINE DEPLETED — TAP [RELOAD]' : 'MAGAZINE DEPLETED — PRESS [R] TO RELOAD',
+      actionKey: isTouch ? 'RELOAD' : 'R',
+    }),
+  },
+
+  // 2. Tactical Objective Rules
+  {
+    id: 'tactical_plant_charge_near',
+    tier: 1,
+    priority: 'tactical',
+    durationSec: 3.0,
+    minCooldownSec: 1.5,
+    dismissible: true,
+    match: (ctx) => ctx.isNearDemolitionCache && !ctx.isInsideVehicle,
+    isInvalidated: (ctx) => !ctx.isNearDemolitionCache,
+    build: (_ctx, isTouch) => ({
+      text: isTouch
+        ? 'DEMOLITION ZONE — TAP [INTERACT] OR PLACE [C4] TO DESTROY CACHE'
+        : 'DEMOLITION ZONE — PRESS [E] TO PLANT CHARGE OR DETONATE PLACED [5] C4',
+      actionKey: isTouch ? 'INTERACT / C4' : 'E / 5',
+    }),
+  },
+  {
+    id: 'tactical_extraction_locked',
+    tier: 1,
+    priority: 'tactical',
+    durationSec: 4.0,
+    minCooldownSec: 2.0,
+    dismissible: true,
+    match: (ctx) =>
+      ctx.isPlayerNearExtraction && ctx.extractionStatus === 'locked' && Boolean(ctx.extractionBlockReason),
+    isInvalidated: (ctx) => !ctx.isPlayerNearExtraction || ctx.extractionStatus !== 'locked',
+    build: (ctx) => ({
+      text: `EXTRACTION LOCKED — ${(ctx.extractionBlockReason ?? '').toUpperCase()}`,
+      actionKey: 'OBJECTIVE',
+    }),
+  },
+  {
+    id: 'tactical_sabotage_near',
+    tier: 1,
+    priority: 'tactical',
+    durationSec: 3.0,
+    minCooldownSec: 4.0,
+    dismissible: true,
+    match: (ctx) => ctx.isNearSabotageTarget && !ctx.isInsideVehicle && !ctx.hasPrimaryInteractPrompt,
+    isInvalidated: (ctx) => !ctx.isNearSabotageTarget || Boolean(ctx.hasPrimaryInteractPrompt),
+    build: (_ctx, isTouch) => ({
+      text: isTouch
+        ? 'TARGET IN RANGE — TAP [INTERACT] TO SABOTAGE OR USE EXPLOSIVES'
+        : 'TARGET IN RANGE — PRESS [E] TO SABOTAGE OR ENGAGE WITH ORDNANCE',
+      actionKey: isTouch ? 'INTERACT' : 'E',
+    }),
+  },
+
+  // 3. Onboarding & Mechanic Guidance Rules
+  {
+    id: 'onboarding_air_lock',
+    tier: 1,
+    priority: 'onboarding',
+    durationSec: 6.0,
+    minCooldownSec: 24.0,
+    maxTimesPerSession: 3,
+    dismissible: true,
+    match: (ctx) => ctx.hasActiveAirObjective && !ctx.hasEquippedStingerOrRpg && !ctx.isInsideVehicle,
+    isInvalidated: (ctx) => ctx.hasEquippedStingerOrRpg,
+    build: (_ctx, isTouch) => ({
+      text: isTouch
+        ? 'AIR THREAT ACTIVE — TAP [STINGER] OR [RPG] & HOLD [ADS] TO LOCK ON'
+        : 'AIR THREAT ACTIVE — EQUIP [8] FIM-92X STINGER & HOLD RMB TO LOCK ON',
+      actionKey: isTouch ? 'STINGER' : '8',
+    }),
+  },
+  {
+    id: 'onboarding_demolition_stage',
+    tier: 1,
+    priority: 'onboarding',
+    durationSec: 6.5,
+    minCooldownSec: 32.0,
+    maxTimesPerSession: 2,
+    dismissible: true,
+    match: (ctx) =>
+      ctx.isPlantChargeStageActive && ctx.hasC4Available && !ctx.isNearDemolitionCache && !ctx.isInsideVehicle,
+    isInvalidated: (ctx) => !ctx.isPlantChargeStageActive,
+    build: (_ctx, isTouch) => ({
+      text: isTouch
+        ? 'DEMOLITION STAGE — APPROACH CACHE FOR [INTERACT] CHARGE OR PLACE [C4] WITHIN 6.5M'
+        : 'DEMOLITION STAGE — APPROACH CACHE FOR [E] CHARGE OR PLACE [5] C4 WITHIN 6.5M',
+      actionKey: isTouch ? 'C4 / E' : 'E / 5',
+    }),
+  },
+  {
+    id: 'onboarding_vehicle_board',
+    tier: 1,
+    priority: 'onboarding',
+    durationSec: 5.0,
+    minCooldownSec: 28.0,
+    maxTimesPerSession: 2,
+    dismissible: true,
+    match: (ctx) => ctx.isNearVehicle && !ctx.isInsideVehicle && !ctx.hasPrimaryInteractPrompt,
+    isInvalidated: (ctx) => !ctx.isNearVehicle || Boolean(ctx.hasPrimaryInteractPrompt),
+    build: (_ctx, isTouch) => ({
+      text: isTouch
+        ? 'ARMORED VEHICLE READY — TAP [BOARD] TO PILOTING & CANNON CONTROLS'
+        : 'ARMORED VEHICLE READY — PRESS [E] TO BOARD & [F] FOR COAXIAL MG',
+      actionKey: isTouch ? 'BOARD' : 'E',
+    }),
+  },
+];
+
 interface HintCooldownRecord {
   lastShownSec: number;
   timesShown: number;
@@ -131,7 +279,7 @@ interface HintCooldownRecord {
 
 /**
  * Deterministic Three-Tier Military Tactical Guidance System.
- * - Tier 1: Compact, non-blocking contextual HUD prompts with priority, cooldowns, auto-clear, and dismissal persistence.
+ * - Tier 1: Compact, non-blocking contextual HUD prompts evaluated against declarative HintRules.
  * - Tier 2: Deduplicated tactical radio subtitle helper.
  * - Tier 3: Structured field-manual mechanic cards for Pause / Controls screens.
  */
@@ -141,6 +289,10 @@ export class TacticalGuidanceSystem implements IResettable {
   private activeHintExpiresAtSec = 0;
   private lastRadioSubtitleKey = '';
   private lastRadioSubtitleTimeSec = -999;
+  private readonly rules: HintRule[] = [...DEFAULT_HINT_RULES];
+
+  public dismissalQuery?: TacticalHintDismissalQuery;
+  private isDismissedFn: (id: string) => boolean = () => false;
 
   public reset(): void {
     this.activeHint = null;
@@ -154,9 +306,27 @@ export class TacticalGuidanceSystem implements IResettable {
     this.reset();
   }
 
-  /**
-   * Evaluates whether a Tier 2 radio subtitle should be emitted (deduplicating rapid identical calls).
-   */
+  public registerRule(rule: HintRule): void {
+    const idx = this.rules.findIndex((r) => r.id === rule.id);
+    if (idx >= 0) {
+      this.rules[idx] = rule;
+    } else {
+      this.rules.push(rule);
+    }
+  }
+
+  public unregisterRule(id: string): boolean {
+    const idx = this.rules.findIndex((r) => r.id === id);
+    if (idx >= 0) {
+      this.rules.splice(idx, 1);
+      if (this.activeHint?.id === id) {
+        this.activeHint = null;
+      }
+      return true;
+    }
+    return false;
+  }
+
   public shouldEmitRadioSubtitle(key: string, nowSec: number, minIntervalSec = 8): boolean {
     if (key === this.lastRadioSubtitleKey && nowSec - this.lastRadioSubtitleTimeSec < minIntervalSec) {
       return false;
@@ -166,14 +336,6 @@ export class TacticalGuidanceSystem implements IResettable {
     return true;
   }
 
-  public dismissalQuery?: TacticalHintDismissalQuery;
-
-  private isDismissedFn: (id: string) => boolean = () => false;
-
-  /**
-   * Evaluates current combat and objective context to produce the highest-priority Tier 1 HUD hint,
-   * or null if suppressed, dismissed, or no hint is needed.
-   */
   public evaluateTier1Hint(ctx: TacticalEvaluationContext): ActiveTacticalHint | null {
     this.isDismissedFn = (id: string) =>
       Boolean(
@@ -182,7 +344,6 @@ export class TacticalGuidanceSystem implements IResettable {
           this.dismissalQuery?.isHintDismissed(id)
       );
 
-    // Hard suppression during downed state or nuclear detonation sequence
     if (ctx.isPlayerDowned || ctx.isNukeActive) {
       this.activeHint = null;
       return null;
@@ -190,111 +351,59 @@ export class TacticalGuidanceSystem implements IResettable {
 
     const isTouch = ctx.controlScheme === 'touch';
 
-    // 1. CRITICAL SURVIVAL HINTS (Always evaluated unless downed/nuke; bypass low-priority suppression)
-    if (ctx.healthPct > 0 && ctx.healthPct <= 0.28) {
-      return this.activateCandidate(
-        {
-          id: 'critical_find_cover',
-          tier: 1,
-          priority: 'critical',
-          text: 'CRITICAL TRAUMA — BREAK LINE OF SIGHT & SEEK HARD COVER',
-          actionKey: isTouch ? 'COVER' : 'C / SPRINT',
-          dismissible: false,
-        },
-        ctx.nowSec,
-        2.5,
-        0, // immediate re-trigger while critical
-      );
+    // 1. Critical Survival Hints
+    for (const rule of this.rules) {
+      if (rule.priority === 'critical' && rule.match(ctx)) {
+        const { text, actionKey } = rule.build(ctx, isTouch);
+        return this.activateCandidate(
+          {
+            id: rule.id,
+            tier: rule.tier,
+            priority: rule.priority,
+            text,
+            actionKey,
+            dismissible: rule.dismissible,
+          },
+          ctx.nowSec,
+          rule.durationSec,
+          rule.minCooldownSec
+        );
+      }
     }
 
-    if (ctx.magazineAmmo === 0 && ctx.reserveAmmo > 0 && !ctx.isReloading && !ctx.isInsideVehicle) {
-      return this.activateCandidate(
-        {
-          id: 'critical_reload_now',
-          tier: 1,
-          priority: 'critical',
-          text: isTouch ? 'MAGAZINE DEPLETED — TAP [RELOAD]' : 'MAGAZINE DEPLETED — PRESS [R] TO RELOAD',
-          actionKey: isTouch ? 'RELOAD' : 'R',
-          dismissible: false,
-        },
-        ctx.nowSec,
-        2.0,
-        0,
-      );
-    }
-
-    // If user disabled Tactical Hints in Settings, suppress all non-critical tactical/onboarding hints
+    // Settings suppression for non-critical tactical hints
     if (!ctx.tacticalHintsEnabled) {
       this.activeHint = null;
       return null;
     }
 
-    // 2. IMMEDIATE CONTEXTUAL OBJECTIVE / INTERACTION HINTS (Tier 1 Tactical)
-    if (ctx.isNearDemolitionCache && !ctx.isInsideVehicle) {
-      return this.activateCandidate(
-        {
-          id: 'tactical_plant_charge_near',
-          tier: 1,
-          priority: 'tactical',
-          text: isTouch
-            ? 'DEMOLITION ZONE — TAP [INTERACT] OR PLACE [C4] TO DESTROY CACHE'
-            : 'DEMOLITION ZONE — PRESS [E] TO PLANT CHARGE OR DETONATE PLACED [5] C4',
-          actionKey: isTouch ? 'INTERACT / C4' : 'E / 5',
-          dismissible: true,
-        },
-        ctx.nowSec,
-        3.0,
-        1.5,
-      );
+    // 2. Tactical Objective Hints
+    for (const rule of this.rules) {
+      if (rule.priority === 'tactical' && rule.match(ctx)) {
+        const { text, actionKey } = rule.build(ctx, isTouch);
+        return this.activateCandidate(
+          {
+            id: rule.id,
+            tier: rule.tier,
+            priority: rule.priority,
+            text,
+            actionKey,
+            dismissible: rule.dismissible,
+          },
+          ctx.nowSec,
+          rule.durationSec,
+          rule.minCooldownSec
+        );
+      }
     }
 
-    if (ctx.isPlayerNearExtraction && ctx.extractionStatus === 'locked' && ctx.extractionBlockReason) {
-      return this.activateCandidate(
-        {
-          id: 'tactical_extraction_locked',
-          tier: 1,
-          priority: 'tactical',
-          text: `EXTRACTION LOCKED — ${ctx.extractionBlockReason.toUpperCase()}`,
-          actionKey: 'OBJECTIVE',
-          dismissible: true,
-        },
-        ctx.nowSec,
-        4.0,
-        2.0,
-      );
-    }
+    const isHintConditionInvalidated = (hint: ActiveTacticalHint): boolean => {
+      const activeRule = this.rules.find((r) => r.id === hint.id);
+      if (!activeRule) return true;
+      return activeRule.isInvalidated ? activeRule.isInvalidated(ctx) : false;
+    };
 
-    if (ctx.isNearSabotageTarget && !ctx.isInsideVehicle && !ctx.hasPrimaryInteractPrompt) {
-      return this.activateCandidate(
-        {
-          id: 'tactical_sabotage_near',
-          tier: 1,
-          priority: 'tactical',
-          text: isTouch
-            ? 'TARGET IN RANGE — TAP [INTERACT] TO SABOTAGE OR USE EXPLOSIVES'
-            : 'TARGET IN RANGE — PRESS [E] TO SABOTAGE OR ENGAGE WITH ORDNANCE',
-          actionKey: isTouch ? 'INTERACT' : 'E',
-          dismissible: true,
-        },
-        ctx.nowSec,
-        3.0,
-        4.0,
-      );
-    }
-
-    const isHintConditionInvalidated = (hint: ActiveTacticalHint): boolean =>
-      (hint.id === 'critical_find_cover' && ctx.healthPct > 0.35) ||
-      (hint.id === 'critical_reload_now' && (ctx.magazineAmmo > 0 || ctx.isReloading)) ||
-      (hint.id === 'tactical_plant_charge_near' && !ctx.isNearDemolitionCache) ||
-      (hint.id === 'tactical_sabotage_near' &&
-        (!ctx.isNearSabotageTarget || Boolean(ctx.hasPrimaryInteractPrompt))) ||
-      (hint.id === 'tactical_extraction_locked' &&
-        (!ctx.isPlayerNearExtraction || ctx.extractionStatus !== 'locked')) ||
-      (hint.id === 'onboarding_air_lock' && ctx.hasEquippedStingerOrRpg) ||
-      (hint.id === 'onboarding_vehicle_board' &&
-        (!ctx.isNearVehicle || Boolean(ctx.hasPrimaryInteractPrompt)));
-
-    // Suppress lower-priority onboarding hints during intense combat
+    // Intense combat suppression of onboarding hints
     if (ctx.isIntenseCombat) {
       if (this.activeHint && this.activeHint.priority === 'onboarding') {
         this.activeHint = null;
@@ -310,68 +419,29 @@ export class TacticalGuidanceSystem implements IResettable {
       return null;
     }
 
-    // 3. ADAPTIVE ONBOARDING & MECHANIC HINTS (Cooldown-gated, dismissible, auto-clearing)
-    if (ctx.hasActiveAirObjective && !ctx.hasEquippedStingerOrRpg && !ctx.isInsideVehicle) {
-      const candidate = this.tryOnboardingCandidate(
-        {
-          id: 'onboarding_air_lock',
-          tier: 1,
-          priority: 'onboarding',
-          text: isTouch
-            ? 'AIR THREAT ACTIVE — TAP [STINGER] OR [RPG] & HOLD [ADS] TO LOCK ON'
-            : 'AIR THREAT ACTIVE — EQUIP [8] FIM-92X STINGER & HOLD RMB TO LOCK ON',
-          actionKey: isTouch ? 'STINGER' : '8',
-          dismissible: true,
-        },
-        ctx.nowSec,
-        6.0,
-        24.0,
-        3,
-      );
-      if (candidate) return candidate;
+    // 3. Onboarding & Mechanic Guidance Hints
+    for (const rule of this.rules) {
+      if (rule.priority === 'onboarding' && rule.match(ctx)) {
+        const { text, actionKey } = rule.build(ctx, isTouch);
+        const candidate = this.tryOnboardingCandidate(
+          {
+            id: rule.id,
+            tier: rule.tier,
+            priority: rule.priority,
+            text,
+            actionKey,
+            dismissible: rule.dismissible,
+          },
+          ctx.nowSec,
+          rule.durationSec,
+          rule.minCooldownSec,
+          rule.maxTimesPerSession ?? 2
+        );
+        if (candidate) return candidate;
+      }
     }
 
-    if (ctx.isPlantChargeStageActive && ctx.hasC4Available && !ctx.isNearDemolitionCache && !ctx.isInsideVehicle) {
-      const candidate = this.tryOnboardingCandidate(
-        {
-          id: 'onboarding_demolition_stage',
-          tier: 1,
-          priority: 'onboarding',
-          text: isTouch
-            ? 'DEMOLITION STAGE — APPROACH CACHE FOR [INTERACT] CHARGE OR PLACE [C4] WITHIN 6.5M'
-            : 'DEMOLITION STAGE — APPROACH CACHE FOR [E] CHARGE OR PLACE [5] C4 WITHIN 6.5M',
-          actionKey: isTouch ? 'C4 / E' : 'E / 5',
-          dismissible: true,
-        },
-        ctx.nowSec,
-        6.5,
-        32.0,
-        2,
-      );
-      if (candidate) return candidate;
-    }
-
-    if (ctx.isNearVehicle && !ctx.isInsideVehicle && !ctx.hasPrimaryInteractPrompt) {
-      const candidate = this.tryOnboardingCandidate(
-        {
-          id: 'onboarding_vehicle_board',
-          tier: 1,
-          priority: 'onboarding',
-          text: isTouch
-            ? 'ARMORED VEHICLE READY — TAP [BOARD] TO PILOTING & CANNON CONTROLS'
-            : 'ARMORED VEHICLE READY — PRESS [E] TO BOARD & [F] FOR COAXIAL MG',
-          actionKey: isTouch ? 'BOARD' : 'E',
-          dismissible: true,
-        },
-        ctx.nowSec,
-        5.0,
-        28.0,
-        2,
-      );
-      if (candidate) return candidate;
-    }
-
-    // Keep current hint alive if it hasn't expired and its condition wasn't invalidated
+    // Maintain current active hint until expiration or invalidation
     if (this.activeHint && ctx.nowSec < this.activeHintExpiresAtSec) {
       if (isHintConditionInvalidated(this.activeHint)) {
         this.activeHint = null;
@@ -388,7 +458,7 @@ export class TacticalGuidanceSystem implements IResettable {
     hint: ActiveTacticalHint,
     nowSec: number,
     durationSec: number,
-    minCooldownSec: number,
+    minCooldownSec: number
   ): ActiveTacticalHint | null {
     if (hint.dismissible && this.isDismissedFn(hint.id)) {
       return null;
@@ -414,7 +484,7 @@ export class TacticalGuidanceSystem implements IResettable {
     nowSec: number,
     durationSec: number,
     cooldownSec: number,
-    maxTimesPerSession: number,
+    maxTimesPerSession: number
   ): ActiveTacticalHint | null {
     if (this.isDismissedFn(hint.id)) {
       return null;

@@ -116,8 +116,8 @@ function getLayer(relPath: string): Layer {
 const SCHEMA_TO_DATA_ALLOWLIST = new Set<string>([]);
 
 const STORES_TO_GAMEPLAY_ALLOWLIST = new Set<string>([
-  'src/stores/gameSessionStore.ts -> src/gameplay/combat/CombatTelemetryRecorder.ts',
-  'src/stores/gameSessionStore.ts -> src/gameplay/diagnostics/PlaytestTelemetrySummary.ts',
+  'src/stores/gameSessionStore.ts -> src/gameplay/contracts/CombatTelemetryContracts.ts',
+  'src/stores/gameSessionStore.ts -> src/gameplay/contracts/PlaytestReportContracts.ts',
 ]);
 
 const RENDERING_TO_ENGINE_ALLOWLIST = new Set<string>([]);

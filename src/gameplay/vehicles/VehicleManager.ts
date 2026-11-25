@@ -20,6 +20,7 @@ import { MiniMapBlip, VehicleCameraMode, VehicleDriveGear } from '@/src/schemas/
 import { VehicleType } from '@/src/schemas/mission.schema';
 import { buildVehicleRig } from '@/src/world/rigs/VehicleRigBuilder';
 import { BallisticSolver } from '@/src/gameplay/combat/BallisticSolver';
+import { stepRangedCombatantCycle } from '@/src/gameplay/combat/RangedCombatCycle';
 import { CombatEngagementCoordinator } from '@/src/gameplay/combat/CombatEngagementCoordinator';
 import { CombatTelemetryRecorder, EnemyDebugInspectorRow } from '@/src/gameplay/combat/CombatTelemetryRecorder';
 import { PlayerController } from '@/src/gameplay/player/PlayerController';
@@ -569,6 +570,7 @@ export class VehicleManager implements IResettable {
     let chosenX = veh.position.x + candidates[0][0];
     let chosenZ = veh.position.z + candidates[0][1];
     let chosenY = veh.position.y;
+    let foundValidEgress = false;
 
     if (collision) {
       const testPos = new THREE.Vector3();
@@ -604,7 +606,19 @@ export class VehicleManager implements IResettable {
           chosenX = tx;
           chosenY = ty;
           chosenZ = tz;
+          foundValidEgress = true;
           break;
+        }
+      }
+
+      // Safe fallback: if all side/rear doors are obstructed by walls, place on top of vehicle deck
+      if (!foundValidEgress) {
+        const roofY = veh.position.y + 1.6;
+        testPos.set(veh.position.x, roofY, veh.position.z);
+        if (collision.canStandUp(testPos, 0.45, 1.8, 'player')) {
+          chosenX = veh.position.x;
+          chosenY = roofY;
+          chosenZ = veh.position.z;
         }
       }
     }
@@ -1183,63 +1197,81 @@ export class VehicleManager implements IResettable {
           );
         }
 
-        if (allowedToFire && v.turretFireCooldown <= 0 && this.ballistics) {
-          if (v.burstShotsRemaining <= 0) {
-            v.burstShotsRemaining = Math.min(v.ammoInMag, 4);
-            v.burstShotIndex = 0;
-          }
+        if (allowedToFire && this.ballistics) {
+          const ballistics = this.ballistics;
+          const combatant = {
+            id: v.id,
+            squadId: v.squadId,
+            domain: 'vehicle' as const,
+            ammoInMag: v.ammoInMag,
+            magSize: v.magSize,
+            fireTimer: v.turretFireCooldown,
+            burstShotsRemaining: v.burstShotsRemaining,
+            burstShotIndex: v.burstShotIndex,
+            isReloading: v.isReloading,
+            reloadTimerSec: v.reloadTimerSec,
+          };
 
-          this._muzzlePos.set(v.position.x, v.position.y + 2.45, v.position.z);
-          const shotRes = this.ballistics.fireWeaponRay(
-            {
-              unitId: v.id,
-              squadId: v.squadId,
-              domain: 'vehicle',
-              weaponClass,
-              muzzleOrigin: this._muzzlePos,
-              aimTarget: exposedTargetPoint,
-              distanceMeters: dPlayer,
-              unitAccuracy: v.type === 'enemy_apc' ? 0.56 : 0.48,
-              isMoving: v.speed > 1.0,
-              aimDurationSec: 0.4,
-              burstShotIndex: v.burstShotIndex,
-              isSuppressedOrStaggered: false,
-              isSuppressionFire: false,
-              difficultyProfile: diffProf,
-              ignoreColliderId: v.collider.id,
-              attackerArchetype: v.type,
-              attackerName: v.displayName,
+          stepRangedCombatantCycle({
+            combatant,
+            dt,
+            rpm: Math.round(60 / weaponProf.shotIntervalSec),
+            burstSize: 4,
+            burstPauseSec: v.type === 'enemy_apc' ? 1.45 : 1.75,
+            burstPauseMultiplier: diffProf.burstPauseMultiplier,
+            canFireCondition: allowedToFire,
+            onFireShot: (burstIdx) => {
+              this._muzzlePos.set(v.position.x, v.position.y + 2.45, v.position.z);
+              const shotRes = ballistics.fireWeaponRay(
+                {
+                  unitId: v.id,
+                  squadId: v.squadId,
+                  domain: 'vehicle',
+                  weaponClass,
+                  muzzleOrigin: this._muzzlePos,
+                  aimTarget: exposedTargetPoint,
+                  distanceMeters: dPlayer,
+                  unitAccuracy: v.type === 'enemy_apc' ? 0.56 : 0.48,
+                  isMoving: v.speed > 1.0,
+                  aimDurationSec: 0.4,
+                  burstShotIndex: burstIdx,
+                  isSuppressedOrStaggered: false,
+                  isSuppressionFire: false,
+                  difficultyProfile: diffProf,
+                  ignoreColliderId: v.collider.id,
+                  attackerArchetype: v.type,
+                  attackerName: v.displayName,
+                },
+                player,
+                collision
+              );
+
+              this.audio.playSpatial('shot_lmg', v.position.x, v.position.y + 2, v.position.z, 5, 0.48);
+              v.lastSpreadRad = shotRes.spreadRad;
+              if (shotRes.hitPlayer && shotRes.damageApplied > 0) {
+                v.lastDamageDealt = shotRes.damageApplied;
+                v.lastDamageTimeSec = nowSec;
+              }
             },
-            player,
-            collision
-          );
+            onBurstComplete: () => {
+              this.coordinator?.releaseLease(v.id, 'vehicle_burst_complete', true);
+              const beforeCooldown = v.state;
+              v.state = 'ALERTED';
+              v.reactionTimerSec = 0.55;
+              this.telemetry?.recordStateTransition(v.id, v.squadId, 'vehicle', beforeCooldown, 'ALERTED');
+            },
+            onReloadStart: () => {
+              v.reloadTimerSec = weaponProf.reloadDurationSec;
+              this.coordinator?.releaseLease(v.id, 'vehicle_reload');
+            },
+          });
 
-          this.audio.playSpatial('shot_lmg', v.position.x, v.position.y + 2, v.position.z, 5, 0.48);
-          v.lastSpreadRad = shotRes.spreadRad;
-          if (shotRes.hitPlayer && shotRes.damageApplied > 0) {
-            v.lastDamageDealt = shotRes.damageApplied;
-            v.lastDamageTimeSec = nowSec;
-          }
-
-          v.ammoInMag--;
-          v.burstShotsRemaining--;
-          v.burstShotIndex++;
-
-          if (v.ammoInMag <= 0) {
-            v.isReloading = true;
-            v.reloadTimerSec = weaponProf.reloadDurationSec;
-            this.coordinator?.releaseLease(v.id, 'vehicle_reload');
-          } else if (v.burstShotsRemaining > 0) {
-            v.turretFireCooldown = weaponProf.shotIntervalSec;
-          } else {
-            v.turretFireCooldown =
-              (v.type === 'enemy_apc' ? 1.45 : 1.75) * diffProf.burstPauseMultiplier;
-            this.coordinator?.releaseLease(v.id, 'vehicle_burst_complete', true);
-            const beforeCooldown = v.state;
-            v.state = 'ALERTED';
-            v.reactionTimerSec = 0.55;
-            this.telemetry?.recordStateTransition(v.id, v.squadId, 'vehicle', beforeCooldown, 'ALERTED');
-          }
+          v.ammoInMag = combatant.ammoInMag;
+          v.burstShotsRemaining = combatant.burstShotsRemaining;
+          v.burstShotIndex = combatant.burstShotIndex;
+          v.isReloading = combatant.isReloading;
+          v.reloadTimerSec = combatant.reloadTimerSec;
+          v.turretFireCooldown = combatant.fireTimer;
         }
       }
 
