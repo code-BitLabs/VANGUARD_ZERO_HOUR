@@ -6,7 +6,7 @@ import {
   ObjectiveActionMetadata,
   ObjectiveType,
 } from '@/src/schemas/mission.schema';
-import { SustainmentEconomySnapshot } from '@/src/gameplay/interactables/SustainmentEconomyManager';
+import { SustainmentEconomySnapshot } from '@/src/gameplay/interactables/SustainmentTypes';
 import { WeaponId } from '@/src/schemas/weapon.schema';
 
 export interface MissionAttemptContext {

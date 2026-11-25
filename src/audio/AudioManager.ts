@@ -12,6 +12,7 @@ import {
   WEAPON_SHOT_SOUNDS,
 } from './SfxSynthesizer';
 import type { SpatialAcousticEngine, ImpactSurfaceMaterial, SpatialAudioComputeInput } from './SpatialAcousticEngine';
+import { AudioBufferPrewarmer } from './AudioBufferPrewarmer';
 
 export type { SoundId } from './SfxSynthesizer';
 
@@ -105,8 +106,13 @@ export class AudioManager {
 
   private activeLoopNodes: Array<{ stop: () => void }> = [];
   private radioVoiceCueCount = 0;
-  private prewarmQueue: SoundId[] = [];
-  private prewarmTimerId: ReturnType<typeof setTimeout> | null = null;
+  private readonly prewarmer = new AudioBufferPrewarmer({
+    isReady: () => this.ctx !== null,
+    hasBuffer: (id) => this.buffers.has(id),
+    buildBuffer: (id) => {
+      this.getOrCreateBuffer(id);
+    },
+  });
   private spatialOcclusionProbe:
     | ((lx: number, ly: number, lz: number, sx: number, sy: number, sz: number) => boolean)
     | null = null;
@@ -400,63 +406,15 @@ export class AudioManager {
   }
 
   public schedulePrewarm(prioritySounds: readonly SoundId[] = CORE_PREWARM_SOUND_IDS): void {
-    if (!this.ctx) return;
-    const queued = new Set(this.prewarmQueue);
-    for (let i = 0; i < prioritySounds.length; i++) {
-      const sid = prioritySounds[i];
-      if (!this.buffers.has(sid) && !queued.has(sid)) {
-        this.prewarmQueue.push(sid);
-        queued.add(sid);
-      }
-    }
-    if (this.prewarmQueue.length === 0 || this.prewarmTimerId !== null) return;
-    this.prewarmTimerId = globalThis.setTimeout(this.runPrewarmSlice, 16);
+    this.prewarmer.schedule(prioritySounds);
   }
 
   public prewarmBuffersSync(ids: readonly SoundId[] = CORE_PREWARM_SOUND_IDS): number {
-    if (!this.ctx) return 0;
-    let built = 0;
-    for (let i = 0; i < ids.length; i++) {
-      const sid = ids[i];
-      if (!this.buffers.has(sid)) {
-        this.getOrCreateBuffer(sid);
-        built++;
-      }
-    }
-    return built;
+    return this.prewarmer.prewarmSync(ids);
   }
 
   private cancelScheduledPrewarm(): void {
-    if (this.prewarmTimerId !== null) {
-      globalThis.clearTimeout(this.prewarmTimerId);
-    }
-    this.prewarmTimerId = null;
-    this.prewarmQueue.length = 0;
-  }
-
-  private readonly runPrewarmSlice = (): void => {
-    this.prewarmTimerId = null;
-    if (!this.ctx || this.prewarmQueue.length === 0) return;
-    this.pumpPrewarmSlice(3.5);
-    if (this.prewarmQueue.length > 0) {
-      this.prewarmTimerId = globalThis.setTimeout(this.runPrewarmSlice, 16);
-    }
-  };
-
-  private pumpPrewarmSlice(budgetMs: number): void {
-    if (!this.ctx) {
-      this.prewarmQueue.length = 0;
-      return;
-    }
-    const startMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    while (this.prewarmQueue.length > 0) {
-      const sid = this.prewarmQueue.shift()!;
-      if (!this.buffers.has(sid)) {
-        this.getOrCreateBuffer(sid);
-      }
-      const elapsed = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - startMs;
-      if (elapsed >= budgetMs) break;
-    }
+    this.prewarmer.cancel();
   }
 
   private getOrCreateBuffer(id: SoundId): AudioBuffer | null {

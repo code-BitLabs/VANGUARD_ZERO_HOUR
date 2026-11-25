@@ -6,7 +6,7 @@ import { VFXPool } from '@/src/effects/VFXPool';
 import { CollisionWorld } from '@/src/physics/CollisionWorld';
 import { Difficulty, MapId } from '@/src/schemas/common.schema';
 import { PlayerController } from '@/src/gameplay/player/PlayerController';
-import { getDifficultyRecoveryProfile } from './SustainmentEconomyManager';
+import { getDifficultyRecoveryProfile } from './SustainmentTypes';
 import { SimulationRng } from '@/src/gameplay/simulation/SimulationRng';
 
 export interface HealthPickupItem {

@@ -5,12 +5,10 @@ import {
   PlayerHitZone,
 } from '@/src/schemas/combat.schema';
 import type { PhysicsWorldDiagnosticsSnapshot } from '@/src/physics/contracts/PhysicsTypes';
-
 import type {
   BlockerCategory,
   CombatDebugSnapshot,
   CombatEventKind,
-  CombatEventRecord,
   CoordinatorTelemetrySnapshot,
   DamageTelemetryRecord,
   DestructionTelemetryRecord,
@@ -26,6 +24,8 @@ import type {
   ShotTelemetryRecord,
   SurvivalBucket,
 } from '@/src/core/contracts/telemetry';
+import { CombatEventRingBuffer } from './telemetry/CombatEventRingBuffer';
+import { CombatMetricsAggregator } from './telemetry/CombatMetricsAggregator';
 
 const VALID_STATE_TRANSITIONS = new Set<string>([
   'UNAWARE->SUSPICIOUS',
@@ -81,92 +81,26 @@ const VALID_STATE_TRANSITIONS = new Set<string>([
   'RETREATING->DEAD',
 ]);
 
+/**
+ * Combat telemetry facade.
+ *
+ * Orchestrates three owners:
+ * - `CombatEventRingBuffer`: bounded record storage + sequence ids
+ * - `CombatMetricsAggregator`: counters, timing, attribution
+ * - this class: mission identity, FSM transition integrity, presentation feeds
+ *   (movement/flight/ordnance/performance/resources/physics) and snapshot assembly.
+ */
 export class CombatTelemetryRecorder {
-  public static readonly MAX_EVENTS = 500;
-  public static readonly MAX_SHOTS = 256;
-  public static readonly MAX_DAMAGE_RECORDS = 192;
-  public static readonly MAX_EXPLOSIONS = 96;
-  public static readonly MAX_DESTRUCTIONS = 96;
+  public static readonly MAX_EVENTS = CombatEventRingBuffer.MAX_EVENTS;
+  public static readonly MAX_SHOTS = CombatEventRingBuffer.MAX_SHOTS;
+  public static readonly MAX_DAMAGE_RECORDS = CombatEventRingBuffer.MAX_DAMAGE_RECORDS;
+  public static readonly MAX_EXPLOSIONS = CombatEventRingBuffer.MAX_EXPLOSIONS;
+  public static readonly MAX_DESTRUCTIONS = CombatEventRingBuffer.MAX_DESTRUCTIONS;
 
-  private seqEvent = 0;
-  private seqShot = 0;
-  private seqExplosion = 0;
-  private elapsedSec = 0;
   private missionId = 1;
+  private readonly buffer = new CombatEventRingBuffer();
+  private readonly metrics = new CombatMetricsAggregator();
 
-  private eventsRing: CombatEventRecord[] = [];
-  private shotsRing: ShotTelemetryRecord[] = [];
-  private damageRing: DamageTelemetryRecord[] = [];
-  private explosionsRing: ExplosionTelemetryRecord[] = [];
-  private destructionsRing: DestructionTelemetryRecord[] = [];
-  private warningsList: DiagnosticWarning[] = [];
-
-  private totalShotsFired = 0;
-  private totalShotsHit = 0;
-  private totalShotsMissed = 0;
-  private totalShotsBlockedByCover = 0;
-  private totalDamageReceived = 0;
-  private totalArmorAbsorbed = 0;
-  private totalHealthLost = 0;
-  private duplicateDamageBlockedCount = 0;
-  private tunnelingBlockedCount = 0;
-  private speedOutliersCount = 0;
-  private tokenStarvationCount = 0;
-  private invalidAttackAttempts = 0;
-  private tokenLatencySumMs = 0;
-  private tokenLatencySamples = 0;
-
-  private raycastsExecuted = 0;
-  private raycastMsSum = 0;
-  private raycastMaxMs = 0;
-  private blockedByCategory: Record<BlockerCategory, number> = {
-    WORLD: 0,
-    COVER: 0,
-    VEHICLE: 0,
-    DESTRUCTIBLE: 0,
-  };
-
-  private hitZoneCounts: Record<PlayerHitZone, number> = {
-    head: 0,
-    upper_torso: 0,
-    lower_body: 0,
-    splash: 0,
-  };
-
-  private detectedSet = new Set<string>();
-  private grantedTokenSet = new Set<string>();
-  private firedSet = new Set<string>();
-
-  private timeFirstDetectionSec: number | null = null;
-  private timeFirstDamageSec: number | null = null;
-  private timePlayerDeathSec: number | null = null;
-  private playerDeathCount = 0;
-  private timeBelowCriticalHpSec = 0;
-  private fatalDamageSource: FatalDamageAttribution | null = null;
-  private timeFirstKillSec: number | null = null;
-  private killsByWeapon = new Map<string, number>();
-  private totalHealthRegenerated = 0;
-  private totalArmorRestored = 0;
-  private healthPickupsCollected = 0;
-  private supplyCratesUsed = 0;
-  private playerShotsFired = 0;
-  private playerShotsHit = 0;
-  private playerEnemyZoneHits = { head: 0, upper_torso: 0, lower_body: 0 };
-  private objectiveCompletedAtSec: Record<string, number | null> = {};
-  private missionRestartCount = 0;
-  private timeSpentExposedSec = 0;
-  private timeSpentInCoverSec = 0;
-  private currentlyExposed = false;
-  private lastLeftCoverTimeSec: number | null = null;
-  private leaveCoverToFirstHitSec: number | null = null;
-
-  private damageByDomain: Record<CombatDomain, number> = {
-    ground: 0,
-    air: 0,
-    vehicle: 0,
-  };
-  private damageByWeapon = new Map<string, number>();
-  private statsByEnemy = new Map<string, { damage: number; hits: number; shots: number }>();
   private lastEnemyStates = new Map<string, EnemyAwarenessState>();
   private enemyTransitionCounts = new Map<
     string,
@@ -303,74 +237,23 @@ export class CombatTelemetryRecorder {
     traversalIntegrityFlags: [],
   };
 
+  private readonly rollingDamageSource = (windowSec: number): number =>
+    this.buffer.getRollingDamage(windowSec, this.metrics.getElapsedSec());
+
   setMissionId(missionId: number): void {
     if (this.missionId !== missionId) {
-      this.missionRestartCount = 0;
-      this.playerDeathCount = 0;
+      this.metrics.onMissionChanged();
     }
     this.missionId = missionId;
   }
 
   recordMissionRestart(): void {
-    this.missionRestartCount++;
+    this.metrics.recordMissionRestart();
   }
 
   reset(): void {
-    this.seqEvent = 0;
-    this.seqShot = 0;
-    this.seqExplosion = 0;
-    this.elapsedSec = 0;
-    this.eventsRing = [];
-    this.shotsRing = [];
-    this.damageRing = [];
-    this.explosionsRing = [];
-    this.destructionsRing = [];
-    this.warningsList = [];
-    this.totalShotsFired = 0;
-    this.totalShotsHit = 0;
-    this.totalShotsMissed = 0;
-    this.totalShotsBlockedByCover = 0;
-    this.totalDamageReceived = 0;
-    this.totalArmorAbsorbed = 0;
-    this.totalHealthLost = 0;
-    this.duplicateDamageBlockedCount = 0;
-    this.tunnelingBlockedCount = 0;
-    this.speedOutliersCount = 0;
-    this.tokenStarvationCount = 0;
-    this.invalidAttackAttempts = 0;
-    this.tokenLatencySumMs = 0;
-    this.tokenLatencySamples = 0;
-    this.raycastsExecuted = 0;
-    this.raycastMsSum = 0;
-    this.raycastMaxMs = 0;
-    this.blockedByCategory = { WORLD: 0, COVER: 0, VEHICLE: 0, DESTRUCTIBLE: 0 };
-    this.hitZoneCounts = { head: 0, upper_torso: 0, lower_body: 0, splash: 0 };
-    this.detectedSet.clear();
-    this.grantedTokenSet.clear();
-    this.firedSet.clear();
-    this.timeFirstDetectionSec = null;
-    this.timeFirstDamageSec = null;
-    this.timePlayerDeathSec = null;
-    this.timeBelowCriticalHpSec = 0;
-    this.fatalDamageSource = null;
-    this.timeFirstKillSec = null;
-    this.killsByWeapon.clear();
-    this.totalHealthRegenerated = 0;
-    this.totalArmorRestored = 0;
-    this.healthPickupsCollected = 0;
-    this.supplyCratesUsed = 0;
-    this.playerShotsFired = 0;
-    this.playerShotsHit = 0;
-    this.playerEnemyZoneHits = { head: 0, upper_torso: 0, lower_body: 0 };
-    this.objectiveCompletedAtSec = {};
-    this.timeSpentExposedSec = 0;
-    this.timeSpentInCoverSec = 0;
-    this.currentlyExposed = false;
-    this.lastLeftCoverTimeSec = null;
-    this.leaveCoverToFirstHitSec = null;
-    this.damageByDomain = { ground: 0, air: 0, vehicle: 0 };
-    this.damageByWeapon.clear();
-    this.statsByEnemy.clear();
+    this.buffer.reset();
+    this.metrics.reset();
     this.lastEnemyStates.clear();
     this.enemyTransitionCounts.clear();
     this.enemyTransitionDirectTracked.clear();
@@ -378,138 +261,98 @@ export class CombatTelemetryRecorder {
   }
 
   tickExposure(dt: number, isPlayerExposedToAnyLos: boolean, isCriticalHp = false): void {
-    this.elapsedSec += dt;
-    if (isCriticalHp) {
-      this.timeBelowCriticalHpSec += dt;
-    }
-    if (isPlayerExposedToAnyLos) {
-      if (!this.currentlyExposed) {
-        this.currentlyExposed = true;
-        this.lastLeftCoverTimeSec = this.elapsedSec;
-      }
-      this.timeSpentExposedSec += dt;
-    } else {
-      this.currentlyExposed = false;
-      this.timeSpentInCoverSec += dt;
-    }
+    this.metrics.tickExposure(dt, isPlayerExposedToAnyLos, isCriticalHp);
   }
 
   recordPlayerKill(weaponId: string): void {
-    if (this.timeFirstKillSec === null) {
-      this.timeFirstKillSec = Number(this.elapsedSec.toFixed(2));
-    }
-    this.killsByWeapon.set(weaponId, (this.killsByWeapon.get(weaponId) ?? 0) + 1);
+    this.metrics.recordPlayerKill(weaponId);
   }
 
   getTotalKills(): number {
-    let total = 0;
-    this.killsByWeapon.forEach((count) => {
-      total += count;
-    });
-    return total;
+    return this.metrics.getTotalKills();
   }
 
   recordHealthRegenerated(amount: number): void {
-    if (amount > 0) {
-      this.totalHealthRegenerated += amount;
-    }
+    this.metrics.recordHealthRegenerated(amount);
   }
 
   recordArmorRestored(amount: number): void {
-    if (amount > 0) {
-      this.totalArmorRestored += amount;
-    }
+    this.metrics.recordArmorRestored(amount);
   }
 
   recordHealthPickupCollected(amount: number): void {
-    this.healthPickupsCollected++;
-    if (amount > 0) {
-      this.totalHealthRegenerated += amount;
-    }
+    this.metrics.recordHealthPickupCollected(amount);
   }
 
   recordSupplyCrateUsed(): void {
-    this.supplyCratesUsed++;
+    this.metrics.recordSupplyCrateUsed();
   }
 
-  getSurvivalBucket(timeSec = this.timePlayerDeathSec ?? this.elapsedSec): SurvivalBucket {
-    if (timeSec < 15) return '0-15s';
-    if (timeSec < 30) return '15-30s';
-    if (timeSec < 60) return '30-60s';
-    return '>60s';
+  getSurvivalBucket(timeSec?: number): SurvivalBucket {
+    return this.metrics.getSurvivalBucket(timeSec);
   }
 
   getLastFiveDamageEvents(): DamageTelemetryRecord[] {
-    return this.damageRing.slice(-5);
+    return this.buffer.getLastFiveDamages();
   }
 
   getFatalDamageAttribution(): FatalDamageAttribution | null {
-    return this.fatalDamageSource ? { ...this.fatalDamageSource } : null;
+    return this.metrics.getFatalDamageAttribution();
   }
 
   getTotalDamageReceived(): number {
-    return Number(this.totalDamageReceived.toFixed(1));
+    return this.metrics.getTotalDamageReceived();
   }
 
   getPlayerDeathCount(): number {
-    return this.playerDeathCount;
+    return this.metrics.getPlayerDeathCount();
   }
 
   getElapsedSec(): number {
-    return this.elapsedSec;
+    return this.metrics.getElapsedSec();
   }
 
   nextShotId(): number {
-    return ++this.seqShot;
+    return this.buffer.nextShotId();
   }
 
   nextExplosionId(): number {
-    return ++this.seqExplosion;
+    return this.buffer.nextExplosionId();
   }
 
   recordDuplicateDamageBlocked(): void {
-    this.duplicateDamageBlockedCount++;
+    this.metrics.recordDuplicateDamageBlocked();
   }
 
   recordTunnelingBlocked(): void {
-    this.tunnelingBlockedCount++;
+    this.metrics.recordTunnelingBlocked();
   }
 
   recordSpeedOutlier(): void {
-    this.speedOutliersCount++;
+    this.metrics.recordSpeedOutlier();
   }
 
   recordTokenLatency(ms: number): void {
-    this.tokenLatencySumMs += ms;
-    this.tokenLatencySamples++;
+    this.metrics.recordTokenLatency(ms);
   }
 
   recordTokenStarvation(): void {
-    this.tokenStarvationCount++;
+    this.metrics.recordTokenStarvation();
   }
 
   recordInvalidAttackAttempt(): void {
-    this.invalidAttackAttempts++;
+    this.metrics.recordInvalidAttackAttempt();
   }
 
   recordRaycastTiming(ms: number, blockerCategory: BlockerCategory | null): void {
-    this.raycastsExecuted++;
-    this.raycastMsSum += ms;
-    if (ms > this.raycastMaxMs) this.raycastMaxMs = ms;
-    if (blockerCategory) {
-      this.blockedByCategory[blockerCategory] = (this.blockedByCategory[blockerCategory] ?? 0) + 1;
-    }
+    this.metrics.recordRaycastTiming(ms, blockerCategory);
   }
 
   recordExplosion(rec: Omit<ExplosionTelemetryRecord, 'timestampSec'>): void {
-    const full: ExplosionTelemetryRecord = {
+    this.buffer.appendExplosion({
       ...rec,
-      timestampSec: Number(this.elapsedSec.toFixed(2)),
-    };
-    if (this.explosionsRing.length >= CombatTelemetryRecorder.MAX_EXPLOSIONS) {
-      this.explosionsRing.shift();
-    }
-    this.explosionsRing.push(full);
+      timestampSec: Number(this.metrics.getElapsedSec().toFixed(2)),
+    });
     this.recordEvent(
       rec.isStrategic ? 'NUKE_EVENT' : 'EXPLOSION',
       rec.explosiveId,
@@ -520,14 +363,10 @@ export class CombatTelemetryRecorder {
   }
 
   recordDestruction(rec: Omit<DestructionTelemetryRecord, 'timestampSec'>): void {
-    const full: DestructionTelemetryRecord = {
+    this.buffer.appendDestruction({
       ...rec,
-      timestampSec: Number(this.elapsedSec.toFixed(2)),
-    };
-    if (this.destructionsRing.length >= CombatTelemetryRecorder.MAX_DESTRUCTIONS) {
-      this.destructionsRing.shift();
-    }
-    this.destructionsRing.push(full);
+      timestampSec: Number(this.metrics.getElapsedSec().toFixed(2)),
+    });
     this.recordEvent(
       'DESTRUCTION',
       rec.id,
@@ -558,40 +397,16 @@ export class CombatTelemetryRecorder {
   }
 
   setWarnings(warnings: DiagnosticWarning[]): void {
-    this.warningsList = warnings;
+    this.buffer.setWarnings(warnings);
   }
 
   setPhysicsDiagnostics(physics: PhysicsWorldDiagnosticsSnapshot): void {
     this.latestPhysics = physics;
-    if (physics.tunnelingPreventedTotal > this.tunnelingBlockedCount) {
-      this.tunnelingBlockedCount = physics.tunnelingPreventedTotal;
-    }
+    this.metrics.applyPhysicsTunnelingCount(physics.tunnelingPreventedTotal);
   }
 
   recordPlayerDeath(): void {
-    if (this.timePlayerDeathSec !== null) return;
-    this.timePlayerDeathSec = Number(this.elapsedSec.toFixed(2));
-    this.playerDeathCount++;
-    const lastDmg = this.damageRing[this.damageRing.length - 1];
-    if (lastDmg) {
-      this.fatalDamageSource = {
-        unitId: lastDmg.unitId,
-        squadId: lastDmg.squadId,
-        domain: lastDmg.domain,
-        weaponClass: lastDmg.weaponClass,
-        hitZone: lastDmg.hitZone,
-        timestampSec: lastDmg.timestampSec,
-        attackerArchetype: lastDmg.attackerArchetype ?? lastDmg.domain,
-        attackerName: lastDmg.attackerName ?? lastDmg.unitId,
-        weaponLabel: lastDmg.weaponLabel ?? lastDmg.weaponClass,
-        distanceMeters: lastDmg.distanceMeters ?? 0,
-        rawDamage: lastDmg.rawDamage ?? lastDmg.damage,
-        healthLost: lastDmg.healthLost,
-        armorAbsorbed: lastDmg.armorAbsorbed,
-        inVehicle: Boolean(lastDmg.inVehicle),
-        incomingAngleRad: lastDmg.incomingAngleRad ?? 0,
-      };
-    }
+    this.metrics.recordPlayerDeath(this.buffer.getLastDamage());
   }
 
   setPlayerWeaponTelemetry(
@@ -599,13 +414,11 @@ export class CombatTelemetryRecorder {
     shotsHit: number,
     zoneHits: { head: number; upper_torso: number; lower_body: number }
   ): void {
-    this.playerShotsFired = shotsFired;
-    this.playerShotsHit = shotsHit;
-    this.playerEnemyZoneHits = { ...zoneHits };
+    this.metrics.setPlayerWeaponTelemetry(shotsFired, shotsHit, zoneHits);
   }
 
   setObjectiveCompletionTelemetry(timestamps: Record<string, number | null>): void {
-    this.objectiveCompletedAtSec = { ...timestamps };
+    this.metrics.setObjectiveCompletionTelemetry(timestamps);
   }
 
   recordEvent(
@@ -615,61 +428,23 @@ export class CombatTelemetryRecorder {
     domain: CombatDomain,
     summary: string
   ): number {
-    if (kind === 'DETECTED') {
-      this.detectedSet.add(unitId);
-      if (this.timeFirstDetectionSec === null) {
-        this.timeFirstDetectionSec = this.elapsedSec;
-      }
-    } else if (kind === 'TOKEN_ACQUIRED') {
-      this.grantedTokenSet.add(unitId);
-    }
-
-    const id = ++this.seqEvent;
-    const rec: CombatEventRecord = {
-      id,
-      timestampSec: Number(this.elapsedSec.toFixed(2)),
+    this.metrics.noteEvent(kind, unitId);
+    return this.buffer.appendEvent({
+      timestampSec: Number(this.metrics.getElapsedSec().toFixed(2)),
       kind,
       unitId,
       squadId,
       domain,
       summary,
-    };
-
-    if (this.eventsRing.length >= CombatTelemetryRecorder.MAX_EVENTS) {
-      this.eventsRing.shift();
-    }
-    this.eventsRing.push(rec);
-    return id;
+    });
   }
 
   recordShot(record: Omit<ShotTelemetryRecord, 'timestampSec'> & { timestampSec?: number }): void {
-    const ts = record.timestampSec ?? Number(this.elapsedSec.toFixed(2));
-    const full: ShotTelemetryRecord = {
+    this.metrics.recordShot(record);
+    this.buffer.appendShot({
       ...record,
-      timestampSec: ts,
-    };
-
-    this.totalShotsFired++;
-    this.firedSet.add(record.unitId);
-
-    const enemyStat = this.statsByEnemy.get(record.unitId) ?? { damage: 0, hits: 0, shots: 0 };
-    enemyStat.shots++;
-
-    if (record.outcome === 'hit_player') {
-      this.totalShotsHit++;
-      enemyStat.hits++;
-      enemyStat.damage += record.damageDealt;
-    } else if (record.outcome === 'blocked_cover') {
-      this.totalShotsBlockedByCover++;
-    } else {
-      this.totalShotsMissed++;
-    }
-    this.statsByEnemy.set(record.unitId, enemyStat);
-
-    if (this.shotsRing.length >= CombatTelemetryRecorder.MAX_SHOTS) {
-      this.shotsRing.shift();
-    }
-    this.shotsRing.push(full);
+      timestampSec: record.timestampSec ?? Number(this.metrics.getElapsedSec().toFixed(2)),
+    });
   }
 
   recordPlayerDamage(
@@ -694,23 +469,11 @@ export class CombatTelemetryRecorder {
   ): void {
     if (damage <= 0) return;
 
-    if (this.timeFirstDamageSec === null) {
-      this.timeFirstDamageSec = this.elapsedSec;
-    }
-    if (this.lastLeftCoverTimeSec !== null && this.leaveCoverToFirstHitSec === null) {
-      this.leaveCoverToFirstHitSec = Math.max(0, this.elapsedSec - this.lastLeftCoverTimeSec);
-    }
-
-    this.totalDamageReceived += damage;
-    this.totalArmorAbsorbed += armorAbsorbed;
-    this.totalHealthLost += healthLost;
-    this.hitZoneCounts[hitZone] = (this.hitZoneCounts[hitZone] ?? 0) + 1;
-    this.damageByDomain[domain] = (this.damageByDomain[domain] ?? 0) + damage;
-    this.damageByWeapon.set(weaponClass, (this.damageByWeapon.get(weaponClass) ?? 0) + damage);
+    this.metrics.recordDamage(damage, armorAbsorbed, healthLost, hitZone, domain, weaponClass);
 
     const rec: DamageTelemetryRecord = {
       shotId,
-      timestampSec: Number(this.elapsedSec.toFixed(2)),
+      timestampSec: Number(this.metrics.getElapsedSec().toFixed(2)),
       unitId,
       squadId,
       domain,
@@ -727,11 +490,7 @@ export class CombatTelemetryRecorder {
       inVehicle: Boolean(meta?.inVehicle),
       incomingAngleRad: Number((meta?.incomingAngleRad ?? 0).toFixed(3)),
     };
-
-    if (this.damageRing.length >= CombatTelemetryRecorder.MAX_DAMAGE_RECORDS) {
-      this.damageRing.shift();
-    }
-    this.damageRing.push(rec);
+    this.buffer.appendDamage(rec);
 
     this.recordEvent(
       'PLAYER_DAMAGED',
@@ -743,18 +502,11 @@ export class CombatTelemetryRecorder {
   }
 
   getRollingDamage(windowSec: number): number {
-    const cutoff = this.elapsedSec - windowSec;
-    let sum = 0;
-    for (let i = this.damageRing.length - 1; i >= 0; i--) {
-      const d = this.damageRing[i];
-      if (d.timestampSec < cutoff) break;
-      sum += d.damage;
-    }
-    return sum;
+    return this.buffer.getRollingDamage(windowSec, this.metrics.getElapsedSec());
   }
 
   getEnemyStats(unitId: string): { damage: number; hits: number; shots: number } {
-    return this.statsByEnemy.get(unitId) ?? { damage: 0, hits: 0, shots: 0 };
+    return this.metrics.getEnemyStats(unitId);
   }
 
   recordStateTransition(
@@ -830,165 +582,38 @@ export class CombatTelemetryRecorder {
       if (e.allowedToFire && (e.state === 'ENGAGING' || e.state === 'SUPPRESSING')) firing++;
     }
 
-    const damageByWeaponObj: Record<string, number> = {};
-    this.damageByWeapon.forEach((v, k) => {
-      damageByWeaponObj[k] = Number(v.toFixed(1));
-    });
-
-    const killsByWeaponObj: Record<string, number> = {};
-    this.killsByWeapon.forEach((v, k) => {
-      killsByWeaponObj[k] = v;
-    });
-
-    const damageByEnemyArr = Array.from(this.statsByEnemy.entries())
-      .map(([unitId, st]) => ({
-        unitId,
-        damage: Number(st.damage.toFixed(1)),
-        hits: st.hits,
-        shots: st.shots,
-      }))
-      .sort((a, b) => b.damage - a.damage)
-      .slice(0, 12);
-
-    const hitPct =
-      this.totalShotsFired > 0
-        ? Number(((this.totalShotsHit / this.totalShotsFired) * 100).toFixed(1))
-        : 0;
-    const blockedPct =
-      this.totalShotsFired > 0
-        ? Number(((this.totalShotsBlockedByCover / this.totalShotsFired) * 100).toFixed(1))
-        : 0;
-
-    const firstDetectToFirstDamageSec =
-      this.timeFirstDetectionSec !== null && this.timeFirstDamageSec !== null
-        ? Number(Math.max(0, this.timeFirstDamageSec - this.timeFirstDetectionSec).toFixed(2))
-        : null;
-
-    const rayAvg =
-      this.raycastsExecuted > 0 ? Number((this.raycastMsSum / this.raycastsExecuted).toFixed(3)) : 0;
-
-    const totalZoneHits =
-      this.playerEnemyZoneHits.head +
-      this.playerEnemyZoneHits.upper_torso +
-      this.playerEnemyZoneHits.lower_body;
-    const zoneRatios =
-      totalZoneHits > 0
-        ? {
-            head: Number(((this.playerEnemyZoneHits.head / totalZoneHits) * 100).toFixed(1)),
-            upper_torso: Number(((this.playerEnemyZoneHits.upper_torso / totalZoneHits) * 100).toFixed(1)),
-            lower_body: Number(((this.playerEnemyZoneHits.lower_body / totalZoneHits) * 100).toFixed(1)),
-          }
-        : { head: 0, upper_torso: 0, lower_body: 0 };
-
     return {
       missionId: this.missionId,
       coordinator,
-      metrics: {
-        elapsedSec: Number(this.elapsedSec.toFixed(1)),
-        enemiesAwareCount: aware,
-        enemiesAimingCount: aiming,
-        enemiesFiringCount: firing,
+      metrics: this.metrics.buildMetrics(
+        aware,
+        aiming,
+        firing,
         incomingProjectilesCount,
-        damageLast2s: Number(this.getRollingDamage(2).toFixed(1)),
-        damageLast5s: Number(this.getRollingDamage(5).toFixed(1)),
-        damageLast10s: Number(this.getRollingDamage(10).toFixed(1)),
-        damageLast30s: Number(this.getRollingDamage(30).toFixed(1)),
-        totalDamageReceived: Number(this.totalDamageReceived.toFixed(1)),
-        totalArmorAbsorbed: Number(this.totalArmorAbsorbed.toFixed(1)),
-        totalHealthLost: Number(this.totalHealthLost.toFixed(1)),
-        duplicateDamageBlockedCount: this.duplicateDamageBlockedCount,
-        hitZoneCounts: { ...this.hitZoneCounts },
-        totalShotsFired: this.totalShotsFired,
-        totalShotsHit: this.totalShotsHit,
-        totalShotsMissed: this.totalShotsMissed,
-        totalShotsBlockedByCover: this.totalShotsBlockedByCover,
-        enemyHitPercentage: hitPct,
-        coverBlockedPercentage: blockedPct,
-        uniqueEnemiesDetectedPlayer: this.detectedSet.size,
-        uniqueEnemiesGrantedToken: this.grantedTokenSet.size,
-        uniqueEnemiesFired: this.firedSet.size,
-        timeFirstDetectionSec:
-          this.timeFirstDetectionSec !== null ? Number(this.timeFirstDetectionSec.toFixed(2)) : null,
-        timeFirstDamageSec:
-          this.timeFirstDamageSec !== null ? Number(this.timeFirstDamageSec.toFixed(2)) : null,
-        firstDetectToFirstDamageSec,
-        timeSpentExposedSec: Number(this.timeSpentExposedSec.toFixed(1)),
-        timeSpentInCoverSec: Number(this.timeSpentInCoverSec.toFixed(1)),
-        timeBelowCriticalHpSec: Number(this.timeBelowCriticalHpSec.toFixed(1)),
-        survivalBucket: this.getSurvivalBucket(),
-        playerDeathCount: this.playerDeathCount,
-        lastLeftCoverTimeSec:
-          this.lastLeftCoverTimeSec !== null ? Number(this.lastLeftCoverTimeSec.toFixed(2)) : null,
-        leaveCoverToFirstHitSec:
-          this.leaveCoverToFirstHitSec !== null
-            ? Number(this.leaveCoverToFirstHitSec.toFixed(2))
-            : null,
-        damageByDomain: {
-          ground: Number(this.damageByDomain.ground.toFixed(1)),
-          air: Number(this.damageByDomain.air.toFixed(1)),
-          vehicle: Number(this.damageByDomain.vehicle.toFixed(1)),
-        },
-        damageByWeapon: damageByWeaponObj,
-        damageByEnemy: damageByEnemyArr,
-        tokenAcquisitionAvgMs:
-          this.tokenLatencySamples > 0
-            ? Number((this.tokenLatencySumMs / this.tokenLatencySamples).toFixed(2))
-            : 0,
-        tokenStarvationCount: this.tokenStarvationCount,
-        invalidAttackAttempts: this.invalidAttackAttempts,
-        tunnelingBlockedCount: this.tunnelingBlockedCount,
-        speedOutliersCount: this.speedOutliersCount,
-        timePlayerDeathSec: this.timePlayerDeathSec,
-        fatalDamageSource: this.fatalDamageSource ? { ...this.fatalDamageSource } : null,
-        lastFiveDamageEvents: this.getLastFiveDamageEvents(),
-        timeFirstKillSec: this.timeFirstKillSec,
-        killsByWeapon: killsByWeaponObj,
-        playerShotsFired: this.playerShotsFired,
-        playerShotsHit: this.playerShotsHit,
-        playerAccuracyPct:
-          this.playerShotsFired > 0
-            ? Number(((this.playerShotsHit / this.playerShotsFired) * 100).toFixed(1))
-            : 0,
-        playerEnemyZoneHits: { ...this.playerEnemyZoneHits },
-        playerEnemyZoneRatios: zoneRatios,
-        totalHealthRegenerated: Number(this.totalHealthRegenerated.toFixed(1)),
-        totalArmorRestored: Number(this.totalArmorRestored.toFixed(1)),
-        healthPickupsCollected: this.healthPickupsCollected,
-        supplyCratesUsed: this.supplyCratesUsed,
-        objectiveCompletedAtSec: { ...this.objectiveCompletedAtSec },
-        missionRestartCount: this.missionRestartCount,
-      },
-      ballisticsStats: {
-        raycastsExecuted: this.raycastsExecuted,
-        raycastAvgMs: rayAvg,
-        raycastMaxMs: Number(this.raycastMaxMs.toFixed(3)),
-        blockedByCategory: { ...this.blockedByCategory },
-      },
+        this.rollingDamageSource,
+        this.buffer.getLastFiveDamages()
+      ),
+      ballisticsStats: this.metrics.getBallisticsStats(),
       enemies,
-      recentEvents: [...this.eventsRing].reverse(),
-      recentShots: this.shotsRing.slice(-64),
-      recentDamages: [...this.damageRing].reverse().slice(0, 48),
+      recentEvents: this.buffer.getEventsNewestFirst(),
+      recentShots: this.buffer.getShotsTail(64),
+      recentDamages: this.buffer.getDamagesNewestFirst(48),
       playerMovement: { ...this.latestPlayerMovement },
       flightSamples: [...this.latestFlightSamples],
-      recentExplosions: [...this.explosionsRing].reverse(),
-      recentDestructions: [...this.destructionsRing].reverse(),
+      recentExplosions: this.buffer.getExplosionsNewestFirst(),
+      recentDestructions: this.buffer.getDestructionsNewestFirst(),
       ordnanceSummary: { ...this.latestOrdnance },
       performance: {
         ...this.latestPerformance,
         phases: { ...this.latestPerformance.phases },
       },
       resources: { ...this.latestResources },
-      warnings: [...this.warningsList],
+      warnings: this.buffer.getWarnings(),
       physics: this.latestPhysics,
     };
   }
 
   getBufferCounts(): { events: number; shots: number; damages: number; explosions: number } {
-    return {
-      events: this.eventsRing.length,
-      shots: this.shotsRing.length,
-      damages: this.damageRing.length,
-      explosions: this.explosionsRing.length,
-    };
+    return this.buffer.getBufferCounts();
   }
 }

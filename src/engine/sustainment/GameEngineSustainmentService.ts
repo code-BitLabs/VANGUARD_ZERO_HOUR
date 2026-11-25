@@ -6,7 +6,7 @@ import { VehicleEntity, VehicleManager } from '@/src/gameplay/vehicles/VehicleMa
 import {
   SustainmentContext,
   SustainmentVehicleTarget,
-} from '@/src/gameplay/interactables/SustainmentEconomyManager';
+} from '@/src/gameplay/interactables/SustainmentTypes';
 import { CombatTelemetryRecorder } from '@/src/gameplay/combat/CombatTelemetryRecorder';
 import { CombinedModifierEffects } from '@/src/data/challenges';
 import { SoloEncounterDirector } from '@/src/gameplay/missions/SoloEncounterDirector';

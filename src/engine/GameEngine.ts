@@ -40,10 +40,8 @@ import {
 import { MissionDirector } from '@/src/gameplay/missions/MissionDirector';
 import { PlayerController } from '@/src/gameplay/player/PlayerController';
 import { ProjectileManager } from '@/src/gameplay/combat/ProjectileManager';
-import {
-  SustainmentContext,
-  SustainmentEconomyManager,
-} from '@/src/gameplay/interactables/SustainmentEconomyManager';
+import { SustainmentEconomyManager } from '@/src/gameplay/interactables/SustainmentEconomyManager';
+import type { SustainmentContext } from '@/src/gameplay/interactables/SustainmentTypes';
 import { VEHICLE_CAMERA_MODE_LABELS } from '@/src/gameplay/vehicles/VehicleCameraRig';
 import { VehicleManager } from '@/src/gameplay/vehicles/VehicleManager';
 import { GameEngineSustainmentService } from '@/src/engine/sustainment/GameEngineSustainmentService';

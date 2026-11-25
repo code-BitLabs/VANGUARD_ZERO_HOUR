@@ -11,12 +11,12 @@ import { InputManager } from '@/src/engine/input/InputManager';
 import { MissionDirector } from '@/src/gameplay/missions/MissionDirector';
 import { PlayerController } from '@/src/gameplay/player/PlayerController';
 import { ProjectileManager } from '@/src/gameplay/combat/ProjectileManager';
+import { SustainmentEconomyManager } from '@/src/gameplay/interactables/SustainmentEconomyManager';
 import {
   DIFFICULTY_RECOVERY_PROFILES,
-  SustainmentContext,
-  SustainmentEconomyManager,
-  SustainmentVehicleTarget,
-} from '@/src/gameplay/interactables/SustainmentEconomyManager';
+  type SustainmentContext,
+  type SustainmentVehicleTarget,
+} from '@/src/gameplay/interactables/SustainmentTypes';
 import {
   VEHICLE_REVERSE_CONFIRM_SEC,
   VEHICLE_REVERSE_ENTER_SPEED,
