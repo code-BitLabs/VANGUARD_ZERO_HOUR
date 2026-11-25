@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { IResettable } from '@/src/core/contracts/IResettable';
 import { Difficulty } from '@/src/schemas/common.schema';
 import { WeaponId } from '@/src/schemas/weapon.schema';
 
@@ -225,7 +226,7 @@ export function getDifficultyRecoveryProfile(difficulty: Difficulty): Difficulty
   return DIFFICULTY_RECOVERY_PROFILES[difficulty] ?? DIFFICULTY_RECOVERY_PROFILES.normal;
 }
 
-export class SustainmentEconomyManager {
+export class SustainmentEconomyManager implements IResettable {
   private stations: SustainmentStation[] = [];
   private activeChannel: ActiveResupplyChannel | null = null;
   private globalRepeatGuardSec = 0;
@@ -645,6 +646,10 @@ export class SustainmentEconomyManager {
     this.activeChannel = null;
     this.globalRepeatGuardSec = 0;
     this.emergencyDropUsed = false;
+  }
+
+  public reset(): void {
+    this.clear();
   }
 
   private resolveServiceableVehicle(

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { AudioManager } from '@/src/audio/AudioManager';
 import { ObjectPool, Poolable } from '@/src/core/pooling/ObjectPool';
+import type { IResettable } from '@/src/core/contracts/IResettable';
 import { ResourceManager } from '@/src/core/ResourceManager';
 import { VFXPool } from '@/src/effects/VFXPool';
 import { formatCollisionLayer, PHYSICS_MASKS } from '@/src/physics/contracts/PhysicsLayers';
@@ -88,7 +89,7 @@ export interface ExplosionEvent {
 
 const POOL_CAPACITY = 72;
 
-export class ProjectileManager {
+export class ProjectileManager implements IResettable {
   private readonly pool: ObjectPool<PooledProjectile>;
   private readonly root = new THREE.Group();
   private seq = 0;
@@ -777,6 +778,10 @@ export class ProjectileManager {
 
   resetAll(): void {
     this.pool.releaseAll();
+  }
+
+  public reset(): void {
+    this.resetAll();
   }
 
   getNearestHostileGrenade(

@@ -5,6 +5,7 @@ import { VFXPool } from '@/src/effects/VFXPool';
 import { CollisionWorld, RayHit } from '@/src/physics/CollisionWorld';
 import { COLLISION_LAYER } from '@/src/physics/SpatialHash';
 import { DestructionSystem } from '@/src/world/DestructionSystem';
+import type { IResettable } from '@/src/core/contracts/IResettable';
 import { AirCombatManager, AirUnit } from '@/src/gameplay/vehicles/AirCombatManager';
 import { SOLID_OBSTRUCTION_MASK } from './BallisticSolver';
 import { CombatTelemetryRecorder } from './CombatTelemetryRecorder';
@@ -60,7 +61,13 @@ export interface CombatDamageDependencies {
  * destructible world damage routing, and explosion event dispatch without
  * creating a second collision or combat authority.
  */
-export class CombatDamageResolver {
+export class CombatDamageResolver implements IResettable {
+  public reset(): void {
+    this._hitscanTargetsScratch.length = 0;
+    this._proxScratch.length = 0;
+    this._preDestroyedSearchlightsScratch.clear();
+    this.sequenceCounter = 0;
+  }
   private readonly _hitscanTargetsScratch: HitscanTarget[] = [];
   private readonly _lockCandidatesScratch: Array<{
     id: string;
@@ -212,7 +219,7 @@ export class CombatDamageResolver {
   }
 
   getHitscanTargetsScratch(): HitscanTarget[] {
-    return this.deps.enemies ? this._hitscanTargetsScratch : this._hitscanTargetsScratch;
+    return this._hitscanTargetsScratch;
   }
 
   readonly handleExplosionEvent = (ev: ExplosionEvent): void => {

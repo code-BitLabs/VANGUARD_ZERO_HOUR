@@ -35,6 +35,7 @@ import {
 } from '@/src/gameplay/combat/CombatTelemetryRecorder';
 import { PlayerController } from '@/src/gameplay/player/PlayerController';
 import { HitscanTarget } from '@/src/gameplay/weapons/WeaponSystem';
+import type { IResettable } from '@/src/core/contracts/IResettable';
 
 export type AirFlightPhase =
   | 'CRUISE'
@@ -114,7 +115,7 @@ function wrapAngle(a: number): number {
   return normalizeAngleRad(a);
 }
 
-export class AirCombatManager {
+export class AirCombatManager implements IResettable {
   private units: AirUnit[] = [];
   private seq = 0;
   private difficulty: Difficulty = 'normal';
@@ -1111,6 +1112,10 @@ export class AirCombatManager {
     this._lockPool.length = 0;
     this._proxPool.length = 0;
     this._blipPool.length = 0;
+  }
+
+  public reset(): void {
+    this.clear();
   }
 
   getPhysicsInspectorRows(): PhysicsBodyInspectorRow[] {

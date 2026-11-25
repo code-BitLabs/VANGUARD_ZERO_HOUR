@@ -375,6 +375,17 @@ export class InputManager implements InputQueryPort {
       return this.isMouseHeld(2);
     }
 
+    if (action === 'confirmNuke') return this.heldKeys.has('Enter');
+    if (action === 'cancelNuke') return this.heldKeys.has('Backspace');
+    if (action === 'c4Detonate') return this.heldKeys.has(this.settings.bindings.c4 ?? 'KeyC');
+    if (action === 'cycleBomb') return this.heldKeys.has(this.settings.bindings.bombStrike ?? 'KeyV');
+    if (action === 'soloRecovery') return this.heldKeys.has('Space') || this.isActionHeld('jump');
+    if (action === 'squadOrderFollow') return this.heldKeys.has('F1');
+    if (action === 'squadOrderHold') return this.heldKeys.has('F2');
+    if (action === 'squadOrderAssault') return this.heldKeys.has('F3');
+    if (action === 'squadOrderRegroup') return this.heldKeys.has('F4');
+    if (action === 'melee') return this.heldKeys.has('KeyV') || this.heldKeys.has('KeyE');
+
     if (action in this.settings.bindings) {
       const code = this.settings.bindings[action as InputAction];
       if (this.heldKeys.has(code)) return true;
@@ -407,6 +418,17 @@ export class InputManager implements InputQueryPort {
     if (action === 'ads') {
       return this.wasMousePressed(2);
     }
+
+    if (action === 'confirmNuke') return this.justPressedKeys.has('Enter');
+    if (action === 'cancelNuke') return this.justPressedKeys.has('Backspace');
+    if (action === 'c4Detonate') return this.justPressedKeys.has(this.settings.bindings.c4 ?? 'KeyC');
+    if (action === 'cycleBomb') return this.justPressedKeys.has(this.settings.bindings.bombStrike ?? 'KeyV');
+    if (action === 'soloRecovery') return this.justPressedKeys.has('Space') || this.wasActionPressed('jump');
+    if (action === 'squadOrderFollow') return this.justPressedKeys.has('F1');
+    if (action === 'squadOrderHold') return this.justPressedKeys.has('F2');
+    if (action === 'squadOrderAssault') return this.justPressedKeys.has('F3');
+    if (action === 'squadOrderRegroup') return this.justPressedKeys.has('F4');
+    if (action === 'melee') return this.justPressedKeys.has('KeyV') || this.justPressedKeys.has('KeyE');
 
     if (action in this.settings.bindings) {
       const code = this.settings.bindings[action as InputAction];
@@ -685,6 +707,12 @@ export class InputManager implements InputQueryPort {
     this.lastInputDevice = 'keyboard';
     if (!this.heldKeys.has(code)) {
       this.justPressedKeys.add(code);
+      if (code.startsWith('Digit')) {
+        const slotNum = parseInt(code.replace('Digit', ''), 10);
+        if (slotNum >= 1 && slotNum <= 9) {
+          this.queueWeaponSlot(slotNum);
+        }
+      }
     }
     this.heldKeys.add(code);
   };

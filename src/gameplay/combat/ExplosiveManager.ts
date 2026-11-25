@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { AudioManager } from '@/src/audio/AudioManager';
+import type { IResettable } from '@/src/core/contracts/IResettable';
 import { ResourceManager, ResourceScope } from '@/src/core/ResourceManager';
 import { VFXPool } from '@/src/effects/VFXPool';
 import { CollisionWorld, RayHit } from '@/src/physics/CollisionWorld';
@@ -65,7 +66,7 @@ export interface ExplosiveCallbacks {
   onAlert: (text: string, durationSec?: number) => void;
 }
 
-export class ExplosiveManager {
+export class ExplosiveManager implements IResettable {
   public static readonly MAX_DEPLOYED_C4 = 4;
   public static readonly FALLOUT_RADIUS_METERS = 75;
   public static readonly FALLOUT_DURATION_SEC = 60;

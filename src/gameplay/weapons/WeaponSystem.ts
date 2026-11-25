@@ -778,7 +778,7 @@ export class WeaponSystem implements IResettable {
       }
     }
     for (let i = 1; i <= 9; i++) {
-      if (input.wasKeyPressed(`Digit${i}`)) {
+      if (input.wasKeyPressed?.(`Digit${i}`)) {
         const w = WEAPON_CATALOG.find((x) => x.slot === i);
         if (w && w.id !== this.activeWeaponId) {
           this.selectWeapon(w.id);

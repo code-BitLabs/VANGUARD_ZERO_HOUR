@@ -9,7 +9,13 @@ export const CompactInputFrameSchema = z.object({
   yawDelta: z.number(),
   pitchDelta: z.number(),
   actionsMask: z.number().int().nonnegative(),
+  pressedMask: z.number().int().nonnegative().optional(),
   queuedWeaponSlot: z.number().int().nullable().optional(),
+  vehicleGas: z.number().optional(),
+  vehicleBrake: z.number().optional(),
+  vehicleSteer: z.number().optional(),
+  vehicleHandbrake: z.boolean().optional(),
+  wheelDelta: z.number().optional(),
 });
 export type CompactInputFrame = z.infer<typeof CompactInputFrameSchema>;
 

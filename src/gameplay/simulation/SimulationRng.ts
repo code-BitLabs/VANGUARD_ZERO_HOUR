@@ -1,16 +1,18 @@
+import type { SimulationRngStreamProvider } from '../contracts/SimulationContracts';
+
 /**
  * SimulationRng: Deterministic Mulberry32 PRNG for reproducible combat,
  * recoil spread, AI reaction, and procedural variation.
  */
-export class SimulationRng {
+export class SimulationRng implements SimulationRngStreamProvider {
   private _state: number;
 
   constructor(seed = 1337) {
-    this._state = seed >>> 0;
+    this._state = (Number.isFinite(seed) ? Math.floor(seed) : 1337) >>> 0;
   }
 
   public setSeed(seed: number): void {
-    this._state = seed >>> 0;
+    this._state = (Number.isFinite(seed) ? Math.floor(seed) : 1337) >>> 0;
   }
 
   public getState(): number {
@@ -18,7 +20,7 @@ export class SimulationRng {
   }
 
   public setState(state: number): void {
-    this._state = state >>> 0;
+    this._state = (Number.isFinite(state) ? Math.floor(state) : 0) >>> 0;
   }
 
   /**
@@ -32,11 +34,15 @@ export class SimulationRng {
   }
 
   public range(min: number, max: number): number {
-    return min + this.next() * (max - min);
+    const validMin = Number.isFinite(min) ? min : 0;
+    const validMax = Number.isFinite(max) ? max : validMin;
+    return validMin + this.next() * (validMax - validMin);
   }
 
   public nextInt(min: number, max: number): number {
-    return Math.floor(this.range(min, max + 1));
+    const validMin = Number.isFinite(min) ? Math.floor(min) : 0;
+    const validMax = Number.isFinite(max) ? Math.floor(max) : validMin;
+    return Math.floor(this.range(validMin, validMax + 1));
   }
 
   /**
@@ -56,5 +62,16 @@ export class SimulationRng {
       hash = Math.imul(hash, 0x01000193) >>> 0;
     }
     return hash;
+  }
+
+  /**
+   * Creates a deterministic independent child PRNG stream.
+   * Advances the parent PRNG state to maintain stream independence.
+   */
+  public createChildStream(salt: string): SimulationRng {
+    const subSeed = this.deriveSubSeed(salt);
+    // Advance self to prevent parent-child collinearity
+    this.next();
+    return new SimulationRng(subSeed);
   }
 }

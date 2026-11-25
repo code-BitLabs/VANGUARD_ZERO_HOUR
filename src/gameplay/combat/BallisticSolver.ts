@@ -12,6 +12,7 @@ import {
 } from '@/src/schemas/combat.schema';
 import { BlockerCategory, CombatTelemetryRecorder } from './CombatTelemetryRecorder';
 import { PlayerController } from '@/src/gameplay/player/PlayerController';
+import type { IResettable } from '@/src/core/contracts/IResettable';
 
 export const SOLID_OBSTRUCTION_MASK =
   COLLISION_LAYER.WORLD |
@@ -61,9 +62,13 @@ export const SeededRandom = SimulationRng;
 export type SeededRandom = SimulationRng;
 export { SimulationRng };
 
-export class BallisticSolver {
+export class BallisticSolver implements IResettable {
   public readonly rng = new SeededRandom(90210);
   public perfTimer?: () => number;
+
+  public reset(): void {
+    this.rng.setSeed(90210);
+  }
 
   private readonly _rayHit: RayHit = {
     hit: false,

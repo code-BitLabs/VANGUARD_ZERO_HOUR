@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { IResettable } from '@/src/core/contracts/IResettable';
 import { ResourceManager, ResourceScope } from '@/src/core/ResourceManager';
 import {
   resolveDeployableFireteam,
@@ -196,7 +197,10 @@ const STABILIZE_DURATION_SEC = 10.0;
  *   role utility, Stage 5A vertical/collision locomotion, vehicle seat management,
  *   and finite downed/rescue/MIA rules without arbitrary teleportation.
  */
-export class FriendlySquadManager {
+export class FriendlySquadManager implements IResettable {
+  public reset(): void {
+    this.dispose(null);
+  }
   readonly intentRouter = new SquadIntentRouter();
   readonly threatBoard = new SharedFriendlyThreatBoard();
   readonly navScheduler = new BoundedNavRequestScheduler();

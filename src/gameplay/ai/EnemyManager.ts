@@ -20,7 +20,7 @@ import {
   getAgentTraversalProfile,
   PortalKind,
 } from '@/src/navigation/AgentTraversalProfile';
-import { WorkerBridge } from '@/src/workers/WorkerBridge';
+import { WorkerBridge, PathWaypoint3D } from '@/src/workers/WorkerBridge';
 import { buildSoldierRig, SoldierRigBuild } from '@/src/world/rigs/EnemyRigBuilder';
 import { EnemyRigPool } from '@/src/world/rigs/EnemyRigPool';
 import { SimulationRng } from '@/src/gameplay/simulation/SimulationRng';
@@ -48,6 +48,7 @@ import { CombatTelemetryRecorder, EnemyDebugInspectorRow } from '@/src/gameplay/
 import { PlayerController } from '@/src/gameplay/player/PlayerController';
 import { ProjectileManager } from '@/src/gameplay/combat/ProjectileManager';
 import { HitscanTarget } from '@/src/gameplay/weapons/WeaponSystem';
+import type { IResettable } from '@/src/core/contracts/IResettable';
 import type { EnemyUnit } from './EnemyTypes';
 
 export type { EnemyUnit } from './EnemyTypes';
@@ -71,8 +72,9 @@ function mapArchetypeToWeapon(archetype: EnemyArchetype, index: number): EnemyWe
   }
 }
 
-export class EnemyManager {
+export class EnemyManager implements IResettable {
   private enemies: EnemyUnit[] = [];
+  private readonly navPathInbox: Array<{ unitId: string; wp: PathWaypoint3D }> = [];
   private seq = 0;
   private waveSeq = 0;
   private pathSyncAccum = 0;
@@ -822,6 +824,23 @@ export class EnemyManager {
     }
   }
 
+  private flushNavPathInbox(): void {
+    if (this.navPathInbox.length === 0) return;
+    for (let i = 0; i < this.navPathInbox.length; i++) {
+      const item = this.navPathInbox[i];
+      const u = this.enemyById.get(item.unitId);
+      if (u && u.alive && !u.isRidingLift) {
+        u.waypoint.set(item.wp.wx, item.wp.wy, item.wp.wz);
+        u.hasValidWaypoint = true;
+        u.activePortalId = item.wp.portalId;
+        u.activePortalKind = item.wp.portalKind;
+        u.targetLiftId = item.wp.liftId;
+        u.targetFloorIndex = item.wp.targetFloorIndex;
+      }
+    }
+    this.navPathInbox.length = 0;
+  }
+
   update(
     dt: number,
     player: PlayerController,
@@ -831,6 +850,7 @@ export class EnemyManager {
     aiMidIntervalSec: number,
     onSpawnDrone?: (x: number, y: number, z: number) => void
   ): void {
+    this.flushNavPathInbox();
     this.activeWorkerBridge = workerBridge;
     const px = player.position.x;
     const py = player.position.y;
@@ -931,19 +951,13 @@ export class EnemyManager {
         }
       }
       if (this._pathActiveUnitsScratch.length > 0 && workerBridge.isHealthy()) {
-        const dispatchedUnits = this._pathActiveUnitsScratch.slice();
+        const dispatchedIds = this._pathActiveUnitsScratch.map((u) => u.id);
         void workerBridge.requestPaths3D(this._pathQueriesScratch).then((waypoints) => {
           if (!waypoints || this.enemies.length === 0) return;
-          for (let i = 0; i < Math.min(waypoints.length, dispatchedUnits.length); i++) {
-            const u = dispatchedUnits[i];
+          for (let i = 0; i < Math.min(waypoints.length, dispatchedIds.length); i++) {
             const wp = waypoints[i];
-            if (u.alive && !u.isRidingLift) {
-              u.waypoint.set(wp.wx, wp.wy, wp.wz);
-              u.hasValidWaypoint = true;
-              u.activePortalId = wp.portalId;
-              u.activePortalKind = wp.portalKind;
-              u.targetLiftId = wp.liftId;
-              u.targetFloorIndex = wp.targetFloorIndex;
+            if (wp) {
+              this.navPathInbox.push({ unitId: dispatchedIds[i], wp });
             }
           }
         });
@@ -2123,6 +2137,10 @@ export class EnemyManager {
     if (this.sniperLaserLine) {
       this.sniperLaserLine.visible = false;
     }
+  }
+
+  public reset(): void {
+    this.clear();
   }
 
   getPhysicsInspectorRows(): PhysicsBodyInspectorRow[] {

@@ -20,11 +20,29 @@ export const ACTION_BITS: Record<string, number> = Object.freeze({
   jump: 1 << 5,
   interact: 1 << 6,
   melee: 1 << 7,
-  switch_weapon: 1 << 8,
-  grenade: 1 << 9,
-  command_menu: 1 << 10,
-  tactical_ping: 1 << 11,
-  pause: 1 << 12,
+  grenade: 1 << 8,
+  forward: 1 << 9,
+  backward: 1 << 10,
+  left: 1 << 11,
+  right: 1 << 12,
+  fireMode: 1 << 13,
+  c4: 1 << 14,
+  c4Detonate: 1 << 15,
+  bombStrike: 1 << 16,
+  cycleBomb: 1 << 17,
+  strategicNuke: 1 << 18,
+  confirmNuke: 1 << 19,
+  cancelNuke: 1 << 20,
+  vehicleCamera: 1 << 21,
+  handbrake: 1 << 22,
+  tacticalOverview: 1 << 23,
+  soloRecovery: 1 << 24,
+  squadOrderFollow: 1 << 25,
+  squadOrderHold: 1 << 26,
+  squadOrderAssault: 1 << 27,
+  squadOrderRegroup: 1 << 28,
+  switch_weapon: 1 << 29,
+  command_menu: 1 << 30,
 });
 
 /**
@@ -43,26 +61,46 @@ export class InputCommandLog {
   public recordTick(
     tick: number,
     input: InputQueryPort,
-    touchAimFrictionScale: number = 1.0,
-    dt: number = 1 / 60
+    touchAimFrictionScale = 1.0,
+    dt = 1 / 60
   ): CompactInputFrame {
-    const move = input.getMoveAxes();
-    const look = input.consumeLookDelta(false, touchAimFrictionScale, dt);
-    let mask = 0;
+    const move = input.getMoveAxes ? input.getMoveAxes() : { forward: 0, right: 0 };
+    const look = input.consumeLookDelta
+      ? input.consumeLookDelta(false, touchAimFrictionScale, dt)
+      : { yawDelta: 0, pitchDelta: 0 };
+    let heldMask = 0;
+    let pressedMask = 0;
+
     for (const [actionName, bit] of Object.entries(ACTION_BITS)) {
-      if (input.isActionHeld(actionName as ExtendedInputAction)) {
-        mask |= bit;
+      const act = actionName as ExtendedInputAction;
+      if (input.isActionHeld && input.isActionHeld(act)) {
+        heldMask |= bit;
+      }
+      if (input.wasActionPressed && input.wasActionPressed(act)) {
+        pressedMask |= bit;
       }
     }
-    const slot = input.consumeQueuedWeaponSlot();
+
+    const slot = input.consumeQueuedWeaponSlot ? input.consumeQueuedWeaponSlot() : null;
+    const veh = input.getVehicleControls
+      ? input.getVehicleControls()
+      : { gas: 0, brakeReverse: 0, steer: 0, handbrake: false };
+    const wheel = input.consumeWheelDelta ? input.consumeWheelDelta() : 0;
+
     const frame: CompactInputFrame = {
       tick,
       forward: Math.round(move.forward * 1000) / 1000,
       right: Math.round(move.right * 1000) / 1000,
       yawDelta: Math.round(look.yawDelta * 10000) / 10000,
       pitchDelta: Math.round(look.pitchDelta * 10000) / 10000,
-      actionsMask: mask,
+      actionsMask: heldMask >>> 0,
+      pressedMask: pressedMask >>> 0,
       queuedWeaponSlot: slot,
+      vehicleGas: veh.gas !== 0 ? Math.round(veh.gas * 1000) / 1000 : undefined,
+      vehicleBrake: veh.brakeReverse !== 0 ? Math.round(veh.brakeReverse * 1000) / 1000 : undefined,
+      vehicleSteer: veh.steer !== 0 ? Math.round(veh.steer * 1000) / 1000 : undefined,
+      vehicleHandbrake: veh.handbrake ? true : undefined,
+      wheelDelta: wheel !== 0 ? wheel : undefined,
     };
     this.frames.push(frame);
     return frame;
@@ -116,7 +154,11 @@ export class InputCommandLog {
  */
 export class RecordedInputPort implements InputQueryPort {
   private currentFrame: CompactInputFrame | null = null;
+  private prevFrame: CompactInputFrame | null = null;
   private frameIndex = 0;
+  private wheelConsumed = false;
+  private lookConsumed = false;
+  private weaponSlotConsumed = false;
 
   constructor(private readonly frames: readonly CompactInputFrame[]) {
     if (frames.length > 0) {
@@ -129,8 +171,12 @@ export class RecordedInputPort implements InputQueryPort {
       this.frameIndex < this.frames.length &&
       this.frames[this.frameIndex].tick <= tick
     ) {
+      this.prevFrame = this.currentFrame;
       this.currentFrame = this.frames[this.frameIndex];
       this.frameIndex++;
+      this.wheelConsumed = false;
+      this.lookConsumed = false;
+      this.weaponSlotConsumed = false;
     }
   }
 
@@ -141,7 +187,15 @@ export class RecordedInputPort implements InputQueryPort {
   }
 
   public wasActionPressed(action: ExtendedInputAction): boolean {
-    return this.isActionHeld(action);
+    if (!this.currentFrame) return false;
+    const bit = ACTION_BITS[action];
+    if (!bit) return false;
+    if (this.currentFrame.pressedMask !== undefined) {
+      if ((this.currentFrame.pressedMask & bit) !== 0) return true;
+    }
+    const isHeld = (this.currentFrame.actionsMask & bit) !== 0;
+    const wasHeld = this.prevFrame ? (this.prevFrame.actionsMask & bit) !== 0 : false;
+    return isHeld && !wasHeld;
   }
 
   public isKeyHeld(): boolean {
@@ -161,12 +215,13 @@ export class RecordedInputPort implements InputQueryPort {
   }
 
   public hasPendingLookDelta(): boolean {
-    if (!this.currentFrame) return false;
+    if (!this.currentFrame || this.lookConsumed) return false;
     return this.currentFrame.yawDelta !== 0 || this.currentFrame.pitchDelta !== 0;
   }
 
   public consumeLookDelta(): { yawDelta: number; pitchDelta: number } {
-    if (!this.currentFrame) return { yawDelta: 0, pitchDelta: 0 };
+    if (!this.currentFrame || this.lookConsumed) return { yawDelta: 0, pitchDelta: 0 };
+    this.lookConsumed = true;
     return {
       yawDelta: this.currentFrame.yawDelta,
       pitchDelta: this.currentFrame.pitchDelta,
@@ -187,19 +242,28 @@ export class RecordedInputPort implements InputQueryPort {
     steer: number;
     handbrake: boolean;
   } {
+    if (!this.currentFrame) {
+      return { gas: 0, brakeReverse: 0, steer: 0, handbrake: false };
+    }
     return {
-      gas: 0,
-      brakeReverse: 0,
-      steer: 0,
-      handbrake: false,
+      gas: this.currentFrame.vehicleGas ?? (this.isActionHeld('forward') ? 1 : 0),
+      brakeReverse: this.currentFrame.vehicleBrake ?? (this.isActionHeld('backward') ? 1 : 0),
+      steer:
+        this.currentFrame.vehicleSteer ??
+        (this.isActionHeld('right') ? 1 : this.isActionHeld('left') ? -1 : 0),
+      handbrake: this.currentFrame.vehicleHandbrake ?? this.isActionHeld('handbrake'),
     };
   }
 
   public consumeWheelDelta(): number {
-    return 0;
+    if (!this.currentFrame || this.wheelConsumed) return 0;
+    this.wheelConsumed = true;
+    return this.currentFrame.wheelDelta ?? 0;
   }
 
   public consumeQueuedWeaponSlot(): number | null {
-    return this.currentFrame?.queuedWeaponSlot ?? null;
+    if (!this.currentFrame || this.weaponSlotConsumed) return null;
+    this.weaponSlotConsumed = true;
+    return this.currentFrame.queuedWeaponSlot ?? null;
   }
 }

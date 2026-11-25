@@ -29,7 +29,13 @@ export type ExtendedInputAction =
   | 'c4Detonate'
   | 'cycleBomb'
   | 'confirmNuke'
-  | 'cancelNuke';
+  | 'cancelNuke'
+  | 'melee'
+  | 'soloRecovery'
+  | 'squadOrderFollow'
+  | 'squadOrderHold'
+  | 'squadOrderAssault'
+  | 'squadOrderRegroup';
 
 /** Context pairs that intentionally share keys (infantry vs vehicle) and should not flag as conflicts */
 const SHARED_CONTEXT_BINDING_PAIRS: ReadonlyArray<[keyof ControlBindings, keyof ControlBindings]> = [

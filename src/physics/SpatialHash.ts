@@ -68,12 +68,41 @@ interface SpatialEntry {
   visitStamp: number;
 }
 
-export class SpatialHash {
+export interface SpatialBroadphasePort {
+  insert(box: SpatialAABB): void;
+  remove(boxOrId: SpatialAABB | string): boolean;
+  update(box: SpatialAABB): void;
+  getBox(id: string): SpatialAABB | undefined;
+  hasBox(id: string): boolean;
+  queryAABB(
+    minX: number,
+    minZ: number,
+    maxX: number,
+    maxZ: number,
+    layerMask: number,
+    out: SpatialAABB[]
+  ): SpatialAABB[];
+  queryRadius(
+    cxWorld: number,
+    czWorld: number,
+    radius: number,
+    layerMask: number,
+    out: SpatialAABB[]
+  ): SpatialAABB[];
+  clear(): void;
+}
+
+export class SpatialHash implements SpatialBroadphasePort {
   private cells = new Map<number, SpatialEntry[]>();
   private entries = new Map<string, SpatialEntry>();
   private stamp = 0;
 
   constructor(public readonly cellSize = 8) {}
+
+  private clampCell(c: number): number {
+    if (!Number.isFinite(c)) return 0;
+    return Math.max(-16000, Math.min(16000, Math.floor(c)));
+  }
 
   private hashCell(cx: number, cz: number): number {
     // 2D prime spatial hash supporting coordinates within +/- 16000 cells
@@ -85,10 +114,10 @@ export class SpatialHash {
       this.removeById(box.id);
     }
 
-    const minCx = Math.floor(box.minX / this.cellSize);
-    const maxCx = Math.floor(box.maxX / this.cellSize);
-    const minCz = Math.floor(box.minZ / this.cellSize);
-    const maxCz = Math.floor(box.maxZ / this.cellSize);
+    const minCx = this.clampCell(box.minX / this.cellSize);
+    const maxCx = this.clampCell(box.maxX / this.cellSize);
+    const minCz = this.clampCell(box.minZ / this.cellSize);
+    const maxCz = this.clampCell(box.maxZ / this.cellSize);
 
     const occupiedKeys: number[] = [];
     const entry: SpatialEntry = {
@@ -149,6 +178,10 @@ export class SpatialHash {
     return this.entries.get(id)?.box;
   }
 
+  hasBox(id: string): boolean {
+    return this.entries.has(id);
+  }
+
   registerStaticCollider(box: SpatialAABB): void {
     this.insert(box);
   }
@@ -167,10 +200,10 @@ export class SpatialHash {
 
   update(box: SpatialAABB): void {
     // O(k) local-cell update using tracked reverse index (never sweeps all map cells)
-    const minCx = Math.floor(box.minX / this.cellSize);
-    const maxCx = Math.floor(box.maxX / this.cellSize);
-    const minCz = Math.floor(box.minZ / this.cellSize);
-    const maxCz = Math.floor(box.maxZ / this.cellSize);
+    const minCx = this.clampCell(box.minX / this.cellSize);
+    const maxCx = this.clampCell(box.maxX / this.cellSize);
+    const minCz = this.clampCell(box.minZ / this.cellSize);
+    const maxCz = this.clampCell(box.maxZ / this.cellSize);
 
     const entry = this.entries.get(box.id);
     if (entry && entry.box === box) {
@@ -212,10 +245,10 @@ export class SpatialHash {
       stamp = 1;
     }
 
-    const minCx = Math.floor(minX / this.cellSize);
-    const maxCx = Math.floor(maxX / this.cellSize);
-    const minCz = Math.floor(minZ / this.cellSize);
-    const maxCz = Math.floor(maxZ / this.cellSize);
+    const minCx = this.clampCell(minX / this.cellSize);
+    const maxCx = this.clampCell(maxX / this.cellSize);
+    const minCz = this.clampCell(minZ / this.cellSize);
+    const maxCz = this.clampCell(maxZ / this.cellSize);
 
     for (let cx = minCx; cx <= maxCx; cx++) {
       for (let cz = minCz; cz <= maxCz; cz++) {
