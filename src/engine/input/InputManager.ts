@@ -1,23 +1,13 @@
 import { ResourceManager } from '@/src/core/ResourceManager';
 import type { InputQueryPort } from '@/src/gameplay/contracts/GameplayPorts';
+import type { VehicleControlInput } from '@/src/gameplay/contracts/SimulationContracts';
 import {
   ExtendedInputAction,
   InputAction,
   InputSettings,
 } from '@/src/schemas/settings.schema';
 
-export type { InputAction, ExtendedInputAction };
-
-export interface VehicleControlInput {
-  /** Normalized throttle [0..1] (W / ArrowUp / GAS button) */
-  gas: number;
-  /** Normalized brake & reverse [0..1] (S / ArrowDown / BRAKE-REV button) */
-  brakeReverse: number;
-  /** Normalized steering [-1..1] (-1 = Full Left, +1 = Full Right) */
-  steer: number;
-  /** Handbrake engaged (Space / HANDBRAKE button) */
-  handbrake: boolean;
-}
+export type { InputAction, ExtendedInputAction, VehicleControlInput };
 
 const SECONDARY_ACTION_KEYS: Partial<Record<InputAction, readonly string[]>> = {
   forward: ['ArrowUp'],
@@ -96,6 +86,9 @@ export class InputManager implements InputQueryPort {
   private attached = false;
   private prevGamepadButtons = new Set<number>();
   private lastInputDevice: 'keyboard' | 'touch' = 'keyboard';
+  private cachedGamepad: Gamepad | null = null;
+  private gamepadPolledThisFrame = false;
+  private _lastLookHadManualInput = false;
 
   private virtualMoveForward = 0;
   private virtualMoveRight = 0;
@@ -374,16 +367,24 @@ export class InputManager implements InputQueryPort {
       return this.isMouseHeld(2);
     }
 
+    const shiftHeld = this.heldKeys.has('ShiftLeft') || this.heldKeys.has('ShiftRight');
     if (action === 'confirmNuke') return this.heldKeys.has('Enter');
     if (action === 'cancelNuke') return this.heldKeys.has('Backspace');
-    if (action === 'c4Detonate') return this.heldKeys.has(this.settings.bindings.c4 ?? 'KeyC');
+    if (action === 'c4Detonate') {
+      const c4Code = this.settings.bindings.c4 ?? 'KeyC';
+      return this.heldKeys.has(c4Code) && shiftHeld;
+    }
+    if (action === 'c4') {
+      const c4Code = this.settings.bindings.c4 ?? 'KeyC';
+      return this.heldKeys.has(c4Code) && !shiftHeld;
+    }
     if (action === 'cycleBomb') return this.heldKeys.has(this.settings.bindings.bombStrike ?? 'KeyV');
     if (action === 'soloRecovery') return this.heldKeys.has('Space') || this.isActionHeld('jump');
     if (action === 'squadOrderFollow') return this.heldKeys.has('F1');
     if (action === 'squadOrderHold') return this.heldKeys.has('F2');
     if (action === 'squadOrderAssault') return this.heldKeys.has('F3');
     if (action === 'squadOrderRegroup') return this.heldKeys.has('F4');
-    if (action === 'melee') return this.heldKeys.has('KeyV') || this.heldKeys.has('KeyE');
+    if (action === 'melee') return false; // Melee is triggered via dedicated actions, disambiguated from KeyE/KeyV
 
     if (action in this.settings.bindings) {
       const code = this.settings.bindings[action as InputAction];
@@ -418,16 +419,24 @@ export class InputManager implements InputQueryPort {
       return this.wasMousePressed(2);
     }
 
+    const shiftHeld = this.heldKeys.has('ShiftLeft') || this.heldKeys.has('ShiftRight');
     if (action === 'confirmNuke') return this.justPressedKeys.has('Enter');
     if (action === 'cancelNuke') return this.justPressedKeys.has('Backspace');
-    if (action === 'c4Detonate') return this.justPressedKeys.has(this.settings.bindings.c4 ?? 'KeyC');
+    if (action === 'c4Detonate') {
+      const c4Code = this.settings.bindings.c4 ?? 'KeyC';
+      return this.justPressedKeys.has(c4Code) && shiftHeld;
+    }
+    if (action === 'c4') {
+      const c4Code = this.settings.bindings.c4 ?? 'KeyC';
+      return this.justPressedKeys.has(c4Code) && !shiftHeld;
+    }
     if (action === 'cycleBomb') return this.justPressedKeys.has(this.settings.bindings.bombStrike ?? 'KeyV');
     if (action === 'soloRecovery') return this.justPressedKeys.has('Space') || this.wasActionPressed('jump');
     if (action === 'squadOrderFollow') return this.justPressedKeys.has('F1');
     if (action === 'squadOrderHold') return this.justPressedKeys.has('F2');
     if (action === 'squadOrderAssault') return this.justPressedKeys.has('F3');
     if (action === 'squadOrderRegroup') return this.justPressedKeys.has('F4');
-    if (action === 'melee') return this.justPressedKeys.has('KeyV') || this.justPressedKeys.has('KeyE');
+    if (action === 'melee') return false;
 
     if (action in this.settings.bindings) {
       const code = this.settings.bindings[action as InputAction];
@@ -498,11 +507,16 @@ export class InputManager implements InputQueryPort {
     );
   }
 
+  hadManualLookInput(): boolean {
+    return this._lastLookHadManualInput;
+  }
+
   consumeLookDelta(
     isAds: boolean,
     touchAimFrictionScale = 1.0,
     dt = 1 / 60
   ): { yawDelta: number; pitchDelta: number } {
+    this._lastLookHadManualInput = this.hasPendingLookDelta();
     const safeDt = Number.isFinite(dt) ? Math.max(0.001, Math.min(0.05, dt)) : 1 / 60;
     const adsScale = isAds ? this.settings.adsSensitivity : 1.0;
     const baseSens = 0.0022 * this.settings.mouseSensitivity * adsScale;
@@ -652,6 +666,8 @@ export class InputManager implements InputQueryPort {
         });
       }
     }
+    this.gamepadPolledThisFrame = false;
+    this.cachedGamepad = null;
   }
 
   clearAllInputs = (): void => {
@@ -662,6 +678,8 @@ export class InputManager implements InputQueryPort {
     this.canvasDragActive = false;
     this.virtualHeldActions.clear();
     this.virtualJustPressedActions.clear();
+    this.gamepadPolledThisFrame = false;
+    this.cachedGamepad = null;
     this.virtualMoveForward = 0;
     this.virtualMoveRight = 0;
     this.virtualLookDeltaX = 0;
@@ -684,14 +702,26 @@ export class InputManager implements InputQueryPort {
   };
 
   private getGamepad(): Gamepad | null {
+    if (this.gamepadPolledThisFrame) {
+      return this.cachedGamepad;
+    }
+    this.gamepadPolledThisFrame = true;
     try {
       const pads = navigator.getGamepads?.();
-      if (!pads) return null;
-      for (const pad of pads) {
-        if (pad && pad.connected) return pad;
+      if (!pads) {
+        this.cachedGamepad = null;
+        return null;
       }
+      for (const pad of pads) {
+        if (pad && pad.connected) {
+          this.cachedGamepad = pad;
+          return pad;
+        }
+      }
+      this.cachedGamepad = null;
       return null;
     } catch {
+      this.cachedGamepad = null;
       return null;
     }
   }

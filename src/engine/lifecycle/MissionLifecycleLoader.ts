@@ -83,10 +83,16 @@ export class MissionLifecycleLoader {
     });
   }
 
-  async resolvePopulator(mapId: MapId): Promise<MapPopulator> {
+  async resolvePopulator(mapId: MapId, signal?: AbortSignal): Promise<MapPopulator> {
+    if (signal?.aborted) {
+      throw new DOMException('Mission loading aborted', 'AbortError');
+    }
     let populator = this.mapPopulatorCache.get(mapId);
     if (!populator) {
       populator = await loadMapPopulator(mapId);
+      if (signal?.aborted) {
+        throw new DOMException('Mission loading aborted', 'AbortError');
+      }
       this.mapPopulatorCache.set(mapId, populator);
     }
     return populator;

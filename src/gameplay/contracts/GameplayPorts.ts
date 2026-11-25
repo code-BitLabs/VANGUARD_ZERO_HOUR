@@ -9,6 +9,8 @@ import { WeaponId, WeaponUpgradeKey } from '@/src/schemas/weapon.schema';
 export interface InputQueryPort {
   isActionHeld(action: ExtendedInputAction): boolean;
   wasActionPressed(action: ExtendedInputAction): boolean;
+  hasPendingLookDelta(): boolean;
+  hadManualLookInput?(): boolean;
   /** @deprecated Use semantic actions via isActionHeld. Optional for simulation/replay. */
   isKeyHeld?(code: string): boolean;
   /** @deprecated Use semantic actions or consumeQueuedWeaponSlot. Optional for simulation/replay. */

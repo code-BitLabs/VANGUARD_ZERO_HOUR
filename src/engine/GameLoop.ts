@@ -1,7 +1,8 @@
 export interface GameLoopCallbacks {
   sampleInput: () => void;
   fixedStep: (fixedDt: number) => void;
-  scheduleAI?: (dt: number) => void;
+  scheduleAI?: (fixedDt: number) => void;
+  endSubsteps?: () => void;
   updateAnimationAndVfx: (dt: number, alpha: number) => void;
   updateAudio: (dt: number) => void;
   render: (dt: number, alpha: number) => void;
@@ -176,15 +177,17 @@ export class GameLoop {
       while (this.accumulator >= this.fixedDt && substeps < this.maxSubsteps) {
         this.callbacks.sampleInput();
         this.callbacks.fixedStep(this.fixedDt);
+        if (this.callbacks.scheduleAI) {
+          this.callbacks.scheduleAI(this.fixedDt);
+        }
         this.accumulator -= this.fixedDt;
         substeps++;
       }
       if (substeps === this.maxSubsteps) {
         this.accumulator = 0;
       }
-
-      if (this.callbacks.scheduleAI) {
-        this.callbacks.scheduleAI(rawDt);
+      if (substeps > 0 && this.callbacks.endSubsteps) {
+        this.callbacks.endSubsteps();
       }
 
       alpha = this.accumulator / this.fixedDt;

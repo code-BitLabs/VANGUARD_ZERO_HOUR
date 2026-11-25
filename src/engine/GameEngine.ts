@@ -310,6 +310,7 @@ export class GameEngine implements GameCommandPort {
   private reinforcementTimer = 28;
   private suppressAutoPauseOnUnlock = false;
   private pausedByContextLoss = false;
+  private lastPointerUnlockPauseMs = 0;
   private downedTimerSec = 0;
   private downedActive = false;
   private readonly _audioDir = new THREE.Vector3();
@@ -327,6 +328,7 @@ export class GameEngine implements GameCommandPort {
       () => {
         this.pausedByContextLoss = !this.loop.isPaused();
         this.loop.setPaused(true);
+        this.loop.stop();
         this.input.clearAllInputs();
         this.audio.suspend();
         uiStore.getState().setContextLost(true);
@@ -339,6 +341,7 @@ export class GameEngine implements GameCommandPort {
         this.vfx.markTexturesNeedUpdate();
         uiStore.getState().setContextLost(false);
         this.audio.resume();
+        this.loop.start();
         if (this.pausedByContextLoss && uiStore.getState().screen === 'playing') {
           this.loop.setPaused(false);
         }
@@ -400,11 +403,16 @@ export class GameEngine implements GameCommandPort {
           if (this.suppressAutoPauseOnUnlock) {
             this.suppressAutoPauseOnUnlock = false;
           } else {
+            this.lastPointerUnlockPauseMs = performance.now();
             this.pauseMission();
           }
         }
       },
       () => {
+        // Prevent immediate toggle if pointerlock exit just paused the game in the same event cycle
+        if (performance.now() - this.lastPointerUnlockPauseMs < 200) {
+          return;
+        }
         const scr = uiStore.getState().screen;
         if (scr === 'playing') this.pauseMission();
         else if (scr === 'paused') this.resumeMission();
@@ -710,6 +718,7 @@ export class GameEngine implements GameCommandPort {
       sampleInput: this.onSampleInput,
       fixedStep: this.onFixedStep,
       scheduleAI: this.onScheduleAI,
+      endSubsteps: this.onEndSubsteps,
       updateAnimationAndVfx: this.onUpdateVfx,
       updateAudio: this.onUpdateAudio,
       render: this.onRender,
@@ -976,6 +985,7 @@ export class GameEngine implements GameCommandPort {
       checkpointDeathsCount: 0,
     };
 
+    const priorScreen = uiStore.getState().screen;
     this.lifecycle.send({ type: 'SELECT_MISSION', missionId: mission.id });
     uiStore.getState().setScreen('loading');
     gameSessionStore.getState().resetSession();
@@ -989,7 +999,7 @@ export class GameEngine implements GameCommandPort {
       const totalStages = 4;
       this.missionLoader.reportLoadStage(1, totalStages, 'Streaming Terrain & Architecture');
       const [populator] = await Promise.all([
-        this.missionLoader.resolvePopulator(mission.mapId),
+        this.missionLoader.resolvePopulator(mission.mapId, signal),
         this.assetManager.prewarmPatternsOffThread(undefined, signal),
       ]);
       if (isStale()) throw new DOMException('Load cancelled', 'AbortError');
@@ -1031,7 +1041,9 @@ export class GameEngine implements GameCommandPort {
         return;
       }
       if (err instanceof DOMException && err.name === 'AbortError') {
-        this.unloadToMenu();
+        const cancelScreen =
+          priorScreen === 'campaign' || priorScreen === 'title' ? priorScreen : 'campaign';
+        this.unloadToMenu(cancelScreen);
         return;
       }
       this.lifecycle.send({
@@ -1953,7 +1965,7 @@ export class GameEngine implements GameCommandPort {
         (msg, dur) => this.missionDirector?.showAlert(msg, dur)
       );
     }
-    if (this.input.wasKeyPressed('Enter') || this.input.wasActionPressed('confirmNuke')) {
+    if (this.input.wasActionPressed('confirmNuke')) {
       this.explosives.confirmStrategicNuke(
         (cost) => progressionStore.getState().spendRequisition(cost),
         sandboxAuthorized,
@@ -1961,7 +1973,7 @@ export class GameEngine implements GameCommandPort {
         (msg, dur) => this.missionDirector?.showAlert(msg, dur)
       );
     }
-    if (this.input.wasKeyPressed('Backspace') || this.input.wasActionPressed('cancelNuke')) {
+    if (this.input.wasActionPressed('cancelNuke')) {
       this.explosives.cancelStrategicNuke();
     }
 
@@ -1969,7 +1981,7 @@ export class GameEngine implements GameCommandPort {
     if (
       this.activeDeploymentMode === 'solo' &&
       this.downedActive &&
-      this.input.wasKeyPressed('KeyF')
+      this.input.wasActionPressed('interact')
     ) {
       this.triggerSoloSelfRecovery();
     }
@@ -1980,13 +1992,13 @@ export class GameEngine implements GameCommandPort {
       const devActive = isDeveloperModeActiveForSetting(
         settingsStore.getState().developer.devModeEnabled
       );
-      if (this.input.wasKeyPressed('F1')) {
+      if (this.input.wasActionPressed('squadOrderFollow')) {
         this.issueSquadCommand('REGROUP', 'desktop_quick_key');
-      } else if (this.input.wasKeyPressed('F2')) {
+      } else if (this.input.wasActionPressed('squadOrderHold')) {
         this.issueSquadCommand('MOVE', 'desktop_quick_key');
-      } else if (!devActive && this.input.wasKeyPressed('F3')) {
+      } else if (!devActive && this.input.wasActionPressed('squadOrderAssault')) {
         this.issueSquadCommand('ATTACK_TARGET', 'desktop_quick_key');
-      } else if (!devActive && this.input.wasKeyPressed('F4')) {
+      } else if (!devActive && this.input.wasActionPressed('squadOrderRegroup')) {
         this.issueSquadCommand('FLANK', 'desktop_quick_key');
       }
     }
@@ -2445,16 +2457,6 @@ export class GameEngine implements GameCommandPort {
       inVehicle
     );
 
-    if (!inVehicle) {
-      this.player.syncCamera(
-        this.renderer.camera,
-        settings.graphics.fov,
-        weaponCfg.adsFov,
-        this.weapons.isAds,
-        dt
-      );
-    }
-
     // Build combined hitscan & lock-on targets without per-tick array/closure allocations
     const { hitscanTargets, lockCandidates } = this.combatDamage.collectFrameTargets();
 
@@ -2907,6 +2909,9 @@ export class GameEngine implements GameCommandPort {
 
     this.monitor.recordPhase('physics', tGame0 - tPhys0);
     this.monitor.recordPhase('gameplay', performance.now() - tGame0);
+  };
+
+  private onEndSubsteps = (): void => {
     this.input.endFrame();
   };
 
@@ -3149,6 +3154,7 @@ export class GameEngine implements GameCommandPort {
   };
 
   private onRender = (dt = 1 / 60, alpha = 1): void => {
+    if (this.renderer.isContextLost()) return;
     const screen = uiStore.getState().screen;
     // Never waste GPU/CPU cycles rendering an invisible 3D scene behind opaque menu overlays or frozen pause screen
     if (screen !== 'playing') return;

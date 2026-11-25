@@ -82,6 +82,8 @@ export class PlayerController implements IResettable {
   private stepDistAccum = 0;
   private timeSinceDamage = 10;
   private trauma = 0;
+  private currentShakeX = 0;
+  private currentShakeY = 0;
   private damageFlash = 0;
   private recoilPitchOffset = 0;
   private recoilYawOffset = 0;
@@ -1190,6 +1192,9 @@ export class PlayerController implements IResettable {
     this.spawnProtectionRemainingSec = Math.max(0, this.spawnProtectionRemainingSec - dt);
     this.damageFlash = Math.max(0, this.damageFlash - dt * 2.5);
     this.trauma = Math.max(0, this.trauma - dt * 1.9);
+    const shake = this.trauma * this.trauma * 0.035;
+    this.currentShakeX = shake > 0 ? (this.rng.next() - 0.5) * shake : 0;
+    this.currentShakeY = shake > 0 ? (this.rng.next() - 0.5) * shake : 0;
     this.suppressionLevel = Math.max(0, this.suppressionLevel - dt * 0.85);
 
     // Difficulty-scaled tactical HP regeneration up to hpRegenCap after hpRegenDelaySec out of combat
@@ -1545,9 +1550,8 @@ export class PlayerController implements IResettable {
       this.grounded && !this.isVaulting && this.currentSpeed > 1.2 && !isAds
         ? Math.sin(this.bobTime) * 0.045 * bobMotionScale
         : 0;
-    const shake = this.trauma * this.trauma * 0.035;
-    let sx = (this.rng.next() - 0.5) * shake;
-    const sy = (this.rng.next() - 0.5) * shake;
+    let sx = this.currentShakeX;
+    const sy = this.currentShakeY;
 
     // Prevent camera shake from pushing the near-plane into an adjacent wall
     if (this.lastMoveResult?.hitHorizontal) {

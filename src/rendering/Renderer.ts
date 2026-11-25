@@ -357,16 +357,20 @@ export class EngineRenderer {
   }
 
   private disposePostProcessing(): void {
-    this.worldRenderPass?.dispose();
-    this.viewModelRenderPass?.dispose();
-    this.bloomPass?.dispose();
-    this.smaaPass?.dispose();
-    this.vignettePass?.dispose();
-    this.bloomEffect?.dispose();
-    this.smaaEffect?.dispose();
-    this.vignetteEffect?.dispose();
-    this.toneMappingEffect?.dispose();
-    this.composer?.dispose();
+    try {
+      this.worldRenderPass?.dispose();
+      this.viewModelRenderPass?.dispose();
+      this.bloomPass?.dispose();
+      this.smaaPass?.dispose();
+      this.vignettePass?.dispose();
+      this.bloomEffect?.dispose();
+      this.smaaEffect?.dispose();
+      this.vignetteEffect?.dispose();
+      this.toneMappingEffect?.dispose();
+      this.composer?.dispose();
+    } catch {
+      // Ignore errors when tearing down post-processing on a lost or destroyed WebGL context
+    }
     this.worldRenderPass = null;
     this.viewModelRenderPass = null;
     this.bloomPass = null;
@@ -378,7 +382,11 @@ export class EngineRenderer {
     this.toneMappingEffect = null;
     this.composer = null;
     // Direct fallback rendering owns ACESFilmicToneMapping when EffectComposer is not active
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    try {
+      this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    } catch {
+      // Ignore on lost context
+    }
   }
 
   private buildPostProcessing(explicitConfig?: ResolvedAntiAliasingConfig): void {

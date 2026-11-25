@@ -16,10 +16,11 @@ export class InputActionRouter {
     tick: number,
     input: InputQueryPort,
     touchAimFrictionScale = 1.0,
-    dt = 1 / 60
+    dt = 1 / 60,
+    isAds = false
   ): PlayerInputFrame {
     const move = input.getMoveAxes();
-    const look = input.consumeLookDelta(false, touchAimFrictionScale, dt);
+    const look = input.consumeLookDelta(isAds, touchAimFrictionScale, dt);
     const vehicle = input.getVehicleControls();
     const queuedSlot = input.consumeQueuedWeaponSlot();
     const wheelDelta = input.consumeWheelDelta();
@@ -101,6 +102,11 @@ export class InputFrameQueryAdapter implements InputQueryPort {
 
   public hasPendingLookDelta(): boolean {
     if (!this.frame || this.lookConsumed) return false;
+    return this.frame.lookYawDelta !== 0 || this.frame.lookPitchDelta !== 0;
+  }
+
+  public hadManualLookInput(): boolean {
+    if (!this.frame) return false;
     return this.frame.lookYawDelta !== 0 || this.frame.lookPitchDelta !== 0;
   }
 
