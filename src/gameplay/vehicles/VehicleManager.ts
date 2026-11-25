@@ -7,20 +7,17 @@ import { VFXPool } from '@/src/effects/VFXPool';
 import type { InputQueryPort } from '@/src/gameplay/contracts/GameplayPorts';
 import { formatCollisionLayer, PHYSICS_MASKS } from '@/src/physics/contracts/PhysicsLayers';
 import type { PhysicsBodyInspectorRow } from '@/src/physics/contracts/PhysicsTypes';
-import { CollisionWorld, RayHit } from '@/src/physics/CollisionWorld';
+import { CollisionWorld } from '@/src/physics/CollisionWorld';
 import { COLLISION_LAYER, SpatialAABB } from '@/src/physics/SpatialHash';
 import {
-  AUTHORITATIVE_COMBAT_CONFIG,
   DIFFICULTY_COMBAT_PROFILES,
   ENEMY_WEAPON_PROFILES,
-  EnemyAwarenessState,
 } from '@/src/schemas/combat.schema';
 import { Difficulty, MapId } from '@/src/schemas/common.schema';
-import { MiniMapBlip, VehicleCameraMode, VehicleDriveGear } from '@/src/schemas/events.schema';
+import { MiniMapBlip, VehicleCameraMode } from '@/src/schemas/events.schema';
 import { VehicleType } from '@/src/schemas/mission.schema';
 import { buildVehicleRig } from '@/src/world/rigs/VehicleRigBuilder';
 import { BallisticSolver } from '@/src/gameplay/combat/BallisticSolver';
-import { stepRangedCombatantCycle } from '@/src/gameplay/combat/RangedCombatCycle';
 import { CombatEngagementCoordinator } from '@/src/gameplay/combat/CombatEngagementCoordinator';
 import { CombatTelemetryRecorder, EnemyDebugInspectorRow } from '@/src/gameplay/combat/CombatTelemetryRecorder';
 import { PlayerController } from '@/src/gameplay/player/PlayerController';
@@ -29,94 +26,19 @@ import { getVehicleHandlingSpec, stepVehicleHandling } from './VehicleHandlingPr
 import {
   computeRadialDamageFalloff,
   formatSpreadDeg,
-  normalizeAngleRad,
 } from './VehicleAirCombatHelpers';
 import { resetSuspensionState, stepVehicleSuspension } from './VehicleKinematics';
 import { HitscanTarget } from '@/src/gameplay/weapons/WeaponSystem';
 import type { SquadVehicleSeatView } from '@/src/gameplay/squad/FriendlySquadManager';
+import { VehicleEntity } from './VehicleTypes';
+import { VehicleMountService } from './VehicleMountService';
+import { VehicleCombatAi } from './VehicleCombatAi';
+
+export type { VehicleEntity } from './VehicleTypes';
 
 export const VEHICLE_REVERSE_ENTER_SPEED = 0.45;
 export const VEHICLE_REVERSE_EXIT_SPEED = 0.85;
 export const VEHICLE_REVERSE_CONFIRM_SEC = 0.16;
-
-export interface VehicleEntity {
-  id: string;
-  squadId: string;
-  type: VehicleType;
-  displayName: string;
-  hostile: boolean;
-  isConvoyTarget: boolean;
-  alive: boolean;
-  occupiedByPlayer: boolean;
-  health: number;
-  maxHealth: number;
-  turretAmmo: number;
-  maxTurretAmmo: number;
-  lastDamagedAtSec: number;
-  position: THREE.Vector3;
-  centerPos: THREE.Vector3;
-  yaw: number;
-  speed: number;
-  maxSpeed: number;
-  steerAngle: number;
-  driveGear: VehicleDriveGear;
-  reverseConfirmTimer: number;
-  handbrakeActive: boolean;
-  chassisPitch: number;
-  chassisPitchVel: number;
-  chassisRoll: number;
-  chassisRollVel: number;
-  chassisHeave: number;
-  chassisHeaveVel: number;
-  prevSpeed: number;
-  prevTerrainY: number;
-  wheelRestY: number;
-  wheelLocalPositions: ReadonlyArray<readonly [number, number, number]>;
-  wheelCompression: [number, number, number, number];
-  wheelVelocity: [number, number, number, number];
-  halfWidth: number;
-  halfLength: number;
-  state: EnemyAwarenessState;
-  hasLos: boolean;
-  losBlockerId: string | null;
-  losLostDurationSec: number;
-  obstructionStartSec: number | null;
-  blockedShotAttempts: number;
-  lastLosRecoverySec: number | null;
-  detectedPlayer: boolean;
-  lastKnownPosition: THREE.Vector3 | null;
-  lkpTimestampSec: number;
-  initialGraceTimerSec: number;
-  reactionTimerSec: number;
-  turretFireCooldown: number;
-  burstShotsRemaining: number;
-  burstShotIndex: number;
-  ammoInMag: number;
-  magSize: number;
-  isReloading: boolean;
-  reloadTimerSec: number;
-  lastSpreadRad: number;
-  lastDamageDealt: number;
-  lastDamageTimeSec: number | null;
-  lastColliderHit: string | null;
-  activeContacts: number;
-  waypointIndex: number;
-  stuckTimerSec: number;
-  avoidanceTimerSec: number;
-  avoidanceSteerDir: number;
-  collider: SpatialAABB;
-  meshRoot: THREE.Group;
-  chassisGroup: THREE.Group;
-  wheels: THREE.Object3D[];
-  suspensionStruts: THREE.Object3D[];
-  turret: THREE.Object3D;
-  turretGun: THREE.Object3D;
-  driverSeatLocal: THREE.Vector3;
-  turretOpticLocal: THREE.Vector3;
-  fpvHiddenMeshes: THREE.Object3D[];
-  passengerOccupantIds: string[];
-  maxPassengerSeats: number;
-}
 
 export class VehicleManager implements IResettable {
   public reset(): void {
@@ -128,19 +50,10 @@ export class VehicleManager implements IResettable {
   private mapId: MapId = 'warzone_city';
   private simTimeSec = 0;
   private readonly cameraRig = new VehicleCameraRig();
+  private readonly mountService = new VehicleMountService();
+  private readonly combatAi = new VehicleCombatAi();
   private readonly _muzzlePos = new THREE.Vector3();
   private readonly _turretDir = new THREE.Vector3();
-  private readonly _exitRayHit: RayHit = {
-    hit: false,
-    distance: 0,
-    pointX: 0,
-    pointY: 0,
-    pointZ: 0,
-    normalX: 0,
-    normalY: 1,
-    normalZ: 0,
-    collider: null,
-  };
   private prewarmProbeMesh: THREE.Mesh | null = null;
   private readonly _hitscanPool: Array<{
     target: HitscanTarget;
@@ -536,7 +449,13 @@ export class VehicleManager implements IResettable {
   forceExitIfOccupied(player: PlayerController, collision?: CollisionWorld): void {
     const current = this.getPlayerVehicle();
     if (current) {
-      this.ejectPlayerFromVehicle(current, player, collision);
+      this.mountService.ejectPlayerFromVehicle(
+        current,
+        player,
+        this.cameraRig,
+        (v) => this.resetVehicleSuspension(v),
+        collision
+      );
     } else {
       player.setOccupiedVehicleShield(null, null);
     }
@@ -547,85 +466,13 @@ export class VehicleManager implements IResettable {
     player: PlayerController,
     collision?: CollisionWorld
   ): void {
-    veh.occupiedByPlayer = false;
-    // Moving exit safety: damp speed progressively so vehicle never runs over the dismounting player
-    veh.speed = Math.sign(veh.speed) * Math.min(Math.abs(veh.speed) * 0.25, 2.4);
-    veh.steerAngle = 0;
-    veh.driveGear = 'NEUTRAL_HOLD';
-    veh.reverseConfirmTimer = 0;
-    veh.handbrakeActive = false;
-    this.resetVehicleSuspension(veh);
-    player.setOccupiedVehicleShield(null, null);
-    this.cameraRig.onVehicleExit(veh);
-
-    // Test exit candidates (left door, right door, rear, front-left) so player never exits into/through a solid wall
-    const sideDist = veh.halfWidth + 1.35;
-    const rearDist = veh.halfLength + 1.45;
-    const candidates = [
-      [-Math.cos(veh.yaw) * sideDist, Math.sin(veh.yaw) * sideDist],
-      [Math.cos(veh.yaw) * sideDist, -Math.sin(veh.yaw) * sideDist],
-      [Math.sin(veh.yaw) * rearDist, Math.cos(veh.yaw) * rearDist],
-      [-Math.sin(veh.yaw) * rearDist, -Math.cos(veh.yaw) * rearDist],
-    ];
-    let chosenX = veh.position.x + candidates[0][0];
-    let chosenZ = veh.position.z + candidates[0][1];
-    let chosenY = veh.position.y;
-    let foundValidEgress = false;
-
-    if (collision) {
-      const testPos = new THREE.Vector3();
-      const bound = collision.getWorldBoundLimit() - 1;
-      for (const [ox, oz] of candidates) {
-        const tx = THREE.MathUtils.clamp(veh.position.x + ox, -bound, bound);
-        const tz = THREE.MathUtils.clamp(veh.position.z + oz, -bound, bound);
-        const ty =
-          veh.position.y > 0.35
-            ? collision.getSupportHeightAt(tx, veh.position.y + 1.2, tz, 1.8, 0.5)
-            : collision.getGroundHeightAt(tx, tz);
-        testPos.set(tx, ty, tz);
-
-        const dx = tx - veh.position.x;
-        const dz = tz - veh.position.z;
-        const dist = Math.hypot(dx, dz);
-        const pathBlocked =
-          dist > 0.1 &&
-          collision.sweptSegmentTest(
-            veh.position.x,
-            veh.position.y + 1.1,
-            veh.position.z,
-            dx / dist,
-            0,
-            dz / dist,
-            dist + 0.35,
-            PHYSICS_MASKS.CHARACTER_SOLID,
-            this._exitRayHit,
-            veh.collider.id
-          );
-
-        if (!pathBlocked && collision.canStandUp(testPos, 0.45, 1.8, 'player')) {
-          chosenX = tx;
-          chosenY = ty;
-          chosenZ = tz;
-          foundValidEgress = true;
-          break;
-        }
-      }
-
-      // Safe fallback: if all side/rear doors are obstructed by walls, place on top of vehicle deck
-      if (!foundValidEgress) {
-        const roofY = veh.position.y + 1.6;
-        testPos.set(veh.position.x, roofY, veh.position.z);
-        if (collision.canStandUp(testPos, 0.45, 1.8, 'player')) {
-          chosenX = veh.position.x;
-          chosenY = roofY;
-          chosenZ = veh.position.z;
-        }
-      }
-    }
-
-    player.position.set(chosenX, chosenY, chosenZ);
-    player.velocity.set(0, 0, 0);
-    player.pitch = THREE.MathUtils.clamp(player.pitch, -0.45, 0.45);
+    this.mountService.ejectPlayerFromVehicle(
+      veh,
+      player,
+      this.cameraRig,
+      (v) => this.resetVehicleSuspension(v),
+      collision
+    );
   }
 
   togglePlayerVehicle(player: PlayerController, collision?: CollisionWorld): boolean {
@@ -809,7 +656,6 @@ export class VehicleManager implements IResettable {
   ): void {
     this.simTimeSec += dt;
     const nowSec = this.telemetry?.getElapsedSec() ?? this.simTimeSec;
-    const diffProf = DIFFICULTY_COMBAT_PROFILES[this.difficulty];
 
     for (const v of this.vehicles) {
       if (!v.alive) continue;
@@ -964,315 +810,21 @@ export class VehicleManager implements IResettable {
           }
         }
       } else if (v.hostile) {
-        if (v.initialGraceTimerSec > 0) {
-          v.initialGraceTimerSec = Math.max(0, v.initialGraceTimerSec - dt);
-        }
-        if (roadWaypoints.length > 0) {
-          // Initialize staggered nearest waypoint along forward lane on first tick
-          if (v.waypointIndex < 0) {
-            let bestIdx = 0;
-            let bestScore = Infinity;
-            const fwdX = -Math.sin(v.yaw);
-            const fwdZ = -Math.cos(v.yaw);
-            for (let wi = 0; wi < roadWaypoints.length; wi++) {
-              const cand = roadWaypoints[wi];
-              const cdx = cand.x - v.position.x;
-              const cdz = cand.z - v.position.z;
-              const cDist = Math.hypot(cdx, cdz);
-              if (cDist < 4) continue;
-              const dot = (cdx * fwdX + cdz * fwdZ) / cDist;
-              const score = cDist + (dot < 0 ? 35 : 0);
-              if (score < bestScore) {
-                bestScore = score;
-                bestIdx = wi;
-              }
-            }
-            v.waypointIndex = bestIdx;
-          }
-
-          const wp = roadWaypoints[v.waypointIndex % roadWaypoints.length];
-          const dx = wp.x - v.position.x;
-          const dz = wp.z - v.position.z;
-          const distWp = Math.hypot(dx, dz);
-          if (distWp < 6.5) {
-            v.waypointIndex = (v.waypointIndex + 1) % roadWaypoints.length;
-            v.stuckTimerSec = 0;
-          } else {
-            let desiredSpeed = v.maxSpeed;
-            let targetYaw = Math.atan2(-dx, -dz);
-
-            if (v.avoidanceTimerSec > 0) {
-              v.avoidanceTimerSec = Math.max(0, v.avoidanceTimerSec - dt);
-              // Reverse slightly then steer around the obstacle
-              if (v.avoidanceTimerSec > 0.45) {
-                desiredSpeed = -5.0;
-                v.yaw += v.avoidanceSteerDir * 1.45 * dt;
-              } else {
-                targetYaw = v.yaw + v.avoidanceSteerDir * 0.75;
-                desiredSpeed = v.maxSpeed * 0.65;
-              }
-            }
-
-            const yawDiff = normalizeAngleRad(targetYaw - v.yaw);
-            if (v.avoidanceTimerSec <= 0.45) {
-              const yawStep = THREE.MathUtils.clamp(yawDiff, -2.4 * dt, 2.4 * dt);
-              v.steerAngle = THREE.MathUtils.clamp(-yawDiff * 0.45, -0.5, 0.5);
-              v.yaw += yawStep;
-            }
-            v.speed = THREE.MathUtils.lerp(v.speed, desiredSpeed, Math.min(1, dt * 4.5));
-            const moveRes = collision.resolveVehicleMovement(
-              v.position,
-              v.yaw,
-              v.speed,
-              halfW,
-              halfL,
-              dt,
-              v.id,
-              v.collider.id
-            );
-            v.speed = moveRes.newSpeed;
-            v.yaw = moveRes.newYaw;
-            v.lastColliderHit = moveRes.lastBlockerId;
-            v.activeContacts = moveRes.hitObstacle ? 1 : 0;
-
-            if (moveRes.hitObstacle && Math.abs(moveRes.newSpeed) < 2.2) {
-              v.stuckTimerSec += dt;
-              if (v.stuckTimerSec >= 0.65 && v.avoidanceTimerSec <= 0) {
-                v.stuckTimerSec = 0;
-                v.avoidanceTimerSec = 0.85;
-                v.avoidanceSteerDir = -v.avoidanceSteerDir;
-                v.waypointIndex = (v.waypointIndex + 1) % roadWaypoints.length;
-              }
-            } else {
-              v.stuckTimerSec = Math.max(0, v.stuckTimerSec - dt * 0.5);
-            }
-
-            this.syncVehicleCollider(v, collision);
-          }
-          this.updateVehicleSuspension(v, dt, collision, 0.35, 0);
-        }
-
-        if (v.isReloading) {
-          v.reloadTimerSec -= dt;
-          if (v.reloadTimerSec <= 0) {
-            v.isReloading = false;
-            v.ammoInMag = v.magSize;
-          }
-        }
-
-        if (v.initialGraceTimerSec > 0) {
-          continue;
-        }
-
-        // Hostile turret perception, global lease check & physical spread raycast
-        const dPlayer = v.position.distanceTo(player.position);
-        const weaponClass = v.type === 'enemy_apc' ? 'enemy_autocannon' : 'enemy_lmg';
-        const weaponProf = ENEMY_WEAPON_PROFILES[weaponClass];
-
-
-        let rawLos = false;
-        let exposedTargetPoint = player.position;
-        let blockerId: string | null = null;
-
-        if (player.alive && dPlayer < 68 && this.ballistics) {
-          const losRes = this.ballistics.checkLineOfSight(
-            v.position.x,
-            v.position.y + 2.45,
-            v.position.z,
-            player,
-            collision,
-            68,
-            v.collider.id
-          );
-          rawLos = losRes.visible;
-          exposedTargetPoint = losRes.exposedPoint;
-          blockerId = losRes.blockerId;
-        }
-
-        const prevLos = v.hasLos;
-        const prevState = v.state;
-        v.hasLos = rawLos;
-        v.losBlockerId = blockerId;
-
-        if (rawLos) {
-          if (!prevLos && v.obstructionStartSec !== null) {
-            const recovSec = Number(Math.max(0, nowSec - v.obstructionStartSec).toFixed(2));
-            v.lastLosRecoverySec = recovSec;
-            v.obstructionStartSec = null;
-            if (recovSec > 0.05) {
-              this.telemetry?.recordEvent(
-                'ALERT_STATE',
-                v.id,
-                v.squadId,
-                'vehicle',
-                `${v.displayName} recovered LOS after ${recovSec.toFixed(2)}s`
-              );
-            }
-          }
-          v.losLostDurationSec = 0;
-          if (!v.lastKnownPosition) v.lastKnownPosition = new THREE.Vector3();
-          v.lastKnownPosition.copy(exposedTargetPoint);
-          v.lkpTimestampSec = nowSec;
-          if (!v.detectedPlayer) {
-            v.detectedPlayer = true;
-            this.telemetry?.recordEvent(
-              'DETECTED',
-              v.id,
-              v.squadId,
-              'vehicle',
-              `${v.displayName} turret acquired player at ${dPlayer.toFixed(0)}m`
-            );
-          }
-          if (v.state === 'UNAWARE' || v.state === 'SEARCHING') {
-            v.state = 'ALERTED';
-            v.reactionTimerSec = diffProf.reactionDelayBaseSec + 0.2;
-          }
-        } else {
-          v.losLostDurationSec += dt;
-          if (prevLos) {
-            v.obstructionStartSec = nowSec;
-            this.telemetry?.recordEvent(
-              'LOST_LOS',
-              v.id,
-              v.squadId,
-              'vehicle',
-              `${v.displayName} lost visual contact (blocked by ${blockerId ?? 'cover'})`
-            );
-          }
-          if (v.state === 'ENGAGING' || v.state === 'ALERTED') {
-            if (v.losLostDurationSec >= AUTHORITATIVE_COMBAT_CONFIG.losGraceSec) {
-              this.coordinator?.releaseLease(v.id, 'vehicle_lost_los');
-              v.state = 'SEARCHING';
-            }
-          }
-        }
-
-        if (v.state === 'ALERTED') {
-          v.reactionTimerSec = Math.max(0, v.reactionTimerSec - dt);
-          if (v.reactionTimerSec <= 0 && rawLos) {
-            const granted =
-              this.coordinator?.requestLease({
-                unitId: v.id,
-                squadId: v.squadId,
-                domain: 'vehicle',
-                role: 'vehicle_turret',
-                kind: 'DIRECT',
-                distanceMeters: dPlayer,
-                hasLos: true,
-                isWeaponReady: !v.isReloading,
-              }) ?? true;
-            if (granted) {
-              v.state = 'ENGAGING';
-            }
-          }
-        }
-
-        if (v.state !== prevState) {
-          this.telemetry?.recordStateTransition(v.id, v.squadId, 'vehicle', prevState, v.state);
-        }
-
-        const lease = this.coordinator?.getUnitLease(v.id);
-        const allowedToFire =
-          v.state === 'ENGAGING' &&
-          rawLos &&
-          !v.isReloading &&
-          player.alive &&
-          (Boolean(lease) || !this.coordinator);
-
-        if (
-          v.state === 'ENGAGING' &&
-          !rawLos &&
-          !v.isReloading &&
-          player.alive &&
-          v.turretFireCooldown <= 0
-        ) {
-          v.blockedShotAttempts++;
-          v.turretFireCooldown = 0.25;
-          this.telemetry?.recordEvent(
-            'SHOT_BLOCKED_COVER',
-            v.id,
-            v.squadId,
-            'vehicle',
-            `${v.displayName} shot blocked during grace (blocker=${blockerId ?? 'cover'})`
-          );
-        }
-
-        if (allowedToFire && this.ballistics) {
-          const ballistics = this.ballistics;
-          const combatant = {
-            id: v.id,
-            squadId: v.squadId,
-            domain: 'vehicle' as const,
-            ammoInMag: v.ammoInMag,
-            magSize: v.magSize,
-            fireTimer: v.turretFireCooldown,
-            burstShotsRemaining: v.burstShotsRemaining,
-            burstShotIndex: v.burstShotIndex,
-            isReloading: v.isReloading,
-            reloadTimerSec: v.reloadTimerSec,
-          };
-
-          stepRangedCombatantCycle({
-            combatant,
-            dt,
-            rpm: Math.round(60 / weaponProf.shotIntervalSec),
-            burstSize: 4,
-            burstPauseSec: v.type === 'enemy_apc' ? 1.45 : 1.75,
-            burstPauseMultiplier: diffProf.burstPauseMultiplier,
-            canFireCondition: allowedToFire,
-            onFireShot: (burstIdx) => {
-              this._muzzlePos.set(v.position.x, v.position.y + 2.45, v.position.z);
-              const shotRes = ballistics.fireWeaponRay(
-                {
-                  unitId: v.id,
-                  squadId: v.squadId,
-                  domain: 'vehicle',
-                  weaponClass,
-                  muzzleOrigin: this._muzzlePos,
-                  aimTarget: exposedTargetPoint,
-                  distanceMeters: dPlayer,
-                  unitAccuracy: v.type === 'enemy_apc' ? 0.56 : 0.48,
-                  isMoving: v.speed > 1.0,
-                  aimDurationSec: 0.4,
-                  burstShotIndex: burstIdx,
-                  isSuppressedOrStaggered: false,
-                  isSuppressionFire: false,
-                  difficultyProfile: diffProf,
-                  ignoreColliderId: v.collider.id,
-                  attackerArchetype: v.type,
-                  attackerName: v.displayName,
-                },
-                player,
-                collision
-              );
-
-              this.audio.playSpatial('shot_lmg', v.position.x, v.position.y + 2, v.position.z, 5, 0.48);
-              v.lastSpreadRad = shotRes.spreadRad;
-              if (shotRes.hitPlayer && shotRes.damageApplied > 0) {
-                v.lastDamageDealt = shotRes.damageApplied;
-                v.lastDamageTimeSec = nowSec;
-              }
-            },
-            onBurstComplete: () => {
-              this.coordinator?.releaseLease(v.id, 'vehicle_burst_complete', true);
-              const beforeCooldown = v.state;
-              v.state = 'ALERTED';
-              v.reactionTimerSec = 0.55;
-              this.telemetry?.recordStateTransition(v.id, v.squadId, 'vehicle', beforeCooldown, 'ALERTED');
-            },
-            onReloadStart: () => {
-              v.reloadTimerSec = weaponProf.reloadDurationSec;
-              this.coordinator?.releaseLease(v.id, 'vehicle_reload');
-            },
-          });
-
-          v.ammoInMag = combatant.ammoInMag;
-          v.burstShotsRemaining = combatant.burstShotsRemaining;
-          v.burstShotIndex = combatant.burstShotIndex;
-          v.isReloading = combatant.isReloading;
-          v.reloadTimerSec = combatant.reloadTimerSec;
-          v.turretFireCooldown = combatant.fireTimer;
-        }
+        this.combatAi.stepHostileConvoyAndCombat(
+          v,
+          dt,
+          nowSec,
+          this.difficulty,
+          roadWaypoints,
+          player,
+          collision,
+          this.ballistics ?? null,
+          this.coordinator ?? null,
+          this.telemetry ?? null,
+          this.audio,
+          (veh, col) => this.syncVehicleCollider(veh, col),
+          (veh, deltaT, col, long, imp) => this.updateVehicleSuspension(veh, deltaT, col, long, imp)
+        );
       }
 
       if (!v.occupiedByPlayer) {

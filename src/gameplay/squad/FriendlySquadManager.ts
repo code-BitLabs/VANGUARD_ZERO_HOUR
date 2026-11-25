@@ -8,18 +8,15 @@ import {
 import type { CharacterMoveResult } from '@/src/physics/contracts/PhysicsTypes';
 import { PHYSICS_MASKS } from '@/src/physics/contracts/PhysicsLayers';
 import {
-  BipedLocomotionUnit,
   stepEnemyLocomotion,
 } from '@/src/gameplay/ai/EnemyLocomotionSolver';
 import { CollisionWorld, RayHit } from '@/src/physics/CollisionWorld';
 import {
   SquadOperatorMissionReport,
   SquadOperatorRecord,
-  SquadRoleId,
 } from '@/src/schemas/campaign.schema';
 import { Difficulty } from '@/src/schemas/common.schema';
 import {
-  FriendlyOperatorRig,
   FriendlySquadVisualPalette,
   SquadCommandBeacon,
 } from './FriendlyOperatorRigBuilder';
@@ -40,156 +37,49 @@ import {
 import {
   BoundedNavRequestScheduler,
   evaluateOperatorDirective,
-  OperatorMicroState,
-  OperatorMoraleState,
   OperatorTacticalDirective,
   PlannerOperatorSnapshot,
   SharedFriendlyThreatBoard,
 } from './SquadTacticalPlanner';
 
-export interface SquadEnemyReadView {
-  id: string;
-  alive: boolean;
-  position: THREE.Vector3;
-  isArmoredOrVehicle: boolean;
-  isElevated: boolean;
-}
+import { SquadVisualRigSync } from './SquadVisualRigSync';
+import { SquadCombatCoordinator } from './SquadCombatCoordinator';
+import { SquadReviveDirector } from './SquadReviveDirector';
 
-export interface SquadVehicleSeatView {
-  id: string;
-  alive: boolean;
-  hostile: boolean;
-  position: THREE.Vector3;
-  yaw: number;
-  healthRatio: number;
-  maxPassengerSeats: number;
-  occupantIds: string[];
-  tryBoardSeat: (operatorId: string) => boolean;
-  releaseSeat: (operatorId: string) => { x: number; y: number; z: number } | null;
-}
-
-export interface FriendlyOperatorHudState {
-  id: string;
-  callsign: string;
-  role: SquadRoleId;
-  roleBadge: string;
-  health: number;
-  maxHealth: number;
-  armor: number;
-  maxArmor: number;
-  state: OperatorMicroState;
-  morale: OperatorMoraleState;
-  suppressionLevel: number;
-  reasonTag: string;
-  bleedoutRemainingSec: number;
-  reviveProgress: number;
-  reviveChargesRemaining: number;
-  inVehicleId: string | null;
-  isReserve: boolean;
-  distanceToPlayerM: number;
-}
-
-export interface SquadHudSummary {
-  activeOrderLabel: string;
-  activeFormation: SquadFormationType;
-  squadMedCharges: number;
-  operators: FriendlyOperatorHudState[];
-  downedCount: number;
-  nearestDownedOperatorId: string | null;
-  nearestDownedDistanceM: number;
-  playerRevivingOperatorId: string | null;
-  playerReviveProgress: number;
-}
-
-export interface FriendlyFireRequest {
-  operatorId: string;
-  role: SquadRoleId;
-  enemyId: string;
-  originX: number;
-  originY: number;
-  originZ: number;
-  damage: number;
-  isAntiArmor: boolean;
-  suppressionPower: number;
-}
-
-export interface SquadTelemetryEventBatch {
-  commandLatencySamplesMs: number[];
-  medicRevivesThisTick: number;
-  playerRevivesThisTick: number;
-  downedEventsThisTick: Array<{ operatorId: string; callsign: string; role: SquadRoleId }>;
-  miaEventsThisTick: Array<{ operatorId: string; callsign: string; role: SquadRoleId }>;
-  revivedEventsThisTick: Array<{
-    operatorId: string;
-    callsign: string;
-    role: SquadRoleId;
-    byMedic: boolean;
-    rescuerCallsign: string;
-  }>;
-}
-
-export interface SquadFrameOutput {
-  fireRequests: FriendlyFireRequest[];
-  radioCallout: string | null;
-  friendlySuppressorActive: boolean;
-  navSolvesThisTick: number;
-  maxDisplacementThisTick: number;
-  hudSummary: SquadHudSummary;
-  telemetryEvents: SquadTelemetryEventBatch;
-}
-
-export interface FriendlyOperatorRuntime extends BipedLocomotionUnit {
-  record: SquadOperatorRecord;
-  isReserve: boolean;
-  role: SquadRoleId;
-  roleSlotIndex: number;
-  health: number;
-  maxHealth: number;
-  armor: number;
-  maxArmor: number;
-  suppressionLevel: number;
-  morale: OperatorMoraleState;
-  state: OperatorMicroState;
-  bleedoutRemainingSec: number;
-  stabilizedTimerSec: number;
-  timesDownedThisOp: number;
-  severeInjury: boolean;
-  reviveChargesRemaining: number;
-  reviveChannelSec: number;
-  revivingTargetId: string | null;
-  inVehicleId: string | null;
-  fireCooldownSec: number;
-  muzzleFlashTimerSec: number;
-  ackPulseTimerSec: number;
-  commandIssuedAtSec: number | null;
-  pendingImmediateCommandAck: boolean;
-  stanceOffsetY: number;
-  recoilOffsetZ: number;
-  killsThisOp: number;
-  revivesThisOp: number;
-  vehiclesDisabledThisOp: number;
-  spotsMarkedThisOp: number;
-  suppressionAssistsThisOp: number;
-  unreachableFallbackCount: number;
-  recoveryAnchorX: number;
-  recoveryAnchorY: number;
-  recoveryAnchorZ: number;
-  recoveryHoldSec: number;
-  lastDirective: OperatorTacticalDirective | null;
-  rig: FriendlyOperatorRig | null;
-}
-
-const DOWNED_WINDOW_BY_DIFFICULTY: Readonly<Record<Difficulty, number>> = Object.freeze({
-  easy: 22,
-  normal: 18,
-  hard: 14,
-  extreme: 12,
-});
-
-const UNREACHABLE_STUCK_THRESHOLD_SEC = 2.5;
-const MEDIC_REVIVE_CHANNEL_SEC = 3.2;
-const PLAYER_REVIVE_CHANNEL_SEC = 2.6;
-const STABILIZE_DURATION_SEC = 10.0;
+export type {
+  SquadEnemyReadView,
+  SquadVehicleSeatView,
+  FriendlyOperatorHudState,
+  SquadHudSummary,
+  FriendlyFireRequest,
+  SquadTelemetryEventBatch,
+  SquadFrameOutput,
+  FriendlyOperatorRuntime,
+} from './SquadTypes';
+export {
+  DOWNED_WINDOW_BY_DIFFICULTY,
+  UNREACHABLE_STUCK_THRESHOLD_SEC,
+  MEDIC_REVIVE_CHANNEL_SEC,
+  PLAYER_REVIVE_CHANNEL_SEC,
+  STABILIZE_DURATION_SEC,
+} from './SquadTypes';
+import type {
+  SquadEnemyReadView,
+  SquadVehicleSeatView,
+  FriendlyOperatorHudState,
+  SquadHudSummary,
+  FriendlyFireRequest,
+  SquadTelemetryEventBatch,
+  SquadFrameOutput,
+  FriendlyOperatorRuntime,
+} from './SquadTypes';
+import {
+  DOWNED_WINDOW_BY_DIFFICULTY,
+  UNREACHABLE_STUCK_THRESHOLD_SEC,
+  MEDIC_REVIVE_CHANNEL_SEC,
+  PLAYER_REVIVE_CHANNEL_SEC,
+  STABILIZE_DURATION_SEC,
+} from './SquadTypes';
 
 /**
  * TRN-37 Authoritative Player-Controlled Tactical Fireteam Manager.
@@ -216,8 +106,22 @@ export class FriendlySquadManager implements IResettable {
   private nowSec = 0;
   private lastCalloutSec = -10;
   private pendingCallout: string | null = null;
-  private playerRevivingOperatorId: string | null = null;
-  private playerReviveProgressSec = 0;
+  private readonly reviveDirector = new SquadReviveDirector();
+  private readonly combatCoordinator = new SquadCombatCoordinator();
+  private readonly visualSync = new SquadVisualRigSync();
+
+  get playerRevivingOperatorId(): string | null {
+    return this.reviveDirector.playerRevivingOperatorId;
+  }
+  set playerRevivingOperatorId(val: string | null) {
+    this.reviveDirector.playerRevivingOperatorId = val;
+  }
+  get playerReviveProgressSec(): number {
+    return this.reviveDirector.playerReviveProgressSec;
+  }
+  set playerReviveProgressSec(val: number) {
+    this.reviveDirector.playerReviveProgressSec = val;
+  }
   private squadGroup: THREE.Group | null = null;
 
   // Pre-allocated hot-path scratch objects (zero-allocation frame loop)
@@ -560,85 +464,30 @@ export class FriendlySquadManager implements IResettable {
     playerPos: THREE.Vector3,
     interactHeld: boolean
   ): { rescuedOperatorId: string | null; activeTargetId: string | null; progress: number } {
-    const downedNearby = this.operators
-      .filter((o) => o.state === 'DOWNED' && o.position.distanceTo(playerPos) <= 3.4)
-      .sort((a, b) => a.bleedoutRemainingSec - b.bleedoutRemainingSec);
-
-    if (!interactHeld || downedNearby.length === 0) {
-      this.playerRevivingOperatorId = null;
-      this.playerReviveProgressSec = 0;
-      return { rescuedOperatorId: null, activeTargetId: null, progress: 0 };
-    }
-
-    const target = downedNearby[0];
-    if (this.playerRevivingOperatorId !== target.id) {
-      this.playerRevivingOperatorId = target.id;
-      this.playerReviveProgressSec = 0;
-    }
-
-    // Pause bleedout while commander is actively applying field trauma aid
-    target.stabilizedTimerSec = Math.max(target.stabilizedTimerSec, 0.5);
-    this.playerReviveProgressSec += dt;
-    const progress = Math.min(1, this.playerReviveProgressSec / PLAYER_REVIVE_CHANNEL_SEC);
-
-    if (this.playerReviveProgressSec >= PLAYER_REVIVE_CHANNEL_SEC) {
-      if (this.squadMedCharges > 0) {
-        this.squadMedCharges--;
-      }
-      this.completeOperatorRevive(target, 0.55);
-      this.playerRevivingOperatorId = null;
-      this.playerReviveProgressSec = 0;
-      this.pendingTelemetry.playerRevivesThisTick += 1;
-      this.pendingTelemetry.revivedEventsThisTick.push({
-        operatorId: target.id,
-        callsign: target.record.callsign,
-        role: target.role,
-        byMedic: false,
-        rescuerCallsign: 'Commander',
-      });
-      this.emitCallout(`${target.record.callsign} back on their feet!`, true);
-      return { rescuedOperatorId: target.id, activeTargetId: null, progress: 1 };
-    }
-
-    return { rescuedOperatorId: null, activeTargetId: target.id, progress };
+    const res = this.reviveDirector.stepPlayerRescue(
+      dt,
+      playerPos,
+      interactHeld,
+      this.operators,
+      this.squadMedCharges,
+      this.navScheduler,
+      this.pendingTelemetry,
+      (text, urgent) => this.emitCallout(text, urgent)
+    );
+    this.squadMedCharges = res.nextMedCharges;
+    return {
+      rescuedOperatorId: res.rescuedOperatorId,
+      activeTargetId: res.activeTargetId,
+      progress: res.progress,
+    };
   }
 
   private completeOperatorRevive(target: FriendlyOperatorRuntime, healthFraction: number): void {
-    target.state = 'EXECUTE_FORMATION';
-    target.alive = true;
-    target.health = Math.round(target.maxHealth * healthFraction);
-    target.armor = Math.round(target.maxArmor * 0.25);
-    target.suppressionLevel = 0.2;
-    target.bleedoutRemainingSec = 0;
-    target.stabilizedTimerSec = 0;
-    target.morale = 'STEADY';
-    target.lastDirective = null;
-    this.navScheduler.enqueue(target.id);
-
-    // Clear any competing rescue channel targeting this newly revived operator so medics pivot immediately
-    for (let i = 0; i < this.operators.length; i++) {
-      const other = this.operators[i];
-      if (other.revivingTargetId === target.id || other.lastDirective?.rescueAllyId === target.id) {
-        other.revivingTargetId = null;
-        other.reviveChannelSec = 0;
-        other.lastDirective = null;
-        this.navScheduler.enqueue(other.id);
-      }
-    }
+    this.reviveDirector.completeOperatorRevive(target, healthFraction, this.operators, this.navScheduler);
   }
 
   private updateMorale(op: FriendlyOperatorRuntime): void {
-    const hasAnchorSpec = op.record.unlockedSpecializations.includes('suppressive_anchor');
-    const shakenThreshold = hasAnchorSpec ? 0.88 : 0.78;
-    const suppressedThreshold = hasAnchorSpec ? 0.45 : 0.35;
-
-    if (op.suppressionLevel >= shakenThreshold && op.health / op.maxHealth < 0.6) {
-      op.morale = 'SHAKEN';
-    } else if (op.suppressionLevel >= suppressedThreshold) {
-      op.morale = 'SUPPRESSED';
-    } else {
-      op.morale = 'STEADY';
-    }
+    this.reviveDirector.updateMorale(op);
   }
 
   /**
@@ -1097,18 +946,7 @@ export class FriendlySquadManager implements IResettable {
     }
 
     // 7. Update command beacons
-    for (let i = 0; i < this.beacons.length; i++) {
-      const b = this.beacons[i];
-      if (!b.active) continue;
-      b.ttlSec -= safeDt;
-      b.ring.rotation.z += safeDt * 1.8;
-      if (b.ttlSec <= 0) {
-        b.active = false;
-        b.root.visible = false;
-      } else if (b.ttlSec < 1.0) {
-        b.material.opacity = Math.max(0, b.ttlSec * 0.78);
-      }
-    }
+    this.visualSync.updateBeacons(this.beacons, safeDt);
 
     const telemetrySnapshot: SquadTelemetryEventBatch = {
       commandLatencySamplesMs: [...this.pendingTelemetry.commandLatencySamplesMs],
@@ -1136,64 +974,13 @@ export class FriendlySquadManager implements IResettable {
     directive: OperatorTacticalDirective,
     enemies: readonly SquadEnemyReadView[]
   ): boolean {
-    if (op.fireCooldownSec > 0 || !directive.focusEnemyId) return false;
-    const mapped = this.enemyByIdScratch.get(directive.focusEnemyId);
-    const target =
-      mapped && mapped.alive
-        ? mapped
-        : enemies.find((e) => e.id === directive.focusEnemyId && e.alive);
-    if (!target || !target.alive) return false;
-
-    const arch = SQUAD_ARCHETYPE_FLYWEIGHTS[op.role];
-    const dist = op.position.distanceTo(target.position);
-    if (dist > arch.preferredRangeMax * 1.35) return false;
-
-    // Modest field specialization bonus (+8%..+12%)
-    const specMult =
-      (op.role === 'assault' && op.record.unlockedSpecializations.includes('breach_specialist')) ||
-      (op.role === 'anti_armor' && op.record.unlockedSpecializations.includes('ordnance_expert'))
-        ? 1.09
-        : 1.0;
-
-    const baseDamage =
-      op.role === 'anti_armor'
-        ? target.isArmoredOrVehicle
-          ? 42
-          : 18
-        : op.role === 'recon'
-          ? 28
-          : op.role === 'support'
-            ? 14
-            : 17;
-
-    const cooldown =
-      op.role === 'support'
-        ? 0.45
-        : op.role === 'anti_armor'
-          ? 1.65
-          : op.role === 'recon'
-            ? 1.25
-            : 0.65;
-
-    op.fireCooldownSec = cooldown;
-    op.muzzleFlashTimerSec = 0.08;
-    if (directive.suppressFire || op.role === 'support') {
-      op.suppressionAssistsThisOp++;
-    }
-
-    this.fireRequestsScratch.push({
-      operatorId: op.id,
-      role: op.role,
-      enemyId: target.id,
-      originX: op.position.x,
-      originY: op.position.y + 1.4,
-      originZ: op.position.z,
-      damage: Math.round(baseDamage * specMult),
-      isAntiArmor: op.role === 'anti_armor',
-      suppressionPower: arch.suppressionPower,
-    });
-
-    return true;
+    return this.combatCoordinator.tryOperatorFire(
+      op,
+      directive,
+      enemies,
+      this.enemyByIdScratch,
+      this.fireRequestsScratch
+    );
   }
 
   recordOperatorKill(operatorId: string, wasArmoredOrVehicle = false): void {
@@ -1301,101 +1088,7 @@ export class FriendlySquadManager implements IResettable {
     dt: number,
     enemies?: readonly SquadEnemyReadView[]
   ): void {
-    if (!op.rig) return;
-    op.rig.root.visible = op.state !== 'MIA' && op.state !== 'IN_VEHICLE';
-    if (!op.rig.root.visible) return;
-
-    op.rig.root.position.copy(op.position);
-
-    if (op.state === 'DOWNED') {
-      op.rig.bodyGroup.rotation.x = THREE.MathUtils.damp(
-        op.rig.bodyGroup.rotation.x,
-        Math.PI * 0.44,
-        10,
-        dt
-      );
-      op.rig.bodyGroup.position.y = THREE.MathUtils.damp(
-        op.rig.bodyGroup.position.y,
-        -0.35,
-        10,
-        dt
-      );
-      op.rig.statusHaloMat.color.setHex(0xef4444);
-      const pulse = 1 + Math.sin(this.nowSec * 7.5) * 0.16;
-      op.rig.statusHalo.scale.set(pulse, pulse, 1);
-      op.rig.statusHaloMat.opacity = 0.82;
-      op.rig.muzzleFlash.visible = false;
-      return;
-    }
-
-    // Target combat stance posture (crouch in cover/suppression, kneel in triage)
-    let targetBodyY = 0;
-    let targetBodyPitch = 0;
-    if (op.state === 'RESCUE_ALLY' || op.state === 'STABILIZE_ALLY') {
-      targetBodyY = -0.32;
-      targetBodyPitch = 0.24;
-    } else if (op.state === 'HOLD_COVER' || op.state === 'SUPPRESS_SECTOR') {
-      targetBodyY = -0.22;
-      targetBodyPitch = 0.08;
-    }
-
-    op.stanceOffsetY = THREE.MathUtils.damp(op.stanceOffsetY, targetBodyY, 9, dt);
-    op.rig.bodyGroup.position.y = op.stanceOffsetY;
-    op.rig.bodyGroup.rotation.x = THREE.MathUtils.damp(
-      op.rig.bodyGroup.rotation.x,
-      targetBodyPitch,
-      9,
-      dt
-    );
-
-    // Command acknowledgement pulse on tactical floor halo
-    if (op.ackPulseTimerSec > 0) {
-      const t = 1 - op.ackPulseTimerSec / 1.15;
-      const pulseScale = 1.0 + Math.sin(t * Math.PI) * 0.48;
-      op.rig.statusHalo.scale.set(pulseScale, pulseScale, 1);
-      op.rig.statusHaloMat.color.setHex(0x38bdf8);
-      op.rig.statusHaloMat.opacity = 0.92;
-    } else {
-      op.rig.statusHalo.scale.set(1, 1, 1);
-      op.rig.statusHaloMat.color.setHex(
-        op.morale === 'SHAKEN' ? 0xf59e0b : op.rig.baseHaloColorHex
-      );
-      op.rig.statusHaloMat.opacity = 0.65;
-    }
-
-    // Muzzle flash & damped rifle recoil kick
-    op.rig.muzzleFlash.visible = op.muzzleFlashTimerSec > 0;
-    const targetRecoil = op.muzzleFlashTimerSec > 0 ? -0.11 : 0;
-    op.recoilOffsetZ = THREE.MathUtils.damp(op.recoilOffsetZ, targetRecoil, 20, dt);
-    op.rig.rifle.position.z = 0.36 + op.recoilOffsetZ;
-
-    // Stride cycle & smooth combat facing toward threat or movement heading
-    const speed = op.actualHorizSpeed ?? 0;
-    if (speed > 0.25) {
-      const phase = this.nowSec * 9.5;
-      const swing = Math.sin(phase) * 0.42;
-      op.rig.leftLeg.rotation.x = swing;
-      op.rig.rightLeg.rotation.x = -swing;
-      op.rig.leftArm.rotation.x = -swing * 0.35;
-      op.rig.root.rotation.y = Math.atan2(op.velocity.x, op.velocity.z);
-    } else {
-      op.rig.leftLeg.rotation.x = THREE.MathUtils.damp(op.rig.leftLeg.rotation.x, 0, 12, dt);
-      op.rig.rightLeg.rotation.x = THREE.MathUtils.damp(op.rig.rightLeg.rotation.x, 0, 12, dt);
-      op.rig.leftArm.rotation.x = THREE.MathUtils.damp(op.rig.leftArm.rotation.x, 0, 12, dt);
-      // Aim smoothly toward active focus threat when stationary in cover or suppressing
-      const focusId = op.lastDirective?.focusEnemyId;
-      if (focusId && enemies) {
-        const mapped = this.enemyByIdScratch.get(focusId);
-        const threat = mapped && mapped.alive ? mapped : enemies.find((e) => e.id === focusId && e.alive);
-        if (threat && threat.alive) {
-          const aimYaw = Math.atan2(
-            threat.position.x - op.position.x,
-            threat.position.z - op.position.z
-          );
-          op.rig.root.rotation.y = aimYaw;
-        }
-      }
-    }
+    this.visualSync.syncOperatorRig(op, dt, this.nowSec, enemies, this.enemyByIdScratch);
   }
 
   private buildHudSummary(playerPos: THREE.Vector3): SquadHudSummary {

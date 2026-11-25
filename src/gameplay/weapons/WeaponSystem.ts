@@ -1,21 +1,19 @@
 import * as THREE from 'three';
-import { intersectRayBox, intersectRaySphere } from '@/src/physics/broadphase/rayMath';
 import { AudioManager } from '@/src/audio/AudioManager';
 import type { IResettable } from '@/src/core/contracts/IResettable';
 import { WEAPON_BY_ID, WEAPON_CATALOG } from '@/src/data/weapons';
 import { VFXPool } from '@/src/effects/VFXPool';
-import { CollisionWorld, RayHit } from '@/src/physics/CollisionWorld';
-import { COLLISION_LAYER } from '@/src/physics/SpatialHash';
+import { CollisionWorld } from '@/src/physics/CollisionWorld';
 import { LockOnState } from '@/src/schemas/events.schema';
-import { MissionConfig, ObjectiveActionMetadata, ObjectiveType } from '@/src/schemas/mission.schema';
-import { FireMode, WeaponConfig, WeaponId, WeaponUpgradeKey } from '@/src/schemas/weapon.schema';
+import {
+  MissionConfig,
+  ObjectiveActionMetadata,
+  ObjectiveType,
+} from '@/src/schemas/mission.schema';
+import { FireMode, WeaponId, WeaponUpgradeKey } from '@/src/schemas/weapon.schema';
 import type { ProgressionSave } from '@/src/schemas/save.schema';
 
 const ALL_WEAPON_SLOTS: readonly WeaponId[] = WEAPON_CATALOG.map((w) => w.id);
-import {
-  computeCameraMotionScale,
-  WEAPON_RECOIL_SIGNATURES,
-} from '@/src/gameplay/combat/CombatFeedbackDirector';
 import type {
   InputQueryPort,
   WeaponProgressionPort,
@@ -31,13 +29,11 @@ import { PlayerController } from '@/src/gameplay/player/PlayerController';
 import { HomingTarget, ProjectileManager } from '@/src/gameplay/combat/ProjectileManager';
 import {
   WEAPON_ANIM_PROFILES,
-  WEAPON_SOCKET_OFFSETS,
 } from './WeaponAnimProfiles';
 import {
   computeCurrentReloadStage,
 } from './WeaponActionFsm';
 import {
-  computeWeaponSpreadRad,
   tickRecoilDecay,
 } from './WeaponRecoilAndSpread';
 import type { IWeaponViewPresenter, WeaponReloadStage } from '@/src/gameplay/contracts/WeaponViewContracts';
@@ -46,8 +42,17 @@ import {
   ResolvedWeaponProfile,
   resolveWeaponConfig,
 } from '@/src/campaign/AttachmentCompositionEngine';
-import { computeRangeFalloffMultiplier } from './WeaponBallistics';
 import { SimulationRng } from '@/src/gameplay/simulation/SimulationRng';
+import { WeaponViewModelAnimator } from './WeaponViewModelAnimator';
+import { WeaponTargetingGuidance } from './WeaponTargetingGuidance';
+import {
+  WeaponBallisticsCoordinator,
+  EnemyHitboxZone,
+  HitscanTarget,
+  WeaponCombatVfxHooks,
+} from './WeaponBallisticsCoordinator';
+
+export type { EnemyHitboxZone, HitscanTarget, WeaponCombatVfxHooks };
 
 export interface WeaponRuntimeState {
   config: ResolvedWeaponProfile;
@@ -58,39 +63,19 @@ export interface WeaponRuntimeState {
   fireCooldownSec: number;
 }
 
-export type EnemyHitboxZone = 'head' | 'upper_torso' | 'lower_body';
-
-export interface HitscanTarget {
-  id: string;
-  kind: 'enemy' | 'air' | 'vehicle';
-  name: string;
-  alive: boolean;
-  position: THREE.Vector3;
-  hitRadius: number;
-  headPosition?: THREE.Vector3;
-  headRadius?: number;
-  lowerBodyPosition?: THREE.Vector3;
-  lowerBodyRadius?: number;
-  torsoBoxMin?: THREE.Vector3;
-  torsoBoxMax?: THREE.Vector3;
-  lowerBodyBoxMin?: THREE.Vector3;
-  lowerBodyBoxMax?: THREE.Vector3;
-  onHit: (
-    damage: number,
-    isHeadshot: boolean,
-    hitPoint: THREE.Vector3,
-    hitZone?: EnemyHitboxZone,
-    armorPenetration?: number,
-    hitDir?: THREE.Vector3,
-    impulseWeight?: number
-  ) => void;
-}
-
 export class WeaponSystem implements IResettable {
   public rng: SimulationRng = new SimulationRng(1337);
   private accumulatedSimTime = 0;
   private progressionPort?: WeaponProgressionPort;
   public motionSettings: MotionScaleSettings = DEFAULT_MOTION_SCALE_SETTINGS;
+
+  private readonly guidance: WeaponTargetingGuidance;
+  private readonly animator = new WeaponViewModelAnimator();
+  private readonly ballistics: WeaponBallisticsCoordinator;
+
+  private readonly _grenadeRayOrigin = new THREE.Vector3();
+  private readonly _grenadeRayDir = new THREE.Vector3();
+  private readonly _grenadeMuzzle = new THREE.Vector3();
 
   public setProgressionPort(port?: WeaponProgressionPort): void {
     this.progressionPort = port;
@@ -125,11 +110,6 @@ export class WeaponSystem implements IResettable {
   private viewPresenter?: IWeaponViewPresenter;
   private viewModelSceneRef?: THREE.Scene;
   private viewModelContainer = new THREE.Group();
-  private readonly animGraph = new FirstPersonAnimationGraph();
-  private readonly _scratchRightGrip = new THREE.Vector3();
-  private readonly _scratchLeftForegrip = new THREE.Vector3();
-  private readonly _scratchMagazine = new THREE.Vector3();
-  private readonly _scratchChargingHandle = new THREE.Vector3();
 
   private burstRemaining = 0;
   private reloadTimer = 0;
@@ -147,20 +127,6 @@ export class WeaponSystem implements IResettable {
   public recoilKickRoll = 0;
   public recoilRollSign = 1;
   private shotAnimAge = 99;
-  private swayX = 0;
-  private swayY = 0;
-  private curPosZ = -0.44;
-  private adsBlend = 0;
-  private sprintBlend = 0;
-  private slideBlend = 0;
-  private vaultBlend = 0;
-  private reloadBlend = 0;
-  private equipDropOffset = 0;
-  private strafeRoll = 0;
-  private animTime = 0;
-  private stridePhase = 0;
-  private drumAngle = 0;
-  private drumTargetAngle = 0;
   private lastReloadStage: 'READY' | 'MAG_OUT' | 'MAG_IN' | 'CHAMBER' = 'READY';
   private postShotCycleSoundPlayed = true;
 
@@ -238,68 +204,9 @@ export class WeaponSystem implements IResettable {
   }
 
 
-  private lockTarget: (HomingTarget & { label: string }) | null = null;
-  private lockProgress = 0;
-  private lockStatus: LockOnState['status'] = 'none';
-  private lockBeepTimer = 0;
+  private combatVfxHooks: WeaponCombatVfxHooks | null = null;
 
-  private readonly _rayOrigin = new THREE.Vector3();
-  private readonly _rayDir = new THREE.Vector3();
-  private readonly _right = new THREE.Vector3();
-  private readonly _up = new THREE.Vector3();
-  private readonly _hitPoint = new THREE.Vector3();
-  private readonly _muzzleWorld = new THREE.Vector3();
-  private readonly _shotDir = new THREE.Vector3();
-  private readonly _endPoint = new THREE.Vector3();
-  private readonly _impactNormal = new THREE.Vector3();
-  private combatVfxHooks: {
-    onMuzzleFired?: (
-      weaponId: WeaponId,
-      muzzleWorld: THREE.Vector3,
-      dir: THREE.Vector3,
-      right: THREE.Vector3,
-      isLauncher: boolean
-    ) => void;
-    onWorldImpact?: (
-      origin: THREE.Vector3,
-      dir: THREE.Vector3,
-      point: THREE.Vector3,
-      normal: THREE.Vector3,
-      distance: number,
-      colliderId?: string
-    ) => void;
-  } | null = null;
-  private readonly _worldHit: RayHit = {
-    hit: false,
-    distance: 0,
-    pointX: 0,
-    pointY: 0,
-    pointZ: 0,
-    normalX: 0,
-    normalY: 1,
-    normalZ: 0,
-    collider: null,
-  };
-
-  setCombatVfxHooks(
-    hooks: {
-      onMuzzleFired?: (
-        weaponId: WeaponId,
-        muzzleWorld: THREE.Vector3,
-        dir: THREE.Vector3,
-        right: THREE.Vector3,
-        isLauncher: boolean
-      ) => void;
-      onWorldImpact?: (
-        origin: THREE.Vector3,
-        dir: THREE.Vector3,
-        point: THREE.Vector3,
-        normal: THREE.Vector3,
-        distance: number,
-        colliderId?: string
-      ) => void;
-    } | null
-  ): void {
+  setCombatVfxHooks(hooks: WeaponCombatVfxHooks | null): void {
     this.combatVfxHooks = hooks;
   }
 
@@ -311,6 +218,13 @@ export class WeaponSystem implements IResettable {
     progressionPort?: WeaponProgressionPort,
     viewPresenter?: IWeaponViewPresenter
   ) {
+    this.guidance = new WeaponTargetingGuidance(this.audio);
+    this.ballistics = new WeaponBallisticsCoordinator(
+      this.rng,
+      this.audio,
+      this.vfx,
+      this.projectiles
+    );
     this.progressionPort = progressionPort;
     this.viewPresenter = viewPresenter;
     this.viewPresenter?.init(ALL_WEAPON_SLOTS);
@@ -335,7 +249,8 @@ export class WeaponSystem implements IResettable {
   }
 
   public reset(): void {
-    this.animGraph.reset();
+    this.animator.reset();
+    this.guidance.reset();
     this.viewPresenter?.reset();
     this.resetLoadout();
   }
@@ -573,9 +488,7 @@ export class WeaponSystem implements IResettable {
     }
     this.equipTimer = 0;
     this.sprintToFireTimer = 0;
-    this.lockProgress = 0;
-    this.lockStatus = 'none';
-    this.lockTarget = null;
+    this.guidance.reset();
 
     for (const [id, st] of this.weapons.entries()) {
       if (availableWeaponIds && !availableWeaponIds.has(id)) {
@@ -632,20 +545,20 @@ export class WeaponSystem implements IResettable {
     const animProf = WEAPON_ANIM_PROFILES[id];
     const hip = animProf.hipPos;
     if (instant) {
-      this.swayX = hip[0];
-      this.swayY = hip[1];
-      this.curPosZ = hip[2];
-      this.equipDropOffset = 0;
+      this.animator.swayX = hip[0];
+      this.animator.swayY = hip[1];
+      this.animator.curPosZ = hip[2];
+      this.animator.equipDropOffset = 0;
     } else {
-      this.equipDropOffset = 1;
-      this.swayX = hip[0];
-      this.swayY = hip[1] - 0.28;
-      this.curPosZ = hip[2];
+      this.animator.equipDropOffset = 1;
+      this.animator.swayX = hip[0];
+      this.animator.swayY = hip[1] - 0.28;
+      this.animator.curPosZ = hip[2];
     }
 
     if (this.isReloading || this.lastReloadStage !== 'READY') {
       this.audio?.cancelReloadFoley();
-      this.animGraph.handleInterruption('weapon_switch_cancels_reload', this.lastReloadStage);
+      this.animator.animGraph.handleInterruption('weapon_switch_cancels_reload', this.lastReloadStage);
     }
     this.isReloading = false;
     this.reloadTimer = 0;
@@ -656,7 +569,7 @@ export class WeaponSystem implements IResettable {
     this.shotgunShellAccumSec = 0;
     this.lastReloadStage = 'READY';
     this.postShotCycleSoundPlayed = true;
-    this.reloadBlend = 0;
+    this.animator.reloadBlend = 0;
     this.burstRemaining = 0;
     this.recoilKickZ = 0;
     this.recoilKickPitch = 0;
@@ -670,10 +583,8 @@ export class WeaponSystem implements IResettable {
     if (instant && nextState) {
       nextState.fireCooldownSec = 0;
     }
-    this.adsBlend = 0;
-    this.lockProgress = 0;
-    this.lockStatus = 'none';
-    this.lockTarget = null;
+    this.animator.adsBlend = 0;
+    this.guidance.reset();
   }
 
   getActiveState(): WeaponRuntimeState {
@@ -694,11 +605,7 @@ export class WeaponSystem implements IResettable {
   }
 
   getLockOnState(): LockOnState {
-    return {
-      status: this.lockStatus,
-      progress: this.lockProgress,
-      targetLabel: this.lockTarget?.label ?? '',
-    };
+    return this.guidance.getLockOnState();
   }
 
   getReloadProgress(): number {
@@ -733,7 +640,7 @@ export class WeaponSystem implements IResettable {
   }
 
   getAnimationGraph(): FirstPersonAnimationGraph {
-    return this.animGraph;
+    return this.animator.animGraph;
   }
 
   getViewModelRig(id: WeaponId): unknown {
@@ -835,16 +742,16 @@ export class WeaponSystem implements IResettable {
     // Grenade throw [G]
     if (input.wasActionPressed('grenade') && player.grenades > 0) {
       player.grenades--;
-      this._rayOrigin.copy(camera.position);
-      camera.getWorldDirection(this._rayDir);
-      this._rayDir.y += 0.22;
-      this._rayDir.normalize();
-      this._muzzleWorld.copy(this._rayOrigin).addScaledVector(this._rayDir, 0.7);
+      this._grenadeRayOrigin.copy(camera.position);
+      camera.getWorldDirection(this._grenadeRayDir);
+      this._grenadeRayDir.y += 0.22;
+      this._grenadeRayDir.normalize();
+      this._grenadeMuzzle.copy(this._grenadeRayOrigin).addScaledVector(this._grenadeRayDir, 0.7);
       this.projectiles.spawn({
         kind: 'hand_grenade',
         fromPlayer: true,
-        origin: this._muzzleWorld,
-        direction: this._rayDir,
+        origin: this._grenadeMuzzle,
+        direction: this._grenadeRayDir,
         speed: 22,
         damage: 175,
         blastRadius: 7.5,
@@ -912,7 +819,7 @@ export class WeaponSystem implements IResettable {
       this.shotgunShellAccumSec = 0;
       this.lastReloadStage = 'READY';
       this.audio.cancelReloadFoley();
-      this.animGraph.handleInterruption('weapon_switch_cancels_reload', interruptedStage);
+      this.animator.animGraph.handleInterruption('weapon_switch_cancels_reload', interruptedStage);
     }
 
     // Reload trigger & stage-synchronized Foley state machine
@@ -993,7 +900,7 @@ export class WeaponSystem implements IResettable {
     this.isScoped = this.isAds && cfg.hasOpticalScope;
 
     // Guided Missile Lock-On State Machine
-    this.updateLockOn(dt, cfg, camera, lockCandidates);
+    this.guidance.update(dt, cfg, camera, lockCandidates);
 
     if (
       wantsFire &&
@@ -1016,57 +923,6 @@ export class WeaponSystem implements IResettable {
     this.updateViewModelTransform(dt, player, inVehicle);
   }
 
-  private updateLockOn(
-    dt: number,
-    cfg: WeaponConfig,
-    camera: THREE.PerspectiveCamera,
-    candidates: Array<HomingTarget & { label: string }>
-  ): void {
-    if (cfg.projectileType !== 'guided_missile') {
-      this.lockStatus = 'none';
-      this.lockProgress = 0;
-      this.lockTarget = null;
-      return;
-    }
-
-    camera.getWorldDirection(this._rayDir);
-    let bestTarget: (HomingTarget & { label: string }) | null = null;
-    let bestDot = 0.88; // ~28 deg seeker cone
-
-    for (const c of candidates) {
-      if (!c.alive) continue;
-      const to = this._hitPoint.subVectors(c.position, camera.position);
-      const dist = to.length();
-      if (dist <= 1e-4 || dist > cfg.rangeMeters) continue;
-      to.divideScalar(dist);
-      const dot = to.dot(this._rayDir);
-      if (dot > bestDot) {
-        bestDot = dot;
-        bestTarget = c;
-      }
-    }
-
-    if (!bestTarget) {
-      this.lockTarget = null;
-      this.lockProgress = Math.max(0, this.lockProgress - dt * 2);
-      this.lockStatus = 'scanning';
-      return;
-    }
-
-    if (this.lockTarget && this.lockTarget.id !== bestTarget.id) {
-      this.lockProgress = 0;
-    }
-    this.lockTarget = bestTarget;
-    this.lockProgress = Math.min(1, this.lockProgress + dt * 0.95);
-    this.lockStatus = this.lockProgress >= 1 ? 'locked' : 'acquiring';
-
-    this.lockBeepTimer -= dt;
-    if (this.lockBeepTimer <= 0) {
-      this.lockBeepTimer = this.lockStatus === 'locked' ? 0.16 : 0.34;
-      this.audio.play2D(this.lockStatus === 'locked' ? 'lock_ready' : 'lock_beep', 4, 0.4);
-    }
-  }
-
   private fireShot(
     state: WeaponRuntimeState,
     player: PlayerController,
@@ -1076,505 +932,70 @@ export class WeaponSystem implements IResettable {
     onDestructibleHit: (colliderId: string, damage: number) => void
   ): void {
     const cfg = state.config;
-    const animProf = WEAPON_ANIM_PROFILES[cfg.id];
     state.ammoInMag--;
     state.fireCooldownSec = 60 / cfg.fireRateRpm;
     this.muzzleFlashTimer = 0.055;
     this.shotAnimAge = 0;
     this.postShotCycleSoundPlayed =
       cfg.id !== 'sniper_rifle' && cfg.id !== 'shotgun';
-    const adsRecoilMul = this.isAds ? 0.55 : 1.0;
-    this.recoilKickZ = Math.min(0.18, this.recoilKickZ + (animProf?.recoilKickZ ?? 0.062) * adsRecoilMul);
-    this.recoilKickPitch = Math.min(0.28, this.recoilKickPitch + (animProf?.recoilPitch ?? 0.085) * adsRecoilMul);
-    this.recoilRollSign = -this.recoilRollSign;
-    this.recoilKickRoll = (animProf?.recoilRoll ?? 0.025) * adsRecoilMul * this.recoilRollSign;
+
+    const res = this.ballistics.fireShot({
+      config: cfg,
+      player,
+      camera,
+      collision,
+      hitscanTargets,
+      isAds: this.isAds,
+      lockStatus: this.guidance.lockStatus,
+      lockTarget: this.guidance.lockTarget,
+      headshotDamageScale: this.headshotDamageScale,
+      bodyDamageScale: this.bodyDamageScale,
+      accumulatedSimTime: this.accumulatedSimTime,
+      motionSettings: this.motionSettings,
+      recoilRollSign: this.recoilRollSign,
+      combatVfxHooks: this.combatVfxHooks ?? undefined,
+      onDestructibleHit,
+    });
+
+    this.recoilKickZ = Math.min(0.18, this.recoilKickZ + res.recoilKickZDelta);
+    this.recoilKickPitch = Math.min(0.28, this.recoilKickPitch + res.recoilKickPitchDelta);
+    this.recoilRollSign = res.nextRecoilRollSign;
+    this.recoilKickRoll = res.recoilKickRoll;
     if (cfg.id === 'grenade_launcher') {
-      this.drumTargetAngle += Math.PI / 3;
+      this.animator.drumTargetAngle += Math.PI / 3;
       this.audio.play2D('drum_index', 5, 0.38);
     }
-    this.animGraph.notifyShotFired(adsRecoilMul);
+    const adsRecoilMul = this.isAds ? 0.55 : 1.0;
+    this.animator.animGraph.notifyShotFired(adsRecoilMul);
     this.shotsFired++;
-
-    // Resolved weapon config already applies progression upgrades & attachments once (single source of truth)
-    const effectiveDamage = cfg.damage;
-    const recoilScale = this.isAds ? 0.65 : 1.0;
-
-    const sig = WEAPON_RECOIL_SIGNATURES[cfg.id];
-    const motionScale = computeCameraMotionScale(this.motionSettings);
-    const yawKick =
-      (sig.horizontalDriftBias + (this.rng.next() - 0.5) * 1.65) * cfg.recoilYaw * recoilScale;
-
-    player.addRecoilKick(cfg.recoilPitch * recoilScale, yawKick, sig, this.isAds, motionScale);
-
-    // Single source of truth for weapon gunshot acoustics (respects suppressors & attachments)
-    player.emitAcousticEvent(cfg.soundRadiusMeters, this.accumulatedSimTime);
-
-    this.audio.playWeaponSound(cfg.id, undefined, cfg.isSuppressed);
-
-    camera.getWorldDirection(this._rayDir);
-    this._right.set(1, 0, 0).applyQuaternion(camera.quaternion);
-    this._up.set(0, 1, 0).applyQuaternion(camera.quaternion);
-    this._rayOrigin.copy(camera.position);
-
-    // Muzzle world position for tracers/shells (zero heap allocation)
-    const muzzleWorld = this._muzzleWorld
-      .copy(this._rayOrigin)
-      .addScaledVector(this._rayDir, 0.85)
-      .addScaledVector(this._right, this.isAds ? 0 : 0.18)
-      .addScaledVector(this._up, -0.14);
-
-    this.vfx.spawnMuzzleLight(muzzleWorld.x, muzzleWorld.y, muzzleWorld.z);
-    if (this.combatVfxHooks?.onMuzzleFired) {
-      this.combatVfxHooks.onMuzzleFired(
-        cfg.id,
-        muzzleWorld,
-        this._rayDir,
-        this._right,
-        cfg.category === 'launcher'
-      );
-    }
-
-    if (cfg.projectileType !== 'hitscan') {
-      const homing =
-        cfg.projectileType === 'guided_missile' && this.lockStatus === 'locked' && this.lockTarget
-          ? this.lockTarget
-          : null;
-      this.projectiles.spawn({
-        kind: cfg.projectileType,
-        fromPlayer: true,
-        origin: muzzleWorld,
-        direction: this._rayDir,
-        speed: cfg.muzzleVelocity,
-        damage: effectiveDamage,
-        blastRadius: cfg.blastRadius,
-        homingTarget: homing,
-      });
-      return;
-    }
-
-    // Hitscan pellets (crouching tightens dispersion; running loosens dispersion)
-    const spread = computeWeaponSpreadRad(cfg, this.isAds, player.isCrouching, player.currentSpeed);
-
-    for (let p = 0; p < cfg.pelletCount; p++) {
-      const sx = (this.rng.next() - 0.5) * 2 * spread;
-      const sy = (this.rng.next() - 0.5) * 2 * spread;
-      const dir = this._shotDir
-        .copy(this._rayDir)
-        .addScaledVector(this._right, sx)
-        .addScaledVector(this._up, sy)
-        .normalize();
-
-      const worldHit = collision.sweptSegmentTest(
-        this._rayOrigin.x,
-        this._rayOrigin.y,
-        this._rayOrigin.z,
-        dir.x,
-        dir.y,
-        dir.z,
-        cfg.rangeMeters,
-        COLLISION_LAYER.WORLD | COLLISION_LAYER.COVER | COLLISION_LAYER.DESTRUCTIBLE,
-        this._worldHit
-      );
-
-      let bestDist = worldHit ? this._worldHit.distance : cfg.rangeMeters;
-      let hitTarget: HitscanTarget | null = null;
-      let hitHead = false;
-      let hitZone: EnemyHitboxZone = 'upper_torso';
-
-      // Test ray against enemy 3-zone anatomical volumes (head -> upper_torso -> lower_body) & air/vehicle spheres
-      for (let i = 0; i < hitscanTargets.length; i++) {
-        const t = hitscanTargets[i];
-        if (!t.alive) continue;
-
-        if (t.headPosition && t.headRadius) {
-          const dHead = this.intersectRaySphere(this._rayOrigin, dir, t.headPosition, t.headRadius, bestDist);
-          if (dHead !== null && dHead < bestDist) {
-            bestDist = dHead;
-            hitTarget = t;
-            hitHead = true;
-            hitZone = 'head';
-            continue;
-          }
-        }
-
-        let dTorso: number | null = null;
-        if (t.torsoBoxMin && t.torsoBoxMax) {
-          dTorso = this.intersectRayBox(this._rayOrigin, dir, t.torsoBoxMin, t.torsoBoxMax, bestDist);
-        }
-        const dBodySphere = this.intersectRaySphere(this._rayOrigin, dir, t.position, t.hitRadius, bestDist);
-        if (dBodySphere !== null && (dTorso === null || dBodySphere < dTorso)) {
-          dTorso = dBodySphere;
-        }
-        if (dTorso !== null && dTorso < bestDist) {
-          bestDist = dTorso;
-          hitTarget = t;
-          hitHead = false;
-          hitZone = 'upper_torso';
-          continue;
-        }
-
-        let dLower: number | null = null;
-        if (t.lowerBodyBoxMin && t.lowerBodyBoxMax) {
-          dLower = this.intersectRayBox(this._rayOrigin, dir, t.lowerBodyBoxMin, t.lowerBodyBoxMax, bestDist);
-        }
-        if (t.lowerBodyPosition && t.lowerBodyRadius) {
-          const dLowerSphere = this.intersectRaySphere(
-            this._rayOrigin,
-            dir,
-            t.lowerBodyPosition,
-            t.lowerBodyRadius,
-            bestDist
-          );
-          if (dLowerSphere !== null && (dLower === null || dLowerSphere < dLower)) {
-            dLower = dLowerSphere;
-          }
-        }
-        if (dLower !== null && dLower < bestDist) {
-          bestDist = dLower;
-          hitTarget = t;
-          hitHead = false;
-          hitZone = 'lower_body';
-        }
-      }
-
-      const endPoint = this._endPoint.copy(this._rayOrigin).addScaledVector(dir, bestDist);
-      if (p === 0 || p % 3 === 0) {
-        this.vfx.spawnTracer(muzzleWorld.x, muzzleWorld.y, muzzleWorld.z, endPoint.x, endPoint.y, endPoint.z);
-      }
-
-      const falloffMult = computeRangeFalloffMultiplier(cfg.category, bestDist, cfg.rangeMeters);
-
-      if (hitTarget) {
-        this.shotsHit++;
-        if (hitTarget.kind === 'enemy') {
-          this.enemyZoneHits[hitZone]++;
-        }
-        const zoneMult = hitHead
-          ? cfg.headshotMultiplier * this.headshotDamageScale
-          : (hitZone === 'lower_body' ? 0.85 : 1.0) * this.bodyDamageScale;
-        const finalDmg = effectiveDamage * falloffMult * zoneMult;
-        hitTarget.onHit(
-          finalDmg,
-          hitHead,
-          endPoint,
-          hitZone,
-          cfg.armorPenetration,
-          dir,
-          sig.hitImpulseWeight
-        );
-        if (hitTarget.kind !== 'enemy') {
-          this.vfx.spawnImpact(endPoint.x, endPoint.y, endPoint.z, 'metal');
-        }
-      } else if (worldHit) {
-        if (this._worldHit.collider && (this._worldHit.collider.layer & COLLISION_LAYER.DESTRUCTIBLE) !== 0) {
-          this.shotsHit++;
-          onDestructibleHit(this._worldHit.collider.id, effectiveDamage * falloffMult);
-        }
-        if (!this.combatVfxHooks?.onWorldImpact) {
-          this.vfx.spawnImpact(endPoint.x, endPoint.y, endPoint.z, 'concrete');
-        }
-        if (p === 0 || p % 3 === 0) {
-          this._impactNormal.set(
-            this._worldHit.normalX,
-            this._worldHit.normalY,
-            this._worldHit.normalZ
-          );
-          if (this._impactNormal.lengthSq() < 0.001) {
-            this._impactNormal.copy(dir).negate();
-          }
-          this.combatVfxHooks?.onWorldImpact?.(
-            this._rayOrigin,
-            dir,
-            endPoint,
-            this._impactNormal,
-            bestDist,
-            this._worldHit.collider?.id
-          );
-        }
-      }
-    }
-  }
-
-  private intersectRaySphere(
-    origin: THREE.Vector3,
-    dir: THREE.Vector3,
-    center: THREE.Vector3,
-    radius: number,
-    maxDist: number
-  ): number | null {
-    return intersectRaySphere(origin, dir, center, radius, maxDist);
-  }
-
-  private intersectRayBox(
-    origin: THREE.Vector3,
-    dir: THREE.Vector3,
-    boxMin: THREE.Vector3,
-    boxMax: THREE.Vector3,
-    maxDist: number
-  ): number | null {
-    return intersectRayBox(origin, dir, boxMin, boxMax, maxDist);
-  }
-
-
-  private smooth01(t: number): number {
-    const c = Math.max(0, Math.min(1, t));
-    return c * c * (3 - 2 * c);
+    this.shotsHit += res.shotsHit;
+    this.enemyZoneHits.head += res.hitZoneCounts.head;
+    this.enemyZoneHits.upper_torso += res.hitZoneCounts.upper_torso;
+    this.enemyZoneHits.lower_body += res.hitZoneCounts.lower_body;
   }
 
   private updateViewModelTransform(dt: number, player: PlayerController, inVehicle: boolean = false): void {
-    const prof = WEAPON_ANIM_PROFILES[this.activeWeaponId];
-    const sockets = WEAPON_SOCKET_OFFSETS[this.activeWeaponId];
-    if (!prof || !sockets) return;
-
-    const cfg = this.getActiveState().config;
-    this.animTime += dt;
-    if (player.grounded && player.currentSpeed > 0.6 && !player.isSliding && !player.isVaulting) {
-      this.stridePhase += dt * (player.isSprinting ? 12.8 : 8.4) * Math.min(1.3, Math.max(0.45, player.currentSpeed / 6.2));
-    }
-
-    // Muzzle flash mesh & dynamic viewmodel PointLight
-    const flashActive = this.muzzleFlashTimer > 0 && !this.isScoped;
-
-    // Frame-rate independent damped state blends
-    const dampAds = 1 - Math.exp(-prof.adsSpeed * dt);
-    const dampPose = 1 - Math.exp(-14 * dt);
-    this.adsBlend = THREE.MathUtils.lerp(
-      this.adsBlend,
-      this.isAds && !this.isReloading && !player.isVaulting ? 1 : 0,
-      dampAds
-    );
-    this.sprintBlend = THREE.MathUtils.lerp(
-      this.sprintBlend,
-      player.isSprinting && !this.isReloading && !player.isVaulting ? 1 : 0,
-      dampPose
-    );
-    this.slideBlend = THREE.MathUtils.lerp(this.slideBlend, player.isSliding && !player.isVaulting ? 1 : 0, dampPose);
-    this.vaultBlend = THREE.MathUtils.lerp(this.vaultBlend, player.isVaulting ? 1 : 0, dampPose);
-    this.reloadBlend = THREE.MathUtils.lerp(this.reloadBlend, this.isReloading ? 1 : 0, dampPose);
-
-    const equipTarget = cfg.equipTimeSec > 0 ? Math.min(1, this.equipTimer / cfg.equipTimeSec) : 0;
-    this.equipDropOffset = THREE.MathUtils.lerp(this.equipDropOffset, equipTarget, 1 - Math.exp(-20 * dt));
-
-    // Lateral strafe roll (zero allocation: derive right vector from player.yaw)
-    const rightX = Math.cos(player.yaw);
-    const rightZ = -Math.sin(player.yaw);
-    const latSpeed = player.velocity.x * rightX + player.velocity.z * rightZ;
-    const targetStrafeRoll = THREE.MathUtils.clamp(-latSpeed * 0.0085 * (1 - this.adsBlend * 0.75), -0.08, 0.08);
-    this.strafeRoll = THREE.MathUtils.lerp(this.strafeRoll, targetStrafeRoll, 1 - Math.exp(-12 * dt));
-
-    // Multi-stage reload choreography synced purely to authoritative WeaponSystem reload state
-    const reloadStage: WeaponReloadStage = this.getReloadStage();
-    const reloadProg = this.getReloadProgress();
-    let rPosX = 0;
-    let rPosY = 0;
-    let rPosZ = 0;
-    let rRotX = 0;
-    let rRotY = 0;
-    let rRotZ = 0;
-    let boltChamberTravel = 0;
-
-    if (this.isReloading) {
-      if (reloadStage === 'MAG_OUT') {
-        const u = this.smooth01(reloadProg / 0.35);
-        rPosX = -0.045 * u;
-        rPosY = -0.035 * u;
-        rPosZ = -0.02 * u;
-        rRotX = -0.18 * u;
-        rRotY = 0.36 * u;
-        rRotZ = 0.42 * u;
-      } else if (reloadStage === 'MAG_IN') {
-        const u = this.smooth01((reloadProg - 0.35) / 0.43);
-        const invU = 1 - u;
-        const lockPulse = u > 0.82 ? Math.sin(((u - 0.82) / 0.18) * Math.PI) : 0;
-        rPosX = -0.045 * (0.4 + 0.6 * invU);
-        rPosY = -0.035 * (0.35 + 0.65 * invU) + lockPulse * 0.024;
-        rPosZ = -0.02 * invU;
-        rRotX = -0.18 * (0.3 + 0.7 * invU) + lockPulse * 0.04;
-        rRotY = 0.36 * (0.3 + 0.7 * invU);
-        rRotZ = 0.42 * (0.4 + 0.6 * invU);
-        if (prof.reloadStyle === 'rotary_drum') {
-          this.drumAngle += dt * 7.5;
-          this.drumTargetAngle = this.drumAngle;
-        }
-      } else {
-        // CHAMBER stage (0.78..1.0)
-        const u = this.smooth01((reloadProg - 0.78) / 0.22);
-        const invU = 1 - u;
-        const pullBell = Math.sin(u * Math.PI);
-        rPosX = -0.02 * invU;
-        rPosY = -0.015 * invU + pullBell * 0.014;
-        rRotX = -0.06 * invU + pullBell * 0.06;
-        rRotY = 0.12 * invU;
-        rRotZ = 0.16 * invU + pullBell * 0.08;
-        boltChamberTravel = pullBell * 0.068;
-      }
-    }
-
-    // Bolt / Slide / Pump / Warhead / Rotary Drum actuation offset
-    let slideOffsetZ = 0;
-    let slideOrBoltRotationZ = 0;
-    let slideOrBoltVisible = true;
-    if (this.activeWeaponId === 'rocket_launcher') {
-      const st = this.weapons.get('rocket_launcher');
-      slideOrBoltVisible = Boolean(
-        st && (st.ammoInMag > 0 || (this.isReloading && reloadStage !== 'MAG_OUT'))
-      );
-      let warheadOffsetZ = this.recoilKickZ * 0.55;
-      if (this.isReloading && reloadStage === 'MAG_IN') {
-        const insertU = this.smooth01((reloadProg - 0.35) / 0.43);
-        warheadOffsetZ = -0.26 * (1 - insertU);
-      }
-      slideOffsetZ = warheadOffsetZ;
-    } else if (this.activeWeaponId === 'grenade_launcher') {
-      this.drumAngle = THREE.MathUtils.lerp(this.drumAngle, this.drumTargetAngle, 1 - Math.exp(-20 * dt));
-      slideOrBoltRotationZ = this.drumAngle;
-      slideOffsetZ = this.recoilKickZ * 0.35;
-    } else {
-      let actionCycleZ = 0;
-      let actionBoltRoll = 0;
-      if (this.activeWeaponId === 'sniper_rifle') {
-        if (this.shotAnimAge > 0.14 && this.shotAnimAge < 0.72) {
-          const p = (this.shotAnimAge - 0.14) / 0.58;
-          const bell = Math.sin(p * Math.PI);
-          actionCycleZ = bell * 0.065;
-          actionBoltRoll = -0.78 * bell;
-        } else if (this.isReloading && reloadStage === 'CHAMBER') {
-          actionBoltRoll = -0.78 * Math.sin(((reloadProg - 0.78) / 0.22) * Math.PI);
-        }
-        slideOrBoltRotationZ = actionBoltRoll;
-      } else if (this.activeWeaponId === 'shotgun') {
-        if (this.shotAnimAge > 0.08 && this.shotAnimAge < 0.32) {
-          actionCycleZ = Math.sin(((this.shotAnimAge - 0.08) / 0.24) * Math.PI) * 0.075;
-        }
-      }
-      slideOffsetZ = this.recoilKickZ * 0.55 + boltChamberTravel + actionCycleZ;
-    }
-
-    // Idle breathing + movement figure-8 sway (reduced smoothly during ADS)
-    const swayAtten = (1 - this.adsBlend * 0.84) * (1 - this.vaultBlend * 0.65) * prof.swayScale;
-    const breathX = Math.cos(this.animTime * 1.45) * 0.0022 * swayAtten;
-    const breathY = Math.sin(this.animTime * 2.15) * 0.0028 * swayAtten;
-    const isMoving = player.grounded && player.currentSpeed > 0.7 && !player.isSliding && !player.isVaulting;
-    const speedNorm = isMoving ? Math.min(1.25, player.currentSpeed / 6.2) : 0;
-    const bobX = Math.sin(this.stridePhase) * 0.011 * speedNorm * swayAtten;
-    const bobY = Math.abs(Math.cos(this.stridePhase)) * 0.009 * speedNorm * swayAtten;
-
-    // Vault tuck & landing spring suspension weight dip
-    const landSpring = player.getLandingSpringOffset();
-    const vaultOffX = -0.1 * this.vaultBlend;
-    const vaultOffY = -0.14 * this.vaultBlend;
-    const vaultOffZ = 0.08 * this.vaultBlend;
-
-    // Sprint low-ready offset & slide tilt
-    const sprintOffX = -0.05 * this.sprintBlend;
-    const sprintOffY = -0.055 * this.sprintBlend;
-    const sprintOffZ = 0.04 * this.sprintBlend;
-    const slideOffY = -0.03 * this.slideBlend;
-
-    // Equip raise drop
-    const equipDropY = -0.26 * this.equipDropOffset;
-    const equipPitch = -0.44 * this.equipDropOffset;
-    const equipYaw = -0.16 * this.equipDropOffset;
-
-    const baseX = THREE.MathUtils.lerp(prof.hipPos[0], prof.adsPos[0], this.adsBlend);
-    const baseY = THREE.MathUtils.lerp(prof.hipPos[1], prof.adsPos[1], this.adsBlend);
-    const baseZ = THREE.MathUtils.lerp(prof.hipPos[2], prof.adsPos[2], this.adsBlend);
-
-    const targetX = baseX + breathX + bobX + rPosX * this.reloadBlend + sprintOffX + vaultOffX;
-    const targetY =
-      baseY +
-      breathY +
-      bobY +
-      landSpring * 0.16 +
-      rPosY * this.reloadBlend +
-      sprintOffY +
-      slideOffY +
-      vaultOffY +
-      equipDropY;
-    const targetZ =
-      baseZ +
-      this.recoilKickZ +
-      rPosZ * this.reloadBlend +
-      sprintOffZ +
-      vaultOffZ;
-
-    const posAlpha = 1 - Math.exp(-18 * dt);
-    this.swayX = THREE.MathUtils.lerp(this.swayX, targetX, posAlpha);
-    this.swayY = THREE.MathUtils.lerp(this.swayY, targetY, posAlpha);
-    this.curPosZ = THREE.MathUtils.lerp(this.curPosZ, targetZ, posAlpha);
-
-    // Rotational hierarchy: recoil pitch + reload cant + sprint ready cant + vault tuck + strafe/slide roll
-    const rotX =
-      this.recoilKickPitch +
-      landSpring * 0.22 +
-      rRotX * this.reloadBlend +
-      prof.sprintCantX * this.sprintBlend +
-      -0.32 * this.vaultBlend +
-      equipPitch;
-    const rotY =
-      THREE.MathUtils.lerp(prof.hipRotY, 0, this.adsBlend) +
-      rRotY * this.reloadBlend +
-      prof.sprintCantY * this.sprintBlend +
-      0.34 * this.vaultBlend +
-      equipYaw;
-    const rotZ =
-      this.recoilKickRoll +
-      this.strafeRoll +
-      0.16 * this.slideBlend +
-      rRotZ * this.reloadBlend +
-      prof.sprintCantZ * this.sprintBlend +
-      0.22 * this.vaultBlend;
-
-    // Evaluate Stage 5B TRN-19 First-Person Animation Graph
-    const equipProg =
-      this.equipTimer > 0 && cfg.equipTimeSec > 0
-        ? Math.min(1, Math.max(0, 1 - this.equipTimer / cfg.equipTimeSec))
-        : 0;
-
-    this._scratchRightGrip.set(sockets.rightGrip[0], sockets.rightGrip[1], sockets.rightGrip[2]);
-    this._scratchLeftForegrip.set(sockets.leftForegrip[0], sockets.leftForegrip[1], sockets.leftForegrip[2]);
-    this._scratchMagazine.set(sockets.magazine[0], sockets.magazine[1], sockets.magazine[2]);
-    this._scratchChargingHandle.set(sockets.chargingHandle[0], sockets.chargingHandle[1], sockets.chargingHandle[2]);
-
-    this.animGraph.evaluate({
+    const st = this.weapons.get('rocket_launcher');
+    this.animator.update({
       dt,
-      weaponId: this.activeWeaponId,
-      alive: player.alive,
+      activeWeaponId: this.activeWeaponId,
+      config: this.getActiveState().config,
+      player,
       inVehicle,
-      grounded: player.grounded,
-      currentSpeed: player.currentSpeed,
-      isSprinting: player.isSprinting,
-      isCrouching: player.isCrouching,
-      isSliding: player.isSliding,
-      isVaulting: player.isVaulting,
       isAds: this.isAds,
+      isScoped: this.isScoped,
       isReloading: this.isReloading,
-      reloadStage,
-      reloadProgress: reloadProg,
-      equipProgress01: equipProg,
-      landingSpringOffset: player.getLandingSpringOffset(),
-      rightGripLocal: this._scratchRightGrip,
-      leftForegripLocal: this._scratchLeftForegrip,
-      magazineSocketLocal: this._scratchMagazine,
-      chargingHandleSocketLocal: this._scratchChargingHandle,
+      reloadStage: this.getReloadStage(),
+      reloadProgress: this.getReloadProgress(),
+      equipTimer: this.equipTimer,
+      muzzleFlashTimer: this.muzzleFlashTimer,
+      recoilKickZ: this.recoilKickZ,
+      recoilKickPitch: this.recoilKickPitch,
+      recoilKickRoll: this.recoilKickRoll,
+      shotAnimAge: this.shotAnimAge,
+      viewPresenter: this.viewPresenter,
+      rocketLauncherAmmoInMag: st?.ammoInMag,
     });
-
-    this.viewPresenter?.syncWeaponVisuals(
-      this.activeWeaponId,
-      {
-        position: { x: this.swayX, y: this.swayY, z: this.curPosZ },
-        rotation: { x: rotX, y: rotY, z: rotZ },
-        fov: cfg.adsFov,
-        muzzleFlashIntensity: flashActive ? Math.min(1, this.muzzleFlashTimer / 0.055) : 0,
-        visible: !inVehicle && !this.isScoped,
-        slideOrBoltRotationZ,
-        slideOrBoltVisible,
-      },
-      slideOffsetZ,
-      reloadProg,
-      reloadStage,
-      dt
-    );
   }
 
   dispose(): void {
@@ -1584,6 +1005,6 @@ export class WeaponSystem implements IResettable {
       this.viewModelSceneRef = undefined;
     }
     this.weapons.clear();
-    this.lockTarget = null;
+    this.guidance.reset();
   }
 }
