@@ -1252,6 +1252,9 @@ export class GameEngine implements GameCommandPort {
       getWorldData: () => this.worldData,
       getActiveScope: () => this.activeScope,
       getDeploymentMode: () => this.activeDeploymentMode,
+      world: this.world,
+      getBaseFov: () => this.stores.settings.graphics.fov,
+      getSustainmentContext: () => this.sustainmentService.buildSustainmentContext(),
       getProgressionSave: () => this.stores.progression.save,
       getReplayMode: () => this.stores.mission.replayMode,
     });
