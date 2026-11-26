@@ -193,6 +193,20 @@ export class CombatDamageResolver implements IResettable {
       onAlert: (msg, dur) => {
         this.deps.getMissionDirector()?.showAlert(msg, dur);
       },
+      onBlastResolved: (ev) => {
+        if (!this.deps.sustainment || ev.damage <= 0 || ev.radius <= 0) return;
+        this._stationBlastOriginScratch.set(ev.x, ev.y, ev.z);
+        const destroyedStations = this.deps.sustainment.damageStationsInRadius(
+          this._stationBlastOriginScratch,
+          ev.radius,
+          ev.damage
+        );
+        if (destroyedStations.length > 0) {
+          this.deps
+            .getMissionDirector()
+            ?.showSubtitle('TACTICAL: A field supply station was destroyed by blast damage.', 3.2);
+        }
+      },
     };
   }
 
@@ -267,19 +281,6 @@ export class CombatDamageResolver implements IResettable {
         !this._preDestroyedSearchlightsScratch.has(ent.id)
       ) {
         this.deps.onNonObjectiveDestructibleDestroyed?.(ent.id, ent.kind);
-      }
-    }
-    if (this.deps.sustainment && ev.damage > 0 && ev.radius > 0) {
-      this._stationBlastOriginScratch.set(ev.x, ev.y, ev.z);
-      const destroyedStations = this.deps.sustainment.damageStationsInRadius(
-        this._stationBlastOriginScratch,
-        ev.radius,
-        ev.damage
-      );
-      if (destroyedStations.length > 0) {
-        this.deps
-          .getMissionDirector()
-          ?.showSubtitle('TACTICAL: A field supply station was destroyed by blast damage.', 3.2);
       }
     }
     this.deps.onExplosionVfx?.(ev.x, ev.y, ev.z, ev.radius);

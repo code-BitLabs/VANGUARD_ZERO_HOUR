@@ -10,6 +10,7 @@ import {
   stepEnemyLocomotion,
 } from '@/src/gameplay/ai/EnemyLocomotionSolver';
 import { CollisionWorld, RayHit } from '@/src/physics/CollisionWorld';
+import { SOLID_OBSTRUCTION_MASK } from '@/src/gameplay/combat/BallisticSolver';
 import {
   SquadOperatorMissionReport,
   SquadOperatorRecord,
@@ -124,6 +125,7 @@ export class FriendlySquadManager implements IResettable {
     this.reviveDirector.playerReviveProgressSec = val;
   }
   private squadGroup: THREE.Group | null = null;
+  private boundScene: THREE.Scene | null = null;
 
   // Pre-allocated hot-path scratch objects (zero-allocation frame loop)
   private readonly formationInput: SquadFormationInput = {
@@ -172,6 +174,17 @@ export class FriendlySquadManager implements IResettable {
   private readonly fireRequestsScratch: FriendlyFireRequest[] = [];
   private readonly aliveEnemyIdSet = new Set<string>();
   private readonly enemyByIdScratch = new Map<string, SquadEnemyReadView>();
+  private readonly spotLosHit: RayHit = {
+    hit: false,
+    distance: 0,
+    pointX: 0,
+    pointY: 0,
+    pointZ: 0,
+    normalX: 0,
+    normalY: 1,
+    normalZ: 0,
+    collider: null,
+  };
   private readonly plannerSnapshotsScratch: PlannerOperatorSnapshot[] = [];
   private readonly crossfireOffsetScratch = { x: 0, z: 0 };
   private readonly pendingTelemetry: SquadTelemetryEventBatch = {
@@ -215,6 +228,7 @@ export class FriendlySquadManager implements IResettable {
     );
 
     if (params.scene && params.resourceManager && params.scope) {
+      this.boundScene = params.scene;
       this.visualPalette = new FriendlySquadVisualPalette(params.resourceManager, params.scope);
       this.squadGroup = new THREE.Group();
       this.squadGroup.name = 'FriendlySquadRoot';
@@ -335,10 +349,12 @@ export class FriendlySquadManager implements IResettable {
   }
 
   dispose(scene: THREE.Scene | null): void {
-    if (this.squadGroup && scene) {
-      scene.remove(this.squadGroup);
+    const targetScene = scene ?? this.boundScene;
+    if (this.squadGroup && targetScene) {
+      targetScene.remove(this.squadGroup);
     }
     this.squadGroup = null;
+    this.boundScene = null;
     this.visualPalette = null;
     this.operators = [];
     this.beacons = [];
@@ -553,6 +569,7 @@ export class FriendlySquadManager implements IResettable {
         if (!enemy.alive) continue;
         const dist = op.position.distanceTo(enemy.position);
         if (dist > spotRange) continue;
+        if (!this.hasSpotLineOfSight(params.collision, op, enemy, dist)) continue;
         const hadPrior = this.threatBoard.hasThreat(enemy.id);
         this.threatBoard.reportThreat({
           enemyId: enemy.id,
@@ -1035,6 +1052,33 @@ export class FriendlySquadManager implements IResettable {
         snap.bleedoutRemainingSec = op.bleedoutRemainingSec;
       }
     }
+  }
+
+  private hasSpotLineOfSight(
+    collision: CollisionWorld,
+    op: FriendlyOperatorRuntime,
+    enemy: SquadEnemyReadView,
+    dist: number
+  ): boolean {
+    if (dist < 0.5) return true;
+    const dx = enemy.position.x - op.position.x;
+    const dy = enemy.position.y + 1.2 - (op.position.y + 1.5);
+    const dz = enemy.position.z - op.position.z;
+    const len = Math.hypot(dx, dy, dz);
+    if (len < 0.5) return true;
+    const inv = 1 / len;
+    collision.sweptSegmentTest(
+      op.position.x,
+      op.position.y + 1.5,
+      op.position.z,
+      dx * inv,
+      dy * inv,
+      dz * inv,
+      len - 0.6,
+      SOLID_OBSTRUCTION_MASK,
+      this.spotLosHit
+    );
+    return !this.spotLosHit.hit;
   }
 
   private syncOperatorRig(

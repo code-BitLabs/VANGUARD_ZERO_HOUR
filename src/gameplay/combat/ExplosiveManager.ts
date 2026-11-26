@@ -67,6 +67,8 @@ export interface ExplosiveCallbacks {
     distanceMeters?: number
   ) => void;
   onAlert: (text: string, durationSec?: number) => void;
+  /** Invoked for every resolved blast, including destructible chain reactions. */
+  onBlastResolved?: (ev: ExplosionEvent) => void;
 }
 
 export class ExplosiveManager implements IResettable {
@@ -912,6 +914,8 @@ export class ExplosiveManager implements IResettable {
         totalDamageDealt: Number(totalDamageDealt.toFixed(1)),
         isStrategic,
       });
+
+      callbacks.onBlastResolved?.(ev);
 
       return explosionId;
     } finally {

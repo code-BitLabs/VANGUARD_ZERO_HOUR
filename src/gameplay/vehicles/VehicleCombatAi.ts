@@ -126,11 +126,14 @@ export class VehicleCombatAi {
       updateVehicleSuspension(v, dt, collision, 0.35, 0);
     }
 
-    if (v.isReloading) {
-      v.reloadTimerSec -= dt;
-      if (v.reloadTimerSec <= 0) {
-        v.isReloading = false;
-        v.ammoInMag = v.magSize;
+    if (!ballistics) {
+      v.turretFireCooldown = Math.max(0, v.turretFireCooldown - dt);
+      if (v.isReloading) {
+        v.reloadTimerSec -= dt;
+        if (v.reloadTimerSec <= 0) {
+          v.isReloading = false;
+          v.ammoInMag = v.magSize;
+        }
       }
     }
 
@@ -270,7 +273,7 @@ export class VehicleCombatAi {
       );
     }
 
-    if (allowedToFire && ballistics) {
+    if (ballistics) {
       const combatant = {
         id: v.id,
         squadId: v.squadId,

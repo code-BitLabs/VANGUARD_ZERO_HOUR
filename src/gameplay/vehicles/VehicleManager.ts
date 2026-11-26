@@ -47,6 +47,8 @@ export class VehicleManager implements IResettable {
     this.clear();
   }
   private vehicles: VehicleEntity[] = [];
+  private collisionRef: CollisionWorld | null = null;
+  private mountedPlayer: PlayerController | null = null;
   private seq = 0;
   private difficulty: Difficulty = 'normal';
   private mapId: MapId = 'warzone_city';
@@ -221,6 +223,7 @@ export class VehicleManager implements IResettable {
     collision: CollisionWorld,
     scope: ResourceScope
   ): VehicleEntity {
+    this.collisionRef = collision;
     const names: Record<VehicleType, string> = {
       military_jeep: 'Strike Jeep',
       armored_truck: 'Armored Extraction Truck',
@@ -449,6 +452,7 @@ export class VehicleManager implements IResettable {
       );
     } else {
       player.setOccupiedVehicleShield(null, null);
+      this.mountedPlayer = null;
     }
   }
 
@@ -464,6 +468,7 @@ export class VehicleManager implements IResettable {
       (v) => this.resetVehicleSuspension(v),
       collision
     );
+    this.mountedPlayer = null;
   }
 
   togglePlayerVehicle(player: PlayerController, collision?: CollisionWorld): boolean {
@@ -476,7 +481,9 @@ export class VehicleManager implements IResettable {
 
     const near = this.getNearestInteractableVehicle(player.position);
     if (near) {
+      this.collisionRef = collision ?? this.collisionRef;
       near.occupiedByPlayer = true;
+      this.mountedPlayer = player;
       this.resetVehicleSuspension(near);
       player.setOccupiedVehicleShield(near.collider.id, (amount) => {
         const destroyed = this.damageVehicle(near, amount, undefined, player, collision);
@@ -510,8 +517,9 @@ export class VehicleManager implements IResettable {
       veh.occupiedByPlayer = false;
       veh.state = 'DEAD';
       if (wasOccupied) {
-        if (player) {
-          this.ejectPlayerFromVehicle(veh, player, collision);
+        const occupant = player ?? this.mountedPlayer;
+        if (occupant) {
+          this.ejectPlayerFromVehicle(veh, occupant, collision);
         } else {
           this.cameraRig.onVehicleExit(veh);
         }
@@ -550,6 +558,7 @@ export class VehicleManager implements IResettable {
     player?: PlayerController,
     collision?: CollisionWorld
   ): void {
+    this.collisionRef = collision ?? this.collisionRef;
     for (const v of this.vehicles) {
       if (!v.alive) continue;
       const dist = Math.hypot(v.position.x - x, v.position.y + 1 - y, v.position.z - z);
@@ -650,8 +659,6 @@ export class VehicleManager implements IResettable {
 
     for (const v of this.vehicles) {
       if (!v.alive) continue;
-
-      v.turretFireCooldown = Math.max(0, v.turretFireCooldown - dt);
 
       const halfW = v.halfWidth;
       const halfL = v.halfLength;
@@ -926,6 +933,14 @@ export class VehicleManager implements IResettable {
   clear(): void {
     this.removePrewarmProbe();
     this.cameraRig.onVehicleExit(this.getPlayerVehicle());
+    this.mountedPlayer?.setOccupiedVehicleShield(null, null);
+    this.mountedPlayer = null;
+    const collision = this.collisionRef;
+    if (collision) {
+      for (const v of this.vehicles) {
+        collision.removeCollider(v.collider);
+      }
+    }
     this.vehicles = [];
     this.vehicleById.clear();
     this._seatViewById.clear();
