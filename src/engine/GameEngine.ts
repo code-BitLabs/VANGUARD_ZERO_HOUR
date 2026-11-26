@@ -68,7 +68,6 @@ import {
   SquadDialogueDirector,
 } from '@/src/gameplay/squad/SquadDialogueDirector';
 import { WeaponSystem } from '@/src/gameplay/weapons/WeaponSystem';
-import { PHYSICS_MASKS } from '@/src/physics/contracts/PhysicsLayers';
 import { CollisionWorld, RayHit } from '@/src/physics/CollisionWorld';
 import { DIFFICULTY_COMBAT_PROFILES } from '@/src/schemas/combat.schema';
 import { Difficulty } from '@/src/schemas/common.schema';
@@ -175,31 +174,6 @@ export class GameEngine implements GameCommandPort {
   set friendlySuppressorActiveThisTick(v: boolean) {
     this.world.friendlySuppressorActiveThisTick = v;
   }
-  private readonly _squadForwardScratch = new THREE.Vector3();
-  private readonly _squadRayOriginScratch = new THREE.Vector3();
-  private readonly _squadRayDirScratch = new THREE.Vector3();
-  private readonly _squadValidationPlayerPos = { x: 0, y: 0, z: 0 };
-  private readonly _cachedSquadValidationCtx = {
-    playerPos: this._squadValidationPlayerPos,
-    isEnemyAlive: (id: string) => {
-      const u = this.enemies.getUnitById(id);
-      return Boolean(u && u.alive);
-    },
-    getEnemyPos: (id: string) => {
-      const u = this.enemies.getUnitById(id);
-      return u && u.alive ? { x: u.position.x, y: u.position.y, z: u.position.z } : null;
-    },
-    isVehicleBoardable: (id: string) => {
-      const v = this.vehicles.getVehicleById(id);
-      return Boolean(
-        v && v.alive && !v.hostile && v.passengerOccupantIds.length < v.maxPassengerSeats
-      );
-    },
-    getVehiclePos: (id: string) => {
-      const v = this.vehicles.getVehicleById(id);
-      return v && v.alive ? { x: v.position.x, y: v.position.y, z: v.position.z } : null;
-    },
-  };
   public readonly sustainmentService: GameEngineSustainmentService;
   public readonly interactionService: GameContextualInteractionService;
   public readonly debriefCoordinator: GameEngineDebriefCoordinator;
@@ -622,6 +596,11 @@ export class GameEngine implements GameCommandPort {
       },
       getHitscanTargets: () => this.combatDamage.collectFrameTargets().hitscanTargets,
       onWeaponDestructibleHit: this.combatDamage.onWeaponApplyDestructionDamage,
+      enemies: this.enemies,
+      friendlySquad: this.friendlySquad,
+      telemetry: this.telemetry,
+      playtestTracker: this.playtestTracker,
+      squadDialogue: this.squadDialogue,
     });
     this.downedCoordinator = new PlayerDownedCoordinator({
       player: this.player,
@@ -1714,143 +1693,11 @@ export class GameEngine implements GameCommandPort {
     operatorId?: string | null,
     explicitWorldPos?: { x: number; y: number; z: number } | null
   ): boolean {
-    if (this.activeDeploymentMode === 'solo') return false;
-    if (!this.activeMission || !this.player.alive) return false;
-    this.renderer.camera.getWorldPosition(this._squadRayOriginScratch);
-    this.renderer.camera.getWorldDirection(this._squadRayDirScratch);
-
-    // Resolve crosshair context (enemy, friendly vehicle, or terrain point)
-    let targetEnemyId: string | null = null;
-    let targetVehicleId: string | null = null;
-    let worldPoint = explicitWorldPos ?? null;
-
-    if (!worldPoint) {
-      let bestEnemyDot = 0.96;
-      for (const u of this.enemies.getUnits()) {
-        if (!u.alive) continue;
-        const toE = this._squadForwardScratch.subVectors(u.position, this._squadRayOriginScratch);
-        const dist = toE.length();
-        if (dist > 95 || dist < 1) continue;
-        const dot = toE.divideScalar(dist).dot(this._squadRayDirScratch);
-        if (dot > bestEnemyDot) {
-          bestEnemyDot = dot;
-          targetEnemyId = u.id;
-          worldPoint = { x: u.position.x, y: u.position.y, z: u.position.z };
-        }
-      }
-
-      if (!targetEnemyId) {
-        for (const v of this.vehicles.getVehicles()) {
-          if (!v.alive || v.hostile) continue;
-          const toV = this._squadForwardScratch.subVectors(v.position, this._squadRayOriginScratch);
-          const dist = toV.length();
-          if (dist > 45 || dist < 1) continue;
-          const dot = toV.divideScalar(dist).dot(this._squadRayDirScratch);
-          if (dot > 0.94) {
-            targetVehicleId = v.id;
-            worldPoint = { x: v.position.x, y: v.position.y, z: v.position.z };
-            break;
-          }
-        }
-      }
-
-      if (!worldPoint) {
-        const hit: RayHit = {
-          hit: false,
-          distance: 65,
-          pointX: 0,
-          pointY: 0,
-          pointZ: 0,
-          normalX: 0,
-          normalY: 1,
-          normalZ: 0,
-          collider: null,
-        };
-        const didHit = this.collisionWorld.sweptSegmentTest(
-          this._squadRayOriginScratch.x,
-          this._squadRayOriginScratch.y,
-          this._squadRayOriginScratch.z,
-          this._squadRayDirScratch.x,
-          this._squadRayDirScratch.y,
-          this._squadRayDirScratch.z,
-          65,
-          PHYSICS_MASKS.BALLISTIC_RAY,
-          hit
-        );
-        if (didHit && hit.hit) {
-          worldPoint = { x: hit.pointX, y: hit.pointY, z: hit.pointZ };
-        } else {
-          const fallbackX = this._squadRayOriginScratch.x + this._squadRayDirScratch.x * 18;
-          const fallbackZ = this._squadRayOriginScratch.z + this._squadRayDirScratch.z * 18;
-          const fallbackY = this.collisionWorld.getGroundHeightAt(fallbackX, fallbackZ);
-          worldPoint = { x: fallbackX, y: fallbackY, z: fallbackZ };
-        }
-      }
-    }
-
-    // Contextual smart ping resolution (used by mobile single-tap ping & smart F-keys)
-    let resolvedOrder = order;
-    if (source === 'mobile_context_ping') {
-      if (targetEnemyId) resolvedOrder = 'ATTACK_TARGET';
-      else if (targetVehicleId) resolvedOrder = 'BOARD_VEHICLE';
-      else resolvedOrder = 'MOVE';
-    } else if (order === 'BOARD_VEHICLE' && !targetVehicleId) {
-      const nearestVeh = this.vehicles.getNearestFriendlyVehicle(this.player.position, 28);
-      if (nearestVeh) targetVehicleId = nearestVeh.id;
-    }
-
-    const res = this.friendlySquad.issueCommand(
-      {
-        order: resolvedOrder,
-        source,
-        operatorId: operatorId ?? null,
-        targetPos: worldPoint,
-        targetEnemyId,
-        targetVehicleId,
-        issuedAtSec: this.telemetry.getElapsedSec(),
-      },
-      this.buildSquadIntentValidationCtx()
-    );
-
-    if (res.accepted && res.intent) {
-      this.audio.play2D('squad_order_confirm', 6, 0.54, 0.02);
-      this.playtestTracker.recordSquadCommand(resolvedOrder);
-      const respondingOp =
-        (operatorId
-          ? this.friendlySquad.getOperators().find((o) => o.id === operatorId && o.alive)
-          : null) ??
-        this.friendlySquad.getOperators().find((o) => o.alive);
-      if (respondingOp) {
-        this.emitSquadDialogue({
-          event: 'order_ack',
-          nowSec: this.telemetry.getElapsedSec(),
-          operatorId: respondingOp.id,
-          callsign: respondingOp.record.callsign,
-          role: respondingOp.role,
-          order: resolvedOrder,
-        });
-      }
-      this.missionDirector?.showSubtitle(`SQUAD: ${res.intent.label}`, 2.4);
-      return true;
-    }
-    if (res.reason && source !== 'system_fallback') {
-      this.missionDirector?.showAlert(res.reason, 1.8);
-    }
-    return false;
+    return this.actionRouter.issueSquadCommand(order, source, operatorId, explicitWorldPos);
   }
 
   private emitSquadDialogue(input: DialogueTriggerInput): void {
-    const transmission = this.squadDialogue.trigger(input);
-    if (!transmission) return;
-    this.audio.playOperatorRadioVoice(
-      {
-        basePitchHz: transmission.voice.baseFreqHz,
-        formantPitchHz: transmission.voice.secondFreqHz,
-        cadenceMs: transmission.voice.cadenceMs,
-        radioClickHz: transmission.voice.squelchToneHz,
-      },
-      transmission.priority
-    );
+    this.actionRouter.emitSquadDialogue(input);
   }
 
   /**
@@ -1862,13 +1709,6 @@ export class GameEngine implements GameCommandPort {
 
   private isPlayerNearSupplySwapStation(): boolean {
     return this.interactionService.isPlayerNearSupplySwapStation();
-  }
-
-  private buildSquadIntentValidationCtx() {
-    this._squadValidationPlayerPos.x = this.player.position.x;
-    this._squadValidationPlayerPos.y = this.player.position.y;
-    this._squadValidationPlayerPos.z = this.player.position.z;
-    return this._cachedSquadValidationCtx;
   }
 
   private buildSustainmentContext(): SustainmentContext {

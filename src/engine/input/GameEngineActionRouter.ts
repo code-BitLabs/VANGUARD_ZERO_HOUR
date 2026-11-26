@@ -1,11 +1,17 @@
-import type * as THREE from 'three';
+import * as THREE from 'three';
 import type { InputManager } from '@/src/engine/input/InputManager';
 import type { PlayerController } from '@/src/gameplay/player/PlayerController';
 import type { VehicleManager } from '@/src/gameplay/vehicles/VehicleManager';
 import type { WeaponSystem, HitscanTarget } from '@/src/gameplay/weapons/WeaponSystem';
 import type { ExplosiveManager } from '@/src/gameplay/combat/ExplosiveManager';
 import type { AudioManager } from '@/src/audio/AudioManager';
-import type { CollisionWorld } from '@/src/physics/CollisionWorld';
+import type { CollisionWorld, RayHit } from '@/src/physics/CollisionWorld';
+import type { EnemyManager } from '@/src/gameplay/ai/EnemyManager';
+import type { FriendlySquadManager } from '@/src/gameplay/squad/FriendlySquadManager';
+import type { CombatTelemetryRecorder } from '@/src/gameplay/combat/CombatTelemetryRecorder';
+import type { SquadDialogueDirector, DialogueTriggerInput } from '@/src/gameplay/squad/SquadDialogueDirector';
+import type { SquadIntentValidationContext } from '@/src/gameplay/squad/SquadIntentRouter';
+import { PHYSICS_MASKS } from '@/src/physics/contracts/PhysicsLayers';
 import type { ResourceScope } from '@/src/core/ResourceManager';
 import type { MissionDirector } from '@/src/gameplay/missions/MissionDirector';
 import type { MissionConfig } from '@/src/schemas/mission.schema';
@@ -40,10 +46,40 @@ export interface GameEngineActionRouterDeps {
   issueSquadCommand(order: SquadOrderType, source: SquadCommandSource): void;
   getHitscanTargets(): HitscanTarget[];
   onWeaponDestructibleHit(colliderId: string, damage: number): void;
+  enemies: EnemyManager;
+  friendlySquad: FriendlySquadManager;
+  telemetry: CombatTelemetryRecorder;
+  playtestTracker: { recordSquadCommand(order: SquadOrderType): void };
+  squadDialogue: SquadDialogueDirector;
 }
 
 export class GameEngineActionRouter {
   private c4KeyPriming = false;
+  private readonly squadForwardScratch = new THREE.Vector3();
+  private readonly squadRayOriginScratch = new THREE.Vector3();
+  private readonly squadRayDirScratch = new THREE.Vector3();
+  private readonly squadValidationPlayerPos = { x: 0, y: 0, z: 0 };
+  private readonly cachedSquadValidationCtx: SquadIntentValidationContext = {
+    playerPos: this.squadValidationPlayerPos,
+    isEnemyAlive: (id: string) => {
+      const u = this.deps.enemies.getUnitById(id);
+      return Boolean(u && u.alive);
+    },
+    getEnemyPos: (id: string) => {
+      const u = this.deps.enemies.getUnitById(id);
+      return u && u.alive ? { x: u.position.x, y: u.position.y, z: u.position.z } : null;
+    },
+    isVehicleBoardable: (id: string) => {
+      const v = this.deps.vehicles.getVehicleById(id);
+      return Boolean(
+        v && v.alive && !v.hostile && v.passengerOccupantIds.length < v.maxPassengerSeats
+      );
+    },
+    getVehiclePos: (id: string) => {
+      const v = this.deps.vehicles.getVehicleById(id);
+      return v && v.alive ? { x: v.position.x, y: v.position.y, z: v.position.z } : null;
+    },
+  };
 
   constructor(private readonly deps: GameEngineActionRouterDeps) {}
 
@@ -218,6 +254,154 @@ export class GameEngineActionRouter {
       this.deps.collisionWorld,
       this.deps.getHitscanTargets(),
       this.deps.onWeaponDestructibleHit
+    );
+  }
+
+  issueSquadCommand(
+    order: SquadOrderType,
+    source: SquadCommandSource,
+    operatorId?: string | null,
+    explicitWorldPos?: { x: number; y: number; z: number } | null
+  ): boolean {
+    const { player, vehicles, enemies, friendlySquad, telemetry, collisionWorld } = this.deps;
+    if (this.deps.getDeploymentMode() === 'solo') return false;
+    if (!this.deps.getActiveMission() || !player.alive) return false;
+    this.deps.camera.getWorldPosition(this.squadRayOriginScratch);
+    this.deps.camera.getWorldDirection(this.squadRayDirScratch);
+
+    let targetEnemyId: string | null = null;
+    let targetVehicleId: string | null = null;
+    let worldPoint = explicitWorldPos ?? null;
+
+    if (!worldPoint) {
+      let bestEnemyDot = 0.96;
+      for (const u of enemies.getUnits()) {
+        if (!u.alive) continue;
+        const toE = this.squadForwardScratch.subVectors(u.position, this.squadRayOriginScratch);
+        const dist = toE.length();
+        if (dist > 95 || dist < 1) continue;
+        const dot = toE.divideScalar(dist).dot(this.squadRayDirScratch);
+        if (dot > bestEnemyDot) {
+          bestEnemyDot = dot;
+          targetEnemyId = u.id;
+          worldPoint = { x: u.position.x, y: u.position.y, z: u.position.z };
+        }
+      }
+
+      if (!targetEnemyId) {
+        for (const v of vehicles.getVehicles()) {
+          if (!v.alive || v.hostile) continue;
+          const toV = this.squadForwardScratch.subVectors(v.position, this.squadRayOriginScratch);
+          const dist = toV.length();
+          if (dist > 45 || dist < 1) continue;
+          const dot = toV.divideScalar(dist).dot(this.squadRayDirScratch);
+          if (dot > 0.94) {
+            targetVehicleId = v.id;
+            worldPoint = { x: v.position.x, y: v.position.y, z: v.position.z };
+            break;
+          }
+        }
+      }
+
+      if (!worldPoint) {
+        const hit: RayHit = {
+          hit: false,
+          distance: 65,
+          pointX: 0,
+          pointY: 0,
+          pointZ: 0,
+          normalX: 0,
+          normalY: 1,
+          normalZ: 0,
+          collider: null,
+        };
+        const didHit = collisionWorld.sweptSegmentTest(
+          this.squadRayOriginScratch.x,
+          this.squadRayOriginScratch.y,
+          this.squadRayOriginScratch.z,
+          this.squadRayDirScratch.x,
+          this.squadRayDirScratch.y,
+          this.squadRayDirScratch.z,
+          65,
+          PHYSICS_MASKS.BALLISTIC_RAY,
+          hit
+        );
+        if (didHit && hit.hit) {
+          worldPoint = { x: hit.pointX, y: hit.pointY, z: hit.pointZ };
+        } else {
+          const fallbackX = this.squadRayOriginScratch.x + this.squadRayDirScratch.x * 18;
+          const fallbackZ = this.squadRayOriginScratch.z + this.squadRayDirScratch.z * 18;
+          const fallbackY = collisionWorld.getGroundHeightAt(fallbackX, fallbackZ);
+          worldPoint = { x: fallbackX, y: fallbackY, z: fallbackZ };
+        }
+      }
+    }
+
+    let resolvedOrder = order;
+    if (source === 'mobile_context_ping') {
+      if (targetEnemyId) resolvedOrder = 'ATTACK_TARGET';
+      else if (targetVehicleId) resolvedOrder = 'BOARD_VEHICLE';
+      else resolvedOrder = 'MOVE';
+    } else if (order === 'BOARD_VEHICLE' && !targetVehicleId) {
+      const nearestVeh = vehicles.getNearestFriendlyVehicle(player.position, 28);
+      if (nearestVeh) targetVehicleId = nearestVeh.id;
+    }
+
+    this.squadValidationPlayerPos.x = player.position.x;
+    this.squadValidationPlayerPos.y = player.position.y;
+    this.squadValidationPlayerPos.z = player.position.z;
+
+    const res = friendlySquad.issueCommand(
+      {
+        order: resolvedOrder,
+        source,
+        operatorId: operatorId ?? null,
+        targetPos: worldPoint,
+        targetEnemyId,
+        targetVehicleId,
+        issuedAtSec: telemetry.getElapsedSec(),
+      },
+      this.cachedSquadValidationCtx
+    );
+
+    const missionDirector = this.deps.getMissionDirector();
+    if (res.accepted && res.intent) {
+      this.deps.audio.play2D('squad_order_confirm', 6, 0.54, 0.02);
+      this.deps.playtestTracker.recordSquadCommand(resolvedOrder);
+      const respondingOp =
+        (operatorId
+          ? friendlySquad.getOperators().find((o) => o.id === operatorId && o.alive)
+          : null) ?? friendlySquad.getOperators().find((o) => o.alive);
+      if (respondingOp) {
+        this.emitSquadDialogue({
+          event: 'order_ack',
+          nowSec: telemetry.getElapsedSec(),
+          operatorId: respondingOp.id,
+          callsign: respondingOp.record.callsign,
+          role: respondingOp.role,
+          order: resolvedOrder,
+        });
+      }
+      missionDirector?.showSubtitle(`SQUAD: ${res.intent.label}`, 2.4);
+      return true;
+    }
+    if (res.reason && source !== 'system_fallback') {
+      missionDirector?.showAlert(res.reason, 1.8);
+    }
+    return false;
+  }
+
+  emitSquadDialogue(input: DialogueTriggerInput): void {
+    const transmission = this.deps.squadDialogue.trigger(input);
+    if (!transmission) return;
+    this.deps.audio.playOperatorRadioVoice(
+      {
+        basePitchHz: transmission.voice.baseFreqHz,
+        formantPitchHz: transmission.voice.secondFreqHz,
+        cadenceMs: transmission.voice.cadenceMs,
+        radioClickHz: transmission.voice.squelchToneHz,
+      },
+      transmission.priority
     );
   }
 }
