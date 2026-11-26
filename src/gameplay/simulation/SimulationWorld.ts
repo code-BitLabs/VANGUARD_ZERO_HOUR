@@ -598,11 +598,9 @@ export class SimulationWorld implements IResettable {
       this.player,
       this.collisionWorld,
       this.coverNodes,
-      (this.workerBridge as any) ?? ({
-        isHealthy: () => false,
-        requestPaths3D: () => Promise.resolve(null),
-      } as any),
-      0.05
+      this.workerBridge,
+      0.05,
+      this.onSpawnDroneCallback ?? undefined
     );
 
     this.airCombat.update(safeDt, this.player, this.collisionWorld);

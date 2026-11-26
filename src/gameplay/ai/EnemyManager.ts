@@ -396,12 +396,14 @@ export class EnemyManager implements IResettable {
     player: PlayerController,
     collision: CollisionWorld,
     coverNodes: THREE.Vector3[],
-    workerBridge: WorkerBridge,
+    workerBridge: WorkerBridge | null,
     aiMidIntervalSec: number,
     onSpawnDrone?: (x: number, y: number, z: number) => void
   ): void {
     this.navPaths.flush(this.enemyById);
-    this.activeWorkerBridge = workerBridge;
+    // A null bridge means "leave whatever deployment installed". Overwriting unconditionally is what
+    // silently disabled 3D pathfinding: the fixed tick always won over the deployment-time setter.
+    if (workerBridge) this.activeWorkerBridge = workerBridge;
     const px = player.position.x;
     const py = player.position.y;
     const pz = player.position.z;
@@ -409,7 +411,11 @@ export class EnemyManager implements IResettable {
     this.rebuildLivingSquadmatesCache();
 
     this.squadSync.updateSquadTactics(dt, this.enemies, player);
-    this.squadSync.updateOffThreadPaths(dt, this.enemies, workerBridge, py);
+    // Path requests must use the effective bridge, not the tick's argument: a deployment-installed
+    // bridge survives a null tick, and skipping the call here is the honest absence of a bridge.
+    if (this.activeWorkerBridge) {
+      this.squadSync.updateOffThreadPaths(dt, this.enemies, this.activeWorkerBridge, py);
+    }
 
     for (let i = 0; i < this.enemies.length; i++) {
       const u = this.enemies[i];
