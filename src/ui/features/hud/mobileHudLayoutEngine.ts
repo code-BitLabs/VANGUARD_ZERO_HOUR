@@ -7,6 +7,7 @@ import {
   TouchControlNodeConfig,
 } from '@/src/schemas/settings.schema';
 import { clamp } from '@/src/core/math/scalar';
+import { doRectsOverlap, updateRectFromCenter } from './touchLayoutGeometry';
 import type { HudLayoutViewportInput } from './mobileVehicleHudLayoutEngine';
 
 export type {
@@ -241,47 +242,6 @@ function resolveFireVisibility(input: InputSettings): {
     }
   }
   return { leftFireVisible: left, rightFireVisible: right };
-}
-
-function updateRectFromCenter(
-  rect: Pick<
-    ComputedTouchControlRect,
-    'width' | 'height' | 'centerX' | 'centerY' | 'left' | 'top' | 'right' | 'bottom'
-  >,
-  cx: number,
-  cy: number,
-  bounds: { left: number; top: number; right: number; bottom: number },
-  minTopOverride?: number
-): void {
-  const halfW = rect.width / 2;
-  const halfH = rect.height / 2;
-  const minX = bounds.left + halfW;
-  const maxX = Math.max(minX, bounds.right - halfW);
-  const minY = (minTopOverride ?? bounds.top) + halfH;
-  const maxY = Math.max(minY, bounds.bottom - halfH);
-
-  const clampedCx = Math.round(clamp(cx, minX, maxX));
-  const clampedCy = Math.round(clamp(cy, minY, maxY));
-
-  rect.centerX = clampedCx;
-  rect.centerY = clampedCy;
-  rect.left = Math.round(clampedCx - halfW);
-  rect.top = Math.round(clampedCy - halfH);
-  rect.right = rect.left + rect.width;
-  rect.bottom = rect.top + rect.height;
-}
-
-function doRectsOverlap(
-  a: Pick<ComputedTouchControlRect, 'left' | 'top' | 'right' | 'bottom'>,
-  b: Pick<ComputedTouchControlRect, 'left' | 'top' | 'right' | 'bottom'>,
-  minGapPx = 0
-): boolean {
-  return !(
-    a.right + minGapPx <= b.left ||
-    a.left >= b.right + minGapPx ||
-    a.bottom + minGapPx <= b.top ||
-    a.top >= b.bottom + minGapPx
-  );
 }
 
 export function computeMobileHudLayout(

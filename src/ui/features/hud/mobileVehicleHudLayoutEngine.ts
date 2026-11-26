@@ -7,6 +7,7 @@ import {
   TouchControlNodeConfig,
 } from '@/src/schemas/settings.schema';
 import { clamp } from '@/src/core/math/scalar';
+import { doRectsOverlap, updateRectFromCenter } from './touchLayoutGeometry';
 export interface HudLayoutViewportInput {
   width: number;
   height: number;
@@ -138,47 +139,6 @@ export function resolveActiveVehicleControlMap(input: InputSettings): VehicleTou
   };
 }
 
-function updateVehicleRectFromCenter(
-  rect: Pick<
-    ComputedVehicleTouchControlRect,
-    'width' | 'height' | 'centerX' | 'centerY' | 'left' | 'top' | 'right' | 'bottom'
-  >,
-  cx: number,
-  cy: number,
-  bounds: { left: number; top: number; right: number; bottom: number },
-  minTopOverride?: number
-): void {
-  const halfW = rect.width / 2;
-  const halfH = rect.height / 2;
-  const minX = bounds.left + halfW;
-  const maxX = Math.max(minX, bounds.right - halfW);
-  const minY = (minTopOverride ?? bounds.top) + halfH;
-  const maxY = Math.max(minY, bounds.bottom - halfH);
-
-  const clampedCx = Math.round(clamp(cx, minX, maxX));
-  const clampedCy = Math.round(clamp(cy, minY, maxY));
-
-  rect.centerX = clampedCx;
-  rect.centerY = clampedCy;
-  rect.left = Math.round(clampedCx - halfW);
-  rect.top = Math.round(clampedCy - halfH);
-  rect.right = rect.left + rect.width;
-  rect.bottom = rect.top + rect.height;
-}
-
-function doVehicleRectsOverlap(
-  a: Pick<ComputedVehicleTouchControlRect, 'left' | 'top' | 'right' | 'bottom'>,
-  b: Pick<ComputedVehicleTouchControlRect, 'left' | 'top' | 'right' | 'bottom'>,
-  minGapPx = 0
-): boolean {
-  return !(
-    a.right + minGapPx <= b.left ||
-    a.left >= b.right + minGapPx ||
-    a.bottom + minGapPx <= b.top ||
-    a.top >= b.bottom + minGapPx
-  );
-}
-
 /**
  * Authoritative layout engine for the PUBG Mobile-inspired VANGUARD Vehicle Driving HUD.
  * Supports Button Steering (Dedicated Left/Right arrows) or Virtual Steering Wheel mode,
@@ -249,7 +209,7 @@ export function computeMobileVehicleHudLayout(
       centerX: 0,
       centerY: 0,
     };
-    updateVehicleRectFromCenter(rect, rawCx, rawCy, safeBounds, topHudKeepOutBottomPx);
+    updateRectFromCenter(rect, rawCx, rawCy, safeBounds, topHudKeepOutBottomPx);
     return rect;
   };
 
@@ -279,9 +239,9 @@ export function computeMobileVehicleHudLayout(
   );
 
   for (const ctrl of visibleList) {
-    if (doVehicleRectsOverlap(ctrl, crosshairBox, 4)) {
+    if (doRectsOverlap(ctrl, crosshairBox, 4)) {
       const pushDownY = crosshairBox.bottom + ctrl.height / 2 + 8;
-      updateVehicleRectFromCenter(ctrl, ctrl.centerX, pushDownY, safeBounds, topHudKeepOutBottomPx);
+      updateRectFromCenter(ctrl, ctrl.centerX, pushDownY, safeBounds, topHudKeepOutBottomPx);
     }
   }
 
@@ -296,7 +256,7 @@ export function computeMobileVehicleHudLayout(
         const a = visibleList[i];
         const b = visibleList[j];
 
-        if (!doVehicleRectsOverlap(a, b, minGapPx)) continue;
+        if (!doRectsOverlap(a, b, minGapPx)) continue;
 
         const overlapX = Math.min(a.right, b.right) - Math.max(a.left, b.left) + minGapPx;
         const overlapY = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) + minGapPx;
@@ -322,14 +282,14 @@ export function computeMobileVehicleHudLayout(
         const weightA = a.priority > b.priority ? 0.2 : a.priority < b.priority ? 0.8 : 0.5;
         const weightB = totalPrio > 0 ? 1 - weightA : 0.5;
 
-        updateVehicleRectFromCenter(
+        updateRectFromCenter(
           a,
           a.centerX - pushX * weightA,
           a.centerY - pushY * weightA,
           safeBounds,
           topHudKeepOutBottomPx
         );
-        updateVehicleRectFromCenter(
+        updateRectFromCenter(
           b,
           b.centerX + pushX * weightB,
           b.centerY + pushY * weightB,
@@ -348,7 +308,7 @@ export function computeMobileVehicleHudLayout(
   const overlappingPairs: Array<[VehicleTouchControlId, VehicleTouchControlId]> = [];
   for (let i = 0; i < visibleList.length; i++) {
     for (let j = i + 1; j < visibleList.length; j++) {
-      if (doVehicleRectsOverlap(visibleList[i], visibleList[j], 0)) {
+      if (doRectsOverlap(visibleList[i], visibleList[j], 0)) {
         overlappingPairs.push([visibleList[i].id, visibleList[j].id]);
       }
     }
