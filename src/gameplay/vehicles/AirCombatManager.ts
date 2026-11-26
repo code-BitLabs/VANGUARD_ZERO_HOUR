@@ -36,6 +36,7 @@ import {
 } from './air/AirCombatTypes';
 import { HelicopterFlightPhysics } from './air/HelicopterFlightPhysics';
 import { HelicopterCombatAi } from './air/HelicopterCombatAi';
+import { LockSlot, LockSlotPool } from './LockSlotPool';
 
 export type { AirFlightPhase, BossAttackPhase, AirUnit } from './air/AirCombatTypes';
 
@@ -51,7 +52,7 @@ export class AirCombatManager implements IResettable {
     unit: AirUnit | null;
     cb: ((unit: AirUnit, killed: boolean) => void) | null;
   }> = [];
-  private readonly _lockPool: Array<{ id: string; alive: boolean; position: THREE.Vector3; label: string }> = [];
+  private readonly _lockSlots = new LockSlotPool();
   private readonly _proxPool: Array<{ position: THREE.Vector3; radius: number }> = [];
   private readonly _blipPool: MiniMapBlip[] = [];
   private onObjectAddedToScene?: (obj: THREE.Object3D) => void;
@@ -273,31 +274,14 @@ export class AirCombatManager implements IResettable {
     }
   }
 
-  fillLockCandidates(
-    out: Array<{ id: string; alive: boolean; position: THREE.Vector3; label: string }>
-  ): void {
-    let slotIdx = 0;
+  fillLockCandidates(out: LockSlot[]): void {
+    this._lockSlots.beginFrame();
     for (let i = 0; i < this.units.length; i++) {
       const u = this.units[i];
       if (!u.alive || u.crashing) continue;
-      let slot = this._lockPool[slotIdx];
-      if (!slot) {
-        slot = {
-          id: u.id,
-          alive: u.alive,
-          position: u.position,
-          label: u.displayName.toUpperCase(),
-        };
-        this._lockPool.push(slot);
-      } else {
-        slot.id = u.id;
-        slot.alive = u.alive;
-        slot.position = u.position;
-        slot.label = u.displayName.toUpperCase();
-      }
-      out.push(slot);
-      slotIdx++;
+      out.push(this._lockSlots.slotFor(u.id, u.alive, u.position, u.displayName.toUpperCase()));
     }
+    this._lockSlots.endFrame();
   }
 
   fillPositionsForProximity(out: Array<{ position: THREE.Vector3; radius: number }>): void {
@@ -558,7 +542,7 @@ export class AirCombatManager implements IResettable {
       this._hitscanPool[i].target.alive = false;
       this._hitscanPool[i].target.position = this._muzzlePos;
     }
-    this._lockPool.length = 0;
+    this._lockSlots.clear();
     this._proxPool.length = 0;
     this._blipPool.length = 0;
   }
