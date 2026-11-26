@@ -872,8 +872,12 @@ export class SimulationWorld implements IResettable {
       this.coordinator.tick(this.telemetry.getElapsedSec());
       this.telemetry.tickExposure(safeDt, anyEnemyHasLos);
 
+      // MISS-01a: keep evaluating the director while the player is downed. The bleed-out window
+      // owns death, so an objective completed on the tick that downed the player must still count
+      // toward victory after a trauma revive. Cues stay gated on `alive` so downed ticks do not
+      // keep re-arming an alert that the director is trying to expire.
+      this.missionDirector.update(safeDt, this.player.health, this.player.armor);
       if (this.player.alive) {
-        this.missionDirector.update(safeDt, this.player.health, this.player.armor);
         if (this.missionDirector.subtitleText) {
           this.cueBuffer.pushUiSubtitle(this.missionDirector.subtitleText, 3.0);
         }
