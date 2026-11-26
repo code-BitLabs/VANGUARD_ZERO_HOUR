@@ -617,6 +617,46 @@ export class WeaponSystem implements IResettable {
     const state = this.getActiveState();
     const cfg = state.config;
 
+    if (this.handleDeadPlayer(player)) return;
+    if (this.handleWeaponSelection(dt, input, player, inVehicle)) return;
+
+    // Hide viewmodel while driving a vehicle
+    this.viewPresenter?.setVisible(!inVehicle && !this.isScoped);
+    if (this.handleVehicleHold(inVehicle)) return;
+
+    this.handleFireModeAndGrenade(input, player, camera, state, cfg);
+    this.updateWeaponTimers(dt, player, cfg);
+    this.updatePostShotCycleSound(player);
+
+    // Firing mode & trigger state (evaluated ahead of reload completion so shotgun reload can be fire-interrupted)
+    const mode = this.getActiveFireMode();
+    const wantsFire =
+      mode === 'auto'
+        ? input.isActionHeld('fire') || input.wasActionPressed('fire')
+        : mode === 'burst'
+          ? input.wasActionPressed('fire') || this.burstRemaining > 0
+          : input.wasActionPressed('fire');
+
+    this.tryShotgunReloadInterrupt(cfg, state, wantsFire, player);
+    this.tryBeginReload(input, player, state, cfg);
+    this.tickReloadIfActive(dt, state, cfg);
+    this.updateAdsState(input, player, cfg);
+    this.guidance.update(dt, cfg, camera, lockCandidates);
+    this.tryFire(
+      mode,
+      wantsFire,
+      state,
+      player,
+      camera,
+      collision,
+      hitscanTargets,
+      onDestructibleHit
+    );
+    this.updateViewModelTransform(dt, player, inVehicle);
+  }
+
+  /** Dead players cannot cycle, fire, or reload. */
+  private handleDeadPlayer(player: PlayerController): boolean {
     // Life safety: dead player cannot cycle, fire, or reload weapons
     if (!player.alive) {
       if (this.reload.hasActiveReload) {
@@ -627,9 +667,19 @@ export class WeaponSystem implements IResettable {
       this.isAds = false;
       this.isScoped = false;
       this.viewPresenter?.triggerMuzzleFlash(this.activeWeaponId, 0);
-      return;
+      return true;
     }
 
+    return false;
+  }
+
+  /** Slot hotkeys, queued virtual slot and wheel cycling. Returns true on a switch. */
+  private handleWeaponSelection(
+    dt: number,
+    input: InputQueryPort,
+    player: PlayerController,
+    inVehicle: boolean
+  ): boolean {
     // Weapon slot hotkeys 1..9 or queued virtual slot
     const queuedSlot = input.consumeQueuedWeaponSlot();
     if (queuedSlot !== null && !inVehicle) {
@@ -637,7 +687,7 @@ export class WeaponSystem implements IResettable {
       if (w && this.isWeaponEquippedInMissionKit(w.id) && w.id !== this.activeWeaponId) {
         this.selectWeapon(w.id);
         this.updateViewModelTransform(dt, player, inVehicle);
-        return;
+        return true;
       }
     }
     if (!inVehicle) {
@@ -647,7 +697,7 @@ export class WeaponSystem implements IResettable {
           if (w && this.isWeaponEquippedInMissionKit(w.id) && w.id !== this.activeWeaponId) {
             this.selectWeapon(w.id);
             this.updateViewModelTransform(dt, player, inVehicle);
-            return;
+            return true;
           }
         }
       }
@@ -662,23 +712,36 @@ export class WeaponSystem implements IResettable {
       const nextIdx = (idx + step + carriedSlots.length) % carriedSlots.length;
       this.selectWeapon(carriedSlots[nextIdx]);
       this.updateViewModelTransform(dt, player, inVehicle);
-      return;
+      return true;
     }
 
-    // Hide viewmodel while driving a vehicle
-    this.viewPresenter?.setVisible(!inVehicle && !this.isScoped);
-    if (inVehicle) {
-      if (this.reload.hasActiveReload) {
-        this.reload.reset();
-        this.audio.cancelReloadFoley();
-      }
-      this.burstRemaining = 0;
-      this.isAds = false;
-      this.isScoped = false;
-      this.viewPresenter?.triggerMuzzleFlash(this.activeWeaponId, 0);
-      return;
-    }
+    return false;
+  }
 
+  /** While mounted: cancel reload, clear burst, leave ADS. */
+  private handleVehicleHold(inVehicle: boolean): boolean {
+    if (!inVehicle) return false;
+
+    if (this.reload.hasActiveReload) {
+      this.reload.reset();
+      this.audio.cancelReloadFoley();
+    }
+    this.burstRemaining = 0;
+    this.isAds = false;
+    this.isScoped = false;
+    this.viewPresenter?.triggerMuzzleFlash(this.activeWeaponId, 0);
+    return true;
+    return false;
+  }
+
+  /** Fire-mode cycling and the grenade throw. */
+  private handleFireModeAndGrenade(
+    input: InputQueryPort,
+    player: PlayerController,
+    camera: THREE.PerspectiveCamera,
+    state: WeaponRuntimeState,
+    cfg: ResolvedWeaponProfile
+  ): void {
     // Fire mode cycle [B]
     if (input.wasActionPressed('fireMode') && cfg.fireModes.length > 1) {
       state.fireModeIndex = (state.fireModeIndex + 1) % cfg.fireModes.length;
@@ -706,6 +769,10 @@ export class WeaponSystem implements IResettable {
       this.audio.play2D('reload', 5, 0.45);
     }
 
+  }
+
+  /** Cooldowns, equip timer, sprint-to-fire and recoil decay. */
+  private updateWeaponTimers(dt: number, player: PlayerController, cfg: ResolvedWeaponProfile): void {
     // Tick down cyclic/bolt cooldowns across ALL weapons so holstered bolt cycles continue while sidearm draws freely
     for (const st of this.weapons.values()) {
       if (st.fireCooldownSec > 0) {
@@ -725,6 +792,10 @@ export class WeaponSystem implements IResettable {
     this.muzzleFlashTimer = Math.max(0, this.muzzleFlashTimer - dt);
     tickRecoilDecay(this, dt);
 
+  }
+
+  /** Bolt/pump cycle Foley after a shot. */
+  private updatePostShotCycleSound(player: PlayerController): void {
     // Post-shot mechanical bolt / pump cycle Foley synchronized with viewmodel action timing
     if (!this.postShotCycleSoundPlayed && !this.isReloading) {
       if (this.activeWeaponId === 'sniper_rifle' && this.shotAnimAge >= 0.14) {
@@ -738,15 +809,15 @@ export class WeaponSystem implements IResettable {
       }
     }
 
-    // Firing mode & trigger state (evaluated ahead of reload completion so shotgun reload can be fire-interrupted)
-    const mode = this.getActiveFireMode();
-    const wantsFire =
-      mode === 'auto'
-        ? input.isActionHeld('fire') || input.wasActionPressed('fire')
-        : mode === 'burst'
-          ? input.wasActionPressed('fire') || this.burstRemaining > 0
-          : input.wasActionPressed('fire');
+  }
 
+  /** A shotgun may interrupt its reload once at least one shell is ready. */
+  private tryShotgunReloadInterrupt(
+    cfg: ResolvedWeaponProfile,
+    state: WeaponRuntimeState,
+    wantsFire: boolean,
+    player: PlayerController
+  ): void {
     // Shotgun shell-by-shell fire interrupt when at least one shell is ready in tube
     if (
       this.isReloading &&
@@ -763,6 +834,15 @@ export class WeaponSystem implements IResettable {
       this.animator.animGraph.handleInterruption('weapon_switch_cancels_reload', interruptedStage);
     }
 
+  }
+
+  /** Start a reload when the mag is short and the player asks for one. */
+  private tryBeginReload(
+    input: InputQueryPort,
+    player: PlayerController,
+    state: WeaponRuntimeState,
+    cfg: ResolvedWeaponProfile
+  ): void {
     // Reload trigger & stage-synchronized Foley state machine
     if (
       !this.isReloading &&
@@ -780,6 +860,10 @@ export class WeaponSystem implements IResettable {
       }
     }
 
+  }
+
+  /** Advance the active reload stage machine. */
+  private tickReloadIfActive(dt: number, state: WeaponRuntimeState, cfg: ResolvedWeaponProfile): void {
     if (this.isReloading) {
       const tick = this.reload.tick(
         dt,
@@ -797,13 +881,31 @@ export class WeaponSystem implements IResettable {
       state.reserveAmmo = tick.reserveAmmo;
     }
 
+  }
+
+  /** ADS/scope state. Paused while reloading or vaulting. */
+  private updateAdsState(
+    input: InputQueryPort,
+    player: PlayerController,
+    cfg: ResolvedWeaponProfile
+  ): void {
     // ADS & Sniper Scope (entering ADS immediately cancels sprint in PlayerController; paused while vaulting)
     this.isAds = input.isActionHeld('ads') && !this.isReloading && !player.isVaulting;
     this.isScoped = this.isAds && cfg.hasOpticalScope;
 
-    // Guided Missile Lock-On State Machine
-    this.guidance.update(dt, cfg, camera, lockCandidates);
+  }
 
+  /** Gate and dispatch a shot. */
+  private tryFire(
+    mode: string,
+    wantsFire: boolean,
+    state: WeaponRuntimeState,
+    player: PlayerController,
+    camera: THREE.PerspectiveCamera,
+    collision: CollisionWorld,
+    hitscanTargets: HitscanTarget[],
+    onDestructibleHit: (colliderId: string, damage: number) => void
+  ): void {
     if (
       wantsFire &&
       !player.isVaulting &&
@@ -822,7 +924,6 @@ export class WeaponSystem implements IResettable {
       }
     }
 
-    this.updateViewModelTransform(dt, player, inVehicle);
   }
 
   private fireShot(
