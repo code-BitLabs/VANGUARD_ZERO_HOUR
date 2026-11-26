@@ -6,7 +6,6 @@ import {
 } from '@/src/navigation/AgentTraversalProfile';
 import {
   SpatialAABB,
-  COLLISION_LAYER,
   type SpatialBroadphasePort,
 } from '@/src/physics/SpatialHash';
 import { WorkerJobRequestSchema, WorkerJobResponseSchema } from '@/src/schemas/worker.schema';
@@ -22,6 +21,12 @@ import {
   NavigationSolver,
   TRAVERSAL_FLAGS,
 } from './navigationCore';
+import {
+  buildElevatedSurfaceGrids,
+  buildGroundBlockedGrid,
+  isNavCellBlockedAtElevation,
+  openGroundPortalCells,
+} from './navigation/NavGridBuilder';
 
 export interface PathQuery {
   sx: number;
@@ -83,67 +88,6 @@ interface WorkerResponseWire {
   resultCoordsBuffer?: unknown;
   resultMetaBuffer?: unknown;
   resultCount?: unknown;
-}
-
-const NAV_OBSTACLE_MASK =
-  COLLISION_LAYER.WORLD |
-  COLLISION_LAYER.COVER |
-  COLLISION_LAYER.WINDOW_SILL |
-  COLLISION_LAYER.DESTRUCTIBLE;
-
-function isNavCellBlockedAtElevation(
-  spatialHash: SpatialBroadphasePort,
-  wx: number,
-  wz: number,
-  elevationY: number,
-  scratch: SpatialAABB[],
-  groundHeightFn?: (x: number, z: number) => number,
-  walkableBounds?: Array<{ minX: number; maxX: number; minZ: number; maxZ: number }>
-): 0 | 1 {
-  if (walkableBounds && walkableBounds.length > 0) {
-    let insideAny = false;
-    for (let i = 0; i < walkableBounds.length; i++) {
-      const b = walkableBounds[i];
-      if (wx >= b.minX - 0.15 && wx <= b.maxX + 0.15 && wz >= b.minZ - 0.15 && wz <= b.maxZ + 0.15) {
-        insideAny = true;
-        break;
-      }
-    }
-    if (!insideAny) return 1;
-  }
-
-  const hits = spatialHash.queryAABB(
-    wx - 0.52,
-    wz - 0.52,
-    wx + 0.52,
-    wz + 0.52,
-    NAV_OBSTACLE_MASK,
-    scratch
-  );
-
-  let hasBridge = false;
-  const bandMinY = elevationY + 0.42;
-  const bandMaxY = elevationY + 1.85;
-
-  for (let i = 0; i < hits.length; i++) {
-    const box = hits[i];
-    if (box.tag === 'bridge' || box.tag === 'catwalk' || box.tag === 'elevated_deck') {
-      hasBridge = true;
-    }
-    // Cargo lift gates are dynamic portals, never permanently block navigation
-    if (box.tag === 'cargo_lift_gate' || box.tag === 'cargo_lift_platform') {
-      continue;
-    }
-    if (box.minY < bandMaxY && box.maxY > bandMinY) {
-      return 1;
-    }
-  }
-
-  if (elevationY <= 0.4 && !hasBridge && groundHeightFn && groundHeightFn(wx, wz) <= -0.5) {
-    return 1;
-  }
-
-  return 0;
 }
 
 export class WorkerBridge {
@@ -424,31 +368,21 @@ export class WorkerBridge {
     this.portalMetaById.clear();
     this.portalIdByKey.clear();
 
-    const gridWidth = NAV_GRID_DEFAULTS.width;
-    const gridHeight = NAV_GRID_DEFAULTS.height;
-    const cellSize = NAV_GRID_DEFAULTS.cellSize;
-    const originX = NAV_GRID_DEFAULTS.originX;
-    const originZ = NAV_GRID_DEFAULTS.originZ;
-    const blocked = new Uint8Array(gridWidth * gridHeight);
-
-    for (let cz = 0; cz < gridHeight; cz++) {
-      const wz = originZ + (cz + 0.5) * cellSize;
-      for (let cx = 0; cx < gridWidth; cx++) {
-        const wx = originX + (cx + 0.5) * cellSize;
-        if (isNavCellBlockedAtElevation(spatialHash, wx, wz, 0, this.cellQueryScratch, this.groundHeightFn) === 1) {
-          blocked[cz * gridWidth + cx] = 1;
-        }
-      }
-    }
-
-    this.retainedGrid = {
+    const grid = buildGroundBlockedGrid(
+      spatialHash,
+      this.cellQueryScratch,
+      this.groundHeightFn
+    );
+    const {
       width: gridWidth,
       height: gridHeight,
       cellSize,
       originX,
       originZ,
-      blocked: blocked.slice(),
-    };
+      blocked,
+    } = grid;
+
+    this.retainedGrid = { ...grid, blocked: blocked.slice() };
 
     if (this.synchronousMode) {
       if (!this.syncSolver) this.syncSolver = new NavigationSolver();
@@ -496,129 +430,30 @@ export class WorkerBridge {
       if (!this.tryRecoverWorker()) return;
     }
 
-    const gridWidth = NAV_GRID_DEFAULTS.width;
-    const gridHeight = NAV_GRID_DEFAULTS.height;
-    const cellSize = NAV_GRID_DEFAULTS.cellSize;
-    const originX = NAV_GRID_DEFAULTS.originX;
-    const originZ = NAV_GRID_DEFAULTS.originZ;
-    const blocked = new Uint8Array(gridWidth * gridHeight);
-
-    for (let cz = 0; cz < gridHeight; cz++) {
-      const wz = originZ + (cz + 0.5) * cellSize;
-      for (let cx = 0; cx < gridWidth; cx++) {
-        const wx = originX + (cx + 0.5) * cellSize;
-        if (
-          isNavCellBlockedAtElevation(
-            spatialHash,
-            wx,
-            wz,
-            0,
-            this.cellQueryScratch,
-            this.groundHeightFn
-          ) === 1
-        ) {
-          blocked[cz * gridWidth + cx] = 1;
-        }
-      }
-    }
+    const grid = buildGroundBlockedGrid(
+      spatialHash,
+      this.cellQueryScratch,
+      this.groundHeightFn
+    );
+    const {
+      width: gridWidth,
+      height: gridHeight,
+      cellSize,
+      originX,
+      originZ,
+      blocked,
+    } = grid;
 
     // Ensure ground portal entry/exit cells are open
-    for (let i = 0; i < portals.length; i++) {
-      const p = portals[i];
-      if (p.fromSurfaceId === 0) {
-        const cx = Math.floor((p.fromX - originX) / cellSize);
-        const cz = Math.floor((p.fromZ - originZ) / cellSize);
-        if (cx >= 0 && cx < gridWidth && cz >= 0 && cz < gridHeight) {
-          blocked[cz * gridWidth + cx] = 0;
-        }
-      }
-      if (p.bidirectional && p.toSurfaceId === 0) {
-        const cx = Math.floor((p.toX - originX) / cellSize);
-        const cz = Math.floor((p.toZ - originZ) / cellSize);
-        if (cx >= 0 && cx < gridWidth && cz >= 0 && cz < gridHeight) {
-          blocked[cz * gridWidth + cx] = 0;
-        }
-      }
-    }
+    openGroundPortalCells(grid, portals);
 
     const transferables: Transferable[] = [];
-    const wireSurfaces: Array<Omit<ElevatedNavSurfaceInput, 'blocked'> & { blockedBuffer: ArrayBuffer }> = [];
-    const syncSurfaces: ElevatedNavSurfaceInput[] = [];
-
-    for (let i = 0; i < elevatedDescriptors.length; i++) {
-      const d = elevatedDescriptors[i];
-      const sCell = Math.max(0.75, d.cellSize ?? 1.25);
-      const sWidth = Math.max(2, Math.ceil((d.maxX - d.minX) / sCell));
-      const sHeight = Math.max(2, Math.ceil((d.maxZ - d.minZ) / sCell));
-      const sBlocked = new Uint8Array(sWidth * sHeight);
-
-      for (let cz = 0; cz < sHeight; cz++) {
-        const wz = d.minZ + (cz + 0.5) * sCell;
-        for (let cx = 0; cx < sWidth; cx++) {
-          const wx = d.minX + (cx + 0.5) * sCell;
-          if (
-            isNavCellBlockedAtElevation(
-              spatialHash,
-              wx,
-              wz,
-              d.elevationY,
-              this.cellQueryScratch,
-              undefined,
-              d.walkableBounds
-            ) === 1
-          ) {
-            sBlocked[cz * sWidth + cx] = 1;
-          }
-        }
-      }
-
-      // Guarantee portal anchor cells on this elevated surface remain clear
-      for (let pIdx = 0; pIdx < portals.length; pIdx++) {
-        const p = portals[pIdx];
-        if (p.fromSurfaceId === d.surfaceId) {
-          const cx = Math.floor((p.fromX - d.minX) / sCell);
-          const cz = Math.floor((p.fromZ - d.minZ) / sCell);
-          if (cx >= 0 && cx < sWidth && cz >= 0 && cz < sHeight) {
-            sBlocked[cz * sWidth + cx] = 0;
-          }
-        }
-        if (p.toSurfaceId === d.surfaceId) {
-          const cx = Math.floor((p.toX - d.minX) / sCell);
-          const cz = Math.floor((p.toZ - d.minZ) / sCell);
-          if (cx >= 0 && cx < sWidth && cz >= 0 && cz < sHeight) {
-            sBlocked[cz * sWidth + cx] = 0;
-          }
-        }
-      }
-
-      wireSurfaces.push({
-        surfaceId: d.surfaceId,
-        name: d.name,
-        width: sWidth,
-        height: sHeight,
-        cellSize: sCell,
-        originX: d.minX,
-        originZ: d.minZ,
-        elevationY: d.elevationY,
-        minY: d.elevationY - 0.6,
-        maxY: d.elevationY + 2.0,
-        blockedBuffer: sBlocked.buffer,
-      });
-
-      syncSurfaces.push({
-          surfaceId: d.surfaceId,
-          name: d.name,
-          width: sWidth,
-          height: sHeight,
-          cellSize: sCell,
-          originX: d.minX,
-          originZ: d.minZ,
-          elevationY: d.elevationY,
-          minY: d.elevationY - 0.6,
-          maxY: d.elevationY + 2.0,
-        blocked: sBlocked,
-      });
-    }
+    const { wireSurfaces, syncSurfaces } = buildElevatedSurfaceGrids(
+      spatialHash,
+      this.cellQueryScratch,
+      elevatedDescriptors,
+      portals
+    );
 
     this.retainedNav = {
       ground: {
@@ -1155,24 +990,12 @@ export class WorkerBridge {
     const pending = this.pendingResolvers.get(response.jobId);
 
     if (response.type === 'worker_error') {
-      // Worker-reported failure is not staleness: keeping them separate lets diagnostics tell a
-      // crashed/misbehaving worker from a response rejected by a newer job generation.
-      this.bridgeDiagnostics.workerErrors++;
-      if (pending) {
-        clearTimeout(pending.timerId);
-        this.pendingResolvers.delete(response.jobId);
-        this.rejectPending(pending);
-      }
+      this.handleWorkerError(response.jobId, pending);
       return;
     }
 
     if (response.jobVersion < this.currentVersion) {
-      this.bridgeDiagnostics.staleResponses++;
-      if (pending) {
-        clearTimeout(pending.timerId);
-        this.pendingResolvers.delete(response.jobId);
-        this.rejectPending(pending);
-      }
+      this.handleStaleResponse(response.jobId, pending);
       return;
     }
 
@@ -1196,54 +1019,84 @@ export class WorkerBridge {
     }
 
     if (pending.mode === '3d' && response.type === 'paths_result') {
-      const count = readResultCount(raw);
-      const coords = count === null ? null : decodeResultFloats(raw.resultCoordsBuffer, 3, count);
-      const meta = count === null ? null : decodeResultInts(raw.resultMetaBuffer, 4, count);
-      if (count === null || !coords || !meta) {
-        this.bridgeDiagnostics.rejectedPayloads++;
-        this.rejectPending(pending);
-        return;
-      }
-      const out: PathWaypoint3D[] = [];
-      for (let i = 0; i < count; i++) {
-        const portalId = meta[i * 4 + 1];
-        const portal = portalId >= 0 ? this.portalMetaById.get(portalId) ?? null : null;
-        out.push({
-          wx: coords[i * 3],
-          wy: coords[i * 3 + 1],
-          wz: coords[i * 3 + 2],
-          surfaceId: meta[i * 4],
-          portalId,
-          portalKey: portal?.portalKey ?? null,
-          portalKind: portal?.kind ?? null,
-          liftId: portal?.liftId ?? null,
-          traversalFlags: meta[i * 4 + 2] ?? TRAVERSAL_FLAGS.NONE,
-          targetFloorIndex: meta[i * 4 + 3] ?? -1,
-        });
-      }
-      pending.resolve3d?.(out);
+      this.deliver3dPaths(raw, pending);
       return;
     }
 
     if (pending.mode === '2d' && response.type === 'paths_result') {
-      const count = readResultCount(raw);
-      const arr = count === null ? null : decodeResultFloats(raw.resultBuffer, 2, count);
-      if (count === null || !arr) {
-        this.bridgeDiagnostics.rejectedPayloads++;
-        this.rejectPending(pending);
-        return;
-      }
-      const out: PathWaypoint[] = [];
-      for (let i = 0; i < count; i++) {
-        out.push({ wx: arr[i * 2], wz: arr[i * 2 + 1] });
-      }
-      pending.resolve2d?.(out);
+      this.deliver2dPaths(raw, pending);
       return;
     }
 
     this.bridgeDiagnostics.rejectedPayloads++;
     this.rejectPending(pending);
   };
+
+  /** Worker-reported failure is not staleness: it gets its own counter. */
+  private handleWorkerError(jobId: number, pending: PendingJob | undefined): void {
+    this.bridgeDiagnostics.workerErrors++;
+    this.settleFailedJob(jobId, pending);
+  }
+
+  /** Response belongs to a superseded generation. */
+  private handleStaleResponse(jobId: number, pending: PendingJob | undefined): void {
+    this.bridgeDiagnostics.staleResponses++;
+    this.settleFailedJob(jobId, pending);
+  }
+
+  private settleFailedJob(jobId: number, pending: PendingJob | undefined): void {
+    if (!pending) return;
+    clearTimeout(pending.timerId);
+    this.pendingResolvers.delete(jobId);
+    this.rejectPending(pending);
+  }
+
+  /** Decodes a 3D path batch and settles the pending job. */
+  private deliver3dPaths(raw: WorkerResponseWire, pending: PendingJob): void {
+    const count = readResultCount(raw);
+    const coords = count === null ? null : decodeResultFloats(raw.resultCoordsBuffer, 3, count);
+    const meta = count === null ? null : decodeResultInts(raw.resultMetaBuffer, 4, count);
+    if (count === null || !coords || !meta) {
+      this.bridgeDiagnostics.rejectedPayloads++;
+      this.rejectPending(pending);
+      return;
+    }
+    const out: PathWaypoint3D[] = [];
+    for (let i = 0; i < count; i++) {
+      const portalId = meta[i * 4 + 1];
+      const portal = portalId >= 0 ? this.portalMetaById.get(portalId) ?? null : null;
+      out.push({
+        wx: coords[i * 3],
+        wy: coords[i * 3 + 1],
+        wz: coords[i * 3 + 2],
+        surfaceId: meta[i * 4],
+        portalId,
+        portalKey: portal?.portalKey ?? null,
+        portalKind: portal?.kind ?? null,
+        liftId: portal?.liftId ?? null,
+        traversalFlags: meta[i * 4 + 2] ?? TRAVERSAL_FLAGS.NONE,
+        targetFloorIndex: meta[i * 4 + 3] ?? -1,
+      });
+    }
+    pending.resolve3d?.(out);
+  }
+
+  /** Decodes a 2D path batch and settles the pending job. */
+  private deliver2dPaths(raw: WorkerResponseWire, pending: PendingJob): void {
+    const count = readResultCount(raw);
+    const arr = count === null ? null : decodeResultFloats(raw.resultBuffer, 2, count);
+    if (count === null || !arr) {
+      this.bridgeDiagnostics.rejectedPayloads++;
+      this.rejectPending(pending);
+      return;
+    }
+    const out: PathWaypoint[] = [];
+    for (let i = 0; i < count; i++) {
+      out.push({ wx: arr[i * 2], wz: arr[i * 2 + 1] });
+    }
+    pending.resolve2d?.(out);
+  }
+
 
   private flushPendingWithFallback(): void {
     for (const entry of this.pendingResolvers.values()) {
