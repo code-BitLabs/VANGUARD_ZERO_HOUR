@@ -509,7 +509,6 @@ describe('Architecture Fitness Gates (Rules A, A2, B, C, E, F)', () => {
     // scoping decision, not an oversight - do not "restore" a worker clause.
     const RENDERING_TO_GAMEPLAY_ALLOWLIST = new Set<string>([
       // Pre-existing edges. The set may only shrink; each entry should move behind a gameplay contract.
-      'src/rendering/WorldScenePresenter.ts -> src/gameplay/interactables/CargoLiftManager.ts', // presenter polls cargo-lift state directly
       'src/rendering/viewmodels/WeaponViewModels.ts -> src/gameplay/player/FirstPersonAnimationGraph.ts', // per-weapon optic config table
       'src/rendering/viewmodels/WeaponViewModels.ts -> src/gameplay/weapons/WeaponAnimProfiles.ts', // weapon animation profile table
     ]);
