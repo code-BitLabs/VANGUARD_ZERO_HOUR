@@ -24,6 +24,18 @@ import { VehicleCollisionSolver } from './VehicleCollisionSolver';
  */
 
 /** Per-call environment for the iterative contact passes. Reused; never allocated per tick. */
+/** Support/ground state shared by the post-contact phases. Reused; never allocated per tick. */
+interface CapsuleSupportState {
+  surfaceY: number;
+  slopeSupported: boolean;
+  activeSlope: OrientedSlopeRegion | null;
+  slabSupported: boolean;
+  groundNx: number;
+  groundNy: number;
+  groundNz: number;
+  slopeDeg: number;
+}
+
 interface CapsulePassContext {
   radius: number;
   height: number;
@@ -34,6 +46,16 @@ interface CapsulePassContext {
 
 export class CollisionResponseSystem {
   private readonly queryScratch: SpatialAABB[] = [];
+  private readonly supportScratch: CapsuleSupportState = {
+    surfaceY: 0,
+    slopeSupported: false,
+    activeSlope: null,
+    slabSupported: false,
+    groundNx: 0,
+    groundNy: 1,
+    groundNz: 0,
+    slopeDeg: 0,
+  };
   private readonly passCtx: CapsulePassContext = {
     radius: 0,
     height: 0,
@@ -335,177 +357,54 @@ export class CollisionResponseSystem {
     );
 
     // 3. Support standing on terrain, generalized oriented slopes, and headroom-verified elevated surfaces
-    let supportSurfaceY = localTerrainY;
-    let slopeSupported = false;
-    let activeSlope: OrientedSlopeRegion | null = null;
-    let groundNx = 0;
-    let groundNy = 1;
-    let groundNz = 0;
-
+    const state = this.supportScratch;
+    state.surfaceY = localTerrainY;
+    state.slopeSupported = false;
+    state.activeSlope = null;
+    state.slabSupported = false;
     const terrainNormal = this.sampleTerrainNormal(getTerrainHeightAt, pos.x, pos.z);
-    groundNx = terrainNormal.nx;
-    groundNy = terrainNormal.ny;
-    groundNz = terrainNormal.nz;
+    state.groundNx = terrainNormal.nx;
+    state.groundNy = terrainNormal.ny;
+    state.groundNz = terrainNormal.nz;
+    state.slopeDeg = terrainNormal.slopeDeg;
 
-    for (let i = 0; i < nearbySlopes.length; i++) {
-      const s = nearbySlopes[i];
-      if (s.maxSlopeDeg > maxSlopeDeg) continue;
-      if (!evaluateOrientedSlopeAt(s, pos.x, pos.y, pos.z, radius, height, stepHeight, this.slopeEvalScratch)) {
-        continue;
-      }
-      if (this.slopeEvalScratch.supportsFeet && this.slopeEvalScratch.topY > supportSurfaceY) {
-        const clearance = this.collisionSystem.hasVerticalCapsuleClearance(
-          spatialHash,
-          pos.x,
-          this.slopeEvalScratch.topY,
-          pos.z,
-          radius * 0.85,
-          height,
-          layerMask
-        );
-        if (clearance.clear) {
-          supportSurfaceY = this.slopeEvalScratch.topY;
-          slopeSupported = true;
-          activeSlope = s;
-          groundNx = this.slopeEvalScratch.normalX;
-          groundNy = this.slopeEvalScratch.normalY;
-          groundNz = this.slopeEvalScratch.normalZ;
-        }
-      }
-    }
-
-    // 3.25 Slanted lateral side-rail containment on railed stairs/ramps so walking characters
-    // cannot clip or tunnel horizontally through side rails and hover off the side of a staircase
-    if (!activeSlope && nearbySlopes.length > 0) {
-      for (let i = 0; i < nearbySlopes.length; i++) {
-        const s = nearbySlopes[i];
-        if (!s.hasSideRails || s.maxSlopeDeg > maxSlopeDeg) continue;
-        if (evaluateOrientedSlopeAt(s, startX, pos.y, startZ, radius, height, stepHeight, this.slopeEvalScratch)) {
-          if (this.slopeEvalScratch.supportsFeet && Math.abs(this.slopeEvalScratch.u) < s.halfLength - 0.16) {
-            activeSlope = s;
-            if (this.slopeEvalScratch.topY > supportSurfaceY) {
-              supportSurfaceY = this.slopeEvalScratch.topY;
-              slopeSupported = true;
-              groundNx = this.slopeEvalScratch.normalX;
-              groundNy = this.slopeEvalScratch.normalY;
-              groundNz = this.slopeEvalScratch.normalZ;
-            }
-            break;
-          }
-        }
-      }
-    }
-    if (activeSlope && activeSlope.hasSideRails && pos.y < supportSurfaceY + 0.85) {
-      const relX = pos.x - activeSlope.centerX;
-      const relZ = pos.z - activeSlope.centerZ;
-      const u = relX * activeSlope.dirX + relZ * activeSlope.dirZ;
-      const v = -relX * activeSlope.dirZ + relZ * activeSlope.dirX;
-      // Leave entry and exit ends open for seamless landing transitions
-      if (Math.abs(u) < activeSlope.halfLength - 0.16) {
-        const maxSafeV = Math.max(0.12, activeSlope.halfWidth - radius * 0.78 - 0.06);
-        if (Math.abs(v) > maxSafeV) {
-          const latNx = -activeSlope.dirZ;
-          const latNz = activeSlope.dirX;
-          const clampedV = Math.sign(v) * maxSafeV;
-          const corr = clampedV - v;
-          pos.x += latNx * corr;
-          pos.z += latNz * corr;
-          // Cancel outward velocity normal to rail
-          const pushSign = Math.sign(corr);
-          const rnx = latNx * pushSign;
-          const rnz = latNz * pushSign;
-          const vn = vel.x * rnx + vel.z * rnz;
-          if (vn < 0) {
-            vel.x -= vn * rnx;
-            vel.z -= vn * rnz;
-          }
-          res.hitWall = true;
-          res.lastBlockerId = `${activeSlope.id}_rail`;
-          res.wallNormalX = rnx;
-          res.wallNormalY = 0;
-          res.wallNormalZ = rnz;
-        }
-      }
-    }
-
-    // 3.5 Elevated horizontal slab support: require foot-base overlap (radius * 0.48) rather than
-    // outer shoulder scrape so capsules cantilevered off platform edges fall cleanly under gravity
-    let slabSupported = false;
-    const footSupportRadius = Math.max(0.14, radius * 0.48);
-    const boxStepTol = Math.max(0.28, Math.min(0.48, stepHeight));
-    const supportCandidates = spatialHash.queryAABB(
-      pos.x - footSupportRadius,
-      pos.z - footSupportRadius,
-      pos.x + footSupportRadius,
-      pos.z + footSupportRadius,
+    this.resolveSlopeSupport(
+      nearbySlopes,
+      pos,
+      maxSlopeDeg,
+      spatialHash,
       layerMask,
-      this.queryScratch
+      radius,
+      height,
+      stepHeight,
+      state
     );
-    for (let i = 0; i < supportCandidates.length; i++) {
-      const box = supportCandidates[i];
-      if (pos.y + boxStepTol >= box.maxY && box.maxY > supportSurfaceY) {
-        if (this.collisionSystem.testCircleBox2D(pos.x, pos.z, footSupportRadius, box, this.contact2D)) {
-          const clearance = this.collisionSystem.hasVerticalCapsuleClearance(
-            spatialHash,
-            pos.x,
-            box.maxY,
-            pos.z,
-            radius * 0.85,
-            height,
-            layerMask
-          );
-          if (clearance.clear) {
-            supportSurfaceY = box.maxY;
-            slopeSupported = false;
-            slabSupported = true;
-            activeSlope = null;
-            groundNx = 0;
-            groundNy = 1;
-            groundNz = 0;
-          }
-        }
-      }
-    }
-
-    // 3.75 Enforce maxSlopeDeg on steep natural terrain cliffs (when standing on bare terrain)
-    if (!slopeSupported && !slabSupported && terrainNormal.slopeDeg > maxSlopeDeg && pos.y <= supportSurfaceY + 0.15) {
-      const moveDx = pos.x - startX;
-      const moveDz = pos.z - startZ;
-      const horizNormalLen = Math.hypot(terrainNormal.nx, terrainNormal.nz);
-      if (horizNormalLen > 1e-4) {
-        const downX = terrainNormal.nx / horizNormalLen;
-        const downZ = terrainNormal.nz / horizNormalLen;
-        const moveDotDown = moveDx * downX + moveDz * downZ;
-        if (moveDotDown < 0) {
-          // Reject uphill movement component on too-steep terrain
-          pos.x -= moveDotDown * downX;
-          pos.z -= moveDotDown * downZ;
-          const velDotDown = vel.x * downX + vel.z * downZ;
-          if (velDotDown < 0) {
-            vel.x -= velDotDown * downX;
-            vel.z -= velDotDown * downZ;
-          }
-          supportSurfaceY = getTerrainHeightAt(pos.x, pos.z);
-          res.hitWall = true;
-          res.lastBlockerId = 'terrain_steep_slope';
-          res.wallNormalX = downX;
-          res.wallNormalY = terrainNormal.ny;
-          res.wallNormalZ = downZ;
-        }
-      }
-    }
-
-    this.applyGroundingSnap(
+    this.applySideRailPhase(
+      nearbySlopes,
+      startX,
+      startZ,
       pos,
       vel,
       res,
-      supportSurfaceY,
-      slopeSupported,
-      activeSlope,
-      groundNx,
-      groundNy,
-      groundNz
+      radius,
+      height,
+      stepHeight,
+      maxSlopeDeg,
+      state
     );
+    this.resolveSlabSupport(spatialHash, pos, radius, height, stepHeight, layerMask, state);
+    this.applySteepSlopeRejection(
+      pos,
+      vel,
+      res,
+      startX,
+      startZ,
+      maxSlopeDeg,
+      getTerrainHeightAt,
+      state
+    );
+
+    this.applyGroundingSnap(pos, vel, res, state);
 
     return res.grounded;
   }
@@ -681,24 +580,28 @@ export class CollisionResponseSystem {
 
   }
 
-  private applyGroundingSnap(pos: THREE.Vector3, vel: THREE.Vector3, res: CharacterMoveResult, supportSurfaceY: number, slopeSupported: boolean, activeSlope: OrientedSlopeRegion | null, groundNx: number, groundNy: number, groundNz: number): void {
+  private applyGroundingSnap(
+    pos: THREE.Vector3,
+    vel: THREE.Vector3,
+    res: CharacterMoveResult,
+    state: CapsuleSupportState
+  ): void {
     let snapStickTolerance = 0.08;
-    if (slopeSupported && activeSlope && vel.y <= 0 && vel.y > -7.5) {
+    if (state.slopeSupported && state.activeSlope && vel.y <= 0 && vel.y > -7.5) {
       const hSpeed = Math.hypot(vel.x, vel.z);
-      const tanSlope = Math.tan((Math.min(55, activeSlope.maxSlopeDeg) * Math.PI) / 180);
+      const tanSlope = Math.tan((Math.min(55, state.activeSlope.maxSlopeDeg) * Math.PI) / 180);
       snapStickTolerance = Math.max(0.32, Math.min(0.68, hSpeed * (1 / 60) * tanSlope + 0.28));
     }
 
-    if (pos.y <= supportSurfaceY + snapStickTolerance && vel.y <= 0) {
-      pos.y = supportSurfaceY;
+    if (pos.y <= state.surfaceY + snapStickTolerance && vel.y <= 0) {
+      pos.y = state.surfaceY;
       vel.y = 0;
       res.grounded = true;
-      res.groundNormalX = groundNx;
-      res.groundNormalY = groundNy;
-      res.groundNormalZ = groundNz;
-      res.activeSlopeId = activeSlope ? activeSlope.id : null;
+      res.groundNormalX = state.groundNx;
+      res.groundNormalY = state.groundNy;
+      res.groundNormalZ = state.groundNz;
+      res.activeSlopeId = state.activeSlope ? state.activeSlope.id : null;
     }
-
   }
 
   private applySlopeHorizontalBlockPass(
@@ -941,5 +844,204 @@ export class CollisionResponseSystem {
     }
 
     return anyCorrectionThisPass;
+  }
+
+  private resolveSlopeSupport(
+    nearbySlopes: readonly OrientedSlopeRegion[],
+    pos: THREE.Vector3,
+    maxSlopeDeg: number,
+    spatialHash: SpatialHash,
+    layerMask: number,
+    radius: number,
+    height: number,
+    stepHeight: number,
+    state: CapsuleSupportState
+  ): void {
+
+    for (let i = 0; i < nearbySlopes.length; i++) {
+      const s = nearbySlopes[i];
+      if (s.maxSlopeDeg > maxSlopeDeg) continue;
+      if (!evaluateOrientedSlopeAt(s, pos.x, pos.y, pos.z, radius, height, stepHeight, this.slopeEvalScratch)) {
+        continue;
+      }
+      if (this.slopeEvalScratch.supportsFeet && this.slopeEvalScratch.topY > state.surfaceY) {
+        const clearance = this.collisionSystem.hasVerticalCapsuleClearance(
+          spatialHash,
+          pos.x,
+          this.slopeEvalScratch.topY,
+          pos.z,
+          radius * 0.85,
+          height,
+          layerMask
+        );
+        if (clearance.clear) {
+          state.surfaceY = this.slopeEvalScratch.topY;
+          state.slopeSupported = true;
+          state.activeSlope = s;
+          state.groundNx = this.slopeEvalScratch.normalX;
+          state.groundNy = this.slopeEvalScratch.normalY;
+          state.groundNz = this.slopeEvalScratch.normalZ;
+        }
+      }
+    }
+
+  }
+
+  private applySideRailPhase(
+    nearbySlopes: readonly OrientedSlopeRegion[],
+    startX: number,
+    startZ: number,
+    pos: THREE.Vector3,
+    vel: THREE.Vector3,
+    res: CharacterMoveResult,
+    radius: number,
+    height: number,
+    stepHeight: number,
+    maxSlopeDeg: number,
+    state: CapsuleSupportState
+  ): void {
+    // 3.25 Slanted lateral side-rail containment on railed stairs/ramps so walking characters
+    // cannot clip or tunnel horizontally through side rails and hover off the side of a staircase
+    if (!state.activeSlope && nearbySlopes.length > 0) {
+      for (let i = 0; i < nearbySlopes.length; i++) {
+        const s = nearbySlopes[i];
+        if (!s.hasSideRails || s.maxSlopeDeg > maxSlopeDeg) continue;
+        if (evaluateOrientedSlopeAt(s, startX, pos.y, startZ, radius, height, stepHeight, this.slopeEvalScratch)) {
+          if (this.slopeEvalScratch.supportsFeet && Math.abs(this.slopeEvalScratch.u) < s.halfLength - 0.16) {
+            state.activeSlope = s;
+            if (this.slopeEvalScratch.topY > state.surfaceY) {
+              state.surfaceY = this.slopeEvalScratch.topY;
+              state.slopeSupported = true;
+              state.groundNx = this.slopeEvalScratch.normalX;
+              state.groundNy = this.slopeEvalScratch.normalY;
+              state.groundNz = this.slopeEvalScratch.normalZ;
+            }
+            break;
+          }
+        }
+      }
+    }
+    if (state.activeSlope && state.activeSlope.hasSideRails && pos.y < state.surfaceY + 0.85) {
+      const relX = pos.x - state.activeSlope.centerX;
+      const relZ = pos.z - state.activeSlope.centerZ;
+      const u = relX * state.activeSlope.dirX + relZ * state.activeSlope.dirZ;
+      const v = -relX * state.activeSlope.dirZ + relZ * state.activeSlope.dirX;
+      // Leave entry and exit ends open for seamless landing transitions
+      if (Math.abs(u) < state.activeSlope.halfLength - 0.16) {
+        const maxSafeV = Math.max(0.12, state.activeSlope.halfWidth - radius * 0.78 - 0.06);
+        if (Math.abs(v) > maxSafeV) {
+          const latNx = -state.activeSlope.dirZ;
+          const latNz = state.activeSlope.dirX;
+          const clampedV = Math.sign(v) * maxSafeV;
+          const corr = clampedV - v;
+          pos.x += latNx * corr;
+          pos.z += latNz * corr;
+          // Cancel outward velocity normal to rail
+          const pushSign = Math.sign(corr);
+          const rnx = latNx * pushSign;
+          const rnz = latNz * pushSign;
+          const vn = vel.x * rnx + vel.z * rnz;
+          if (vn < 0) {
+            vel.x -= vn * rnx;
+            vel.z -= vn * rnz;
+          }
+          res.hitWall = true;
+          res.lastBlockerId = `${state.activeSlope.id}_rail`;
+          res.wallNormalX = rnx;
+          res.wallNormalY = 0;
+          res.wallNormalZ = rnz;
+        }
+      }
+    }
+
+  }
+
+  private resolveSlabSupport(
+    spatialHash: SpatialHash,
+    pos: THREE.Vector3,
+    radius: number,
+    height: number,
+    stepHeight: number,
+    layerMask: number,
+    state: CapsuleSupportState
+  ): void {
+    // 3.5 Elevated horizontal slab support: require foot-base overlap (radius * 0.48) rather than
+    // outer shoulder scrape so capsules cantilevered off platform edges fall cleanly under gravity
+    const footSupportRadius = Math.max(0.14, radius * 0.48);
+    const boxStepTol = Math.max(0.28, Math.min(0.48, stepHeight));
+    const supportCandidates = spatialHash.queryAABB(
+      pos.x - footSupportRadius,
+      pos.z - footSupportRadius,
+      pos.x + footSupportRadius,
+      pos.z + footSupportRadius,
+      layerMask,
+      this.queryScratch
+    );
+    for (let i = 0; i < supportCandidates.length; i++) {
+      const box = supportCandidates[i];
+      if (pos.y + boxStepTol >= box.maxY && box.maxY > state.surfaceY) {
+        if (this.collisionSystem.testCircleBox2D(pos.x, pos.z, footSupportRadius, box, this.contact2D)) {
+          const clearance = this.collisionSystem.hasVerticalCapsuleClearance(
+            spatialHash,
+            pos.x,
+            box.maxY,
+            pos.z,
+            radius * 0.85,
+            height,
+            layerMask
+          );
+          if (clearance.clear) {
+            state.surfaceY = box.maxY;
+            state.slopeSupported = false;
+            state.slabSupported = true;
+            state.activeSlope = null;
+            state.groundNx = 0;
+            state.groundNy = 1;
+            state.groundNz = 0;
+          }
+        }
+      }
+    }
+
+  }
+
+  private applySteepSlopeRejection(
+    pos: THREE.Vector3,
+    vel: THREE.Vector3,
+    res: CharacterMoveResult,
+    startX: number,
+    startZ: number,
+    maxSlopeDeg: number,
+    getTerrainHeightAt: (x: number, z: number) => number,
+    state: CapsuleSupportState
+  ): void {
+    // 3.75 Enforce maxSlopeDeg on steep natural terrain cliffs (when standing on bare terrain)
+    if (!state.slopeSupported && !state.slabSupported && state.slopeDeg > maxSlopeDeg && pos.y <= state.surfaceY + 0.15) {
+      const moveDx = pos.x - startX;
+      const moveDz = pos.z - startZ;
+      const horizNormalLen = Math.hypot(state.groundNx, state.groundNz);
+      if (horizNormalLen > 1e-4) {
+        const downX = state.groundNx / horizNormalLen;
+        const downZ = state.groundNz / horizNormalLen;
+        const moveDotDown = moveDx * downX + moveDz * downZ;
+        if (moveDotDown < 0) {
+          // Reject uphill movement component on too-steep terrain
+          pos.x -= moveDotDown * downX;
+          pos.z -= moveDotDown * downZ;
+          const velDotDown = vel.x * downX + vel.z * downZ;
+          if (velDotDown < 0) {
+            vel.x -= velDotDown * downX;
+            vel.z -= velDotDown * downZ;
+          }
+          state.surfaceY = getTerrainHeightAt(pos.x, pos.z);
+          res.hitWall = true;
+          res.lastBlockerId = 'terrain_steep_slope';
+          res.wallNormalX = downX;
+          res.wallNormalY = state.groundNy;
+          res.wallNormalZ = downZ;
+        }
+      }
+    }
+
   }
 }
