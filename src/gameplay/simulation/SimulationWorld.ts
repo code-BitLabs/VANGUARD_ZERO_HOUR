@@ -335,6 +335,11 @@ export class SimulationWorld implements IResettable {
     dt: number = this.clock.fixedDt,
     input?: PlayerInputFrame | InputQueryPort
   ): PlayerInputFrame {
+    // Single dt contract at the simulation boundary. Subsystems clamp again as defence in depth,
+    // but they disagreed (0.1 / 0.05 / 1e-4), and a NaN delta would poison every system before the
+    // first clamp. Rejecting it here keeps one authoritative rule.
+    const safeDt = Number.isFinite(dt) ? Math.max(1e-4, Math.min(0.05, dt)) : this.clock.fixedDt;
+
     // 1. Advance Clock & Tick State
     this.clock.advanceTick();
     const tick = this.clock.tickIndex;
@@ -349,7 +354,7 @@ export class SimulationWorld implements IResettable {
         tick,
         input,
         this.player.touchAimFrictionScale,
-        dt
+        safeDt
       );
       this.inputAdapter.setFrame(frame);
     } else {
@@ -369,19 +374,19 @@ export class SimulationWorld implements IResettable {
     const weaponCfg = this.weapons.getActiveState().config;
 
     // 3. Pre-Step Buffers & Worker Inboxes
-    this.collisionWorld.beginFrame(dt);
+    this.collisionWorld.beginFrame(safeDt);
 
     // 4. Environmental Dynamics & Platforms
     if (this.cargoLifts.getLiftCount() > 0) {
       this._liftOccupantsScratch.length = 0;
       this.enemies.fillLiftOccupantProxies(this.player, this._liftOccupantsScratch);
-      this.cargoLifts.updateFixed(dt, this._liftOccupantsScratch);
+      this.cargoLifts.updateFixed(safeDt, this._liftOccupantsScratch);
     }
 
     // 5. Player Kinematics, Stance & Vitals
     const hadManualLookInput = this.inputAdapter.hasPendingLookDelta();
     this.player.update(
-      dt,
+      safeDt,
       this.inputAdapter,
       this.collisionWorld,
       this.weapons.isAds,
@@ -395,13 +400,13 @@ export class SimulationWorld implements IResettable {
         75,
         weaponCfg.adsFov,
         this.weapons.isAds,
-        dt
+        safeDt
       );
     }
 
     // 6. Vehicles & Roof Turrets
     this.vehicles.update(
-      dt,
+      safeDt,
       this.inputAdapter,
       this.player,
       this.camera,
@@ -420,7 +425,7 @@ export class SimulationWorld implements IResettable {
 
     const shotsBefore = this.weapons.shotsFired;
     this.weapons.update(
-      dt,
+      safeDt,
       this.inputAdapter,
       this.player,
       this.camera,
@@ -464,7 +469,7 @@ export class SimulationWorld implements IResettable {
     }
 
     this.projectiles.update(
-      dt,
+      safeDt,
       this.collisionWorld,
       this.combatDamage.handleExplosionEvent,
       this._proxScratch
@@ -472,7 +477,7 @@ export class SimulationWorld implements IResettable {
 
     // 8. AI & Air Combat Deterministic Strides
     this.enemies.update(
-      dt,
+      safeDt,
       this.player,
       this.collisionWorld,
       this.coverNodes,
@@ -483,7 +488,7 @@ export class SimulationWorld implements IResettable {
       0.05
     );
 
-    this.airCombat.update(dt, this.player, this.collisionWorld);
+    this.airCombat.update(safeDt, this.player, this.collisionWorld);
 
     if (this.friendlySquad.getOperators().length > 0) {
       this._squadForwardScratch.set(-Math.sin(this.player.yaw), 0, -Math.cos(this.player.yaw));
@@ -521,7 +526,7 @@ export class SimulationWorld implements IResettable {
         this._squadSeatViewsScratch[i] = seatViews[i];
       }
       const squadOut = this.friendlySquad.update({
-        dt,
+        dt: safeDt,
         playerPos: this.player.position,
         playerForward: this._squadForwardScratch,
         playerAlive: this.player.alive,
@@ -537,7 +542,7 @@ export class SimulationWorld implements IResettable {
 
     // 9. Explosives & Damage Resolution
     this.explosives.update(
-      dt,
+      safeDt,
       this.player,
       this.camera,
       this.collisionWorld,
@@ -551,14 +556,14 @@ export class SimulationWorld implements IResettable {
     );
 
     this.healthPickups.update(
-      dt,
+      safeDt,
       this.player,
       inVehicle,
       (msg) => this.cueBuffer.pushUiAlert(msg),
       (msg) => this.cueBuffer.pushUiSubtitle(msg)
     );
 
-    this.sustainment.update(dt, {
+    this.sustainment.update(safeDt, {
       player: this.player,
       weapons: this.weapons,
       playerVehicle: this.vehicles.getPlayerVehicle(),
@@ -581,7 +586,7 @@ export class SimulationWorld implements IResettable {
         }) !== null;
 
       const encounterOut = this.encounterDirector.update({
-        dt,
+        dt: safeDt,
         elapsedSec: this.missionDirector.elapsedSec,
         missionId: this.activeMissionConfig.id,
         activeStageIndex: this.missionDirector.getActiveStageIndex(),
@@ -624,7 +629,7 @@ export class SimulationWorld implements IResettable {
         const activeWepSolo = this.weapons.getActiveState();
         const maxReserveRef = Math.max(1, activeWepSolo.magSize * 4);
         const soloTick = this.soloDirector.update({
-          dt,
+          dt: safeDt,
           elapsedSec: this.missionDirector.elapsedSec,
           playerHealthRatio: this.player.health / Math.max(1, this.player.maxHealth),
           playerArmorRatio: this.player.armor / Math.max(1, this.player.maxArmor),
@@ -641,10 +646,10 @@ export class SimulationWorld implements IResettable {
 
       this.coordinator.setEncounterClimaxActive(isFinalObjective || hasBossActive);
       this.coordinator.tick(this.telemetry.getElapsedSec());
-      this.telemetry.tickExposure(dt, anyEnemyHasLos);
+      this.telemetry.tickExposure(safeDt, anyEnemyHasLos);
 
       if (this.player.alive) {
-        const missionTick = this.missionDirector.update(dt, this.player.health, this.player.armor);
+        const missionTick = this.missionDirector.update(safeDt, this.player.health, this.player.armor);
         if (this.missionDirector.subtitleText) {
           this.cueBuffer.pushUiSubtitle(this.missionDirector.subtitleText, 3.0);
         }
