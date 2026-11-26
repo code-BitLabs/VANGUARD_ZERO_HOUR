@@ -154,7 +154,11 @@ export class NavigationSolver {
   }
 
   applyCellUpdates(updates: Uint16Array, surfaceId = 0): number {
-    return this.registry.applyCellUpdates(updates, surfaceId);
+    const applied = this.registry.applyCellUpdates(updates, surfaceId);
+    // Destroyed or restored barriers change intra-surface portal distances. Without this the portal
+    // graph keeps pre-destruction distances and 3D routing silently uses the old topology.
+    if (applied > 0) this.portal.invalidateSurfaceDistances(surfaceId);
+    return applied;
   }
 
   updatePortalState(
