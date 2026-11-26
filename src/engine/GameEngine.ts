@@ -42,7 +42,6 @@ import { PlayerController } from '@/src/gameplay/player/PlayerController';
 import { ProjectileManager } from '@/src/gameplay/combat/ProjectileManager';
 import { SustainmentEconomyManager } from '@/src/gameplay/interactables/SustainmentEconomyManager';
 import type { SustainmentContext } from '@/src/gameplay/interactables/SustainmentTypes';
-import { VEHICLE_CAMERA_MODE_LABELS } from '@/src/gameplay/vehicles/VehicleCameraRig';
 import { VehicleManager } from '@/src/gameplay/vehicles/VehicleManager';
 import { GameEngineSustainmentService } from '@/src/engine/sustainment/GameEngineSustainmentService';
 import { GameContextualInteractionService } from '@/src/engine/interaction/GameContextualInteractionService';
@@ -73,7 +72,6 @@ import { PHYSICS_MASKS } from '@/src/physics/contracts/PhysicsLayers';
 import { CollisionWorld, RayHit } from '@/src/physics/CollisionWorld';
 import { DIFFICULTY_COMBAT_PROFILES } from '@/src/schemas/combat.schema';
 import { Difficulty } from '@/src/schemas/common.schema';
-import { EXPLOSIVE_BY_ID } from '@/src/schemas/explosive.schema';
 import { MissionConfig } from '@/src/schemas/mission.schema';
 import { WeaponId } from '@/src/schemas/weapon.schema';
 import type { MissionResultPayload } from '@/src/schemas/campaign.schema';
@@ -105,6 +103,7 @@ import { EnginePerfProbe } from '@/src/engine/telemetry/EnginePerfProbe';
 import { computeTouchAimFrictionScale } from '@/src/engine/input/touchAimFriction';
 import { ImpactPresentationService } from '@/src/engine/composition/ImpactPresentationService';
 import { PlayerDownedCoordinator } from '@/src/engine/lifecycle/PlayerDownedCoordinator';
+import { GameEngineActionRouter } from '@/src/engine/input/GameEngineActionRouter';
 import { PerformanceMonitor } from '@/src/engine/telemetry/PerformanceMonitor';
 import { PbrMaterialLibrary } from '@/src/core/resources/PbrMaterialLibrary';
 import { SpatialAcousticEngine } from '@/src/audio/SpatialAcousticEngine';
@@ -235,7 +234,6 @@ export class GameEngine implements GameCommandPort {
   private activeModifiers: ReplayModifierId[] = [];
   private activeModifierEffects: CombinedModifierEffects = computeCombinedModifierEffects([]);
   private lastExtractionAttemptLogged = false;
-  private c4KeyPriming = false;
 
   private readonly pbrLibrary = new PbrMaterialLibrary(this.resourceManager);
   private readonly spatialAcoustics = new SpatialAcousticEngine();
@@ -266,6 +264,7 @@ export class GameEngine implements GameCommandPort {
   private pausedByContextLoss = false;
   private lastPointerUnlockPauseMs = 0;
   private readonly downedCoordinator: PlayerDownedCoordinator;
+  private readonly actionRouter: GameEngineActionRouter;
   private readonly _audioDir = new THREE.Vector3();
   private readonly _aimAssistForward = new THREE.Vector3();
 
@@ -594,6 +593,36 @@ export class GameEngine implements GameCommandPort {
       this.workerBridge?.updatePortalState(u.portalId, u.enabled, u.dynamicWaitCostSec, u.activeOccupants);
     });
 
+    this.actionRouter = new GameEngineActionRouter({
+      input: this.input,
+      player: this.player,
+      vehicles: this.vehicles,
+      weapons: this.weapons,
+      explosives: this.explosives,
+      audio: this.audio,
+      camera: this.renderer.camera,
+      collisionWorld: this.collisionWorld,
+      isScreenPlaying: () => this.stores.ui.screen === 'playing',
+      getMissionDirector: () => this.missionDirector,
+      getActiveMission: () => this.activeMission,
+      getDeploymentMode: () => this.activeDeploymentMode,
+      getEntityScope: () => this.activeEntityScope ?? this.activeScope,
+      isDeveloperMode: () => isDeveloperModeActiveForSetting(this.stores.settings.developer.devModeEnabled),
+      isSandboxAuthorized: () =>
+        isDeveloperModeActiveForSetting(this.stores.settings.developer.devModeEnabled) &&
+        this.stores.settings.developer.sandboxOrdnanceAuthorized,
+      getRequisitionPoints: () => this.stores.progression.save.requisitionPoints,
+      spendRequisition: (cost) => this.stores.progression.spendRequisition(cost),
+      isDowned: () => this.downedCoordinator.isDowned,
+      triggerSoloRecovery: () => this.triggerSoloSelfRecovery(),
+      tryContextualInteract: () => this.tryContextualInteract(),
+      showAlert: (message, durationSec) => this.missionDirector?.showAlert(message, durationSec),
+      issueSquadCommand: (order, source) => {
+        this.issueSquadCommand(order, source);
+      },
+      getHitscanTargets: () => this.combatDamage.collectFrameTargets().hitscanTargets,
+      onWeaponDestructibleHit: this.combatDamage.onWeaponApplyDestructionDamage,
+    });
     this.downedCoordinator = new PlayerDownedCoordinator({
       player: this.player,
       camera: this.renderer.camera,
@@ -1127,7 +1156,7 @@ export class GameEngine implements GameCommandPort {
     this.monitor.reset();
     this.rulesEngine.reset();
     this.explosives.reset();
-    this.c4KeyPriming = false;
+    this.actionRouter.reset();
     this.coordinator.reset();
     this.coordinator.setDifficulty(difficulty);
     this.coordinator.setSoloConstraints(this.soloDirector.getEngagementConstraints());
@@ -1376,26 +1405,19 @@ export class GameEngine implements GameCommandPort {
   }
 
   public selectWeapon(weaponId: WeaponId): void {
-    this.weapons.selectWeapon(weaponId);
+    this.actionRouter.selectWeapon(weaponId);
   }
 
   public requestReload(): void {
-    this.weapons.requestReload();
+    this.actionRouter.requestReload();
   }
 
   public setAds(active: boolean): void {
-    this.weapons.isAds = active;
+    this.actionRouter.setAds(active);
   }
 
   public fireOnce(): void {
-    const { hitscanTargets } = this.combatDamage.collectFrameTargets();
-    this.weapons.fireOnce(
-      this.player,
-      this.renderer.camera,
-      this.collisionWorld,
-      hitscanTargets,
-      this.combatDamage.onWeaponApplyDestructionDamage
-    );
+    this.actionRouter.fireOnce();
   }
 
   public commandSquadFollow(): void {
@@ -1672,158 +1694,7 @@ export class GameEngine implements GameCommandPort {
   }
 
   private onSampleInput = (): void => {
-    if (this.stores.ui.screen !== 'playing' || !this.activeMission || !this.missionDirector) return;
-
-    // [E] Context-sensitive interact: Supply crate, plant charge on objective cache, or enter/exit vehicle
-    if (this.input.wasActionPressed('interact')) {
-      const handledInteract = this.tryContextualInteract();
-      if (!handledInteract) {
-        this.vehicles.togglePlayerVehicle(this.player, this.collisionWorld);
-        this.input.clearVirtualVehicleInputs();
-      }
-    }
-
-    const inVehicle = this.vehicles.getPlayerVehicle() !== null;
-    if (inVehicle && this.input.wasActionPressed('vehicleCamera')) {
-      const nextCam = this.vehicles.cycleCameraMode();
-      this.audio.play2D('ui_click', 3, 0.35);
-      this.missionDirector.showAlert(`CAMERA: ${VEHICLE_CAMERA_MODE_LABELS[nextCam]}`, 1.4);
-    }
-    const settings = this.stores.settings;
-    const devActive = isDeveloperModeActiveForSetting(settings.developer.devModeEnabled);
-    const sandboxAuthorized = devActive && settings.developer.sandboxOrdnanceAuthorized;
-    const req = this.stores.progression.save.requisitionPoints;
-
-    // [C] Hold to aim/prime C4 wireframe, release (or touch tap) to place/detonate; [Shift+C] / Touch Detonate detonates immediately
-    const c4Held = !inVehicle && this.input.isActionHeld('c4');
-    const shiftHeldForC4 = this.input.isKeyHeld('ShiftLeft') || this.input.isKeyHeld('ShiftRight');
-    const entityScope = this.activeEntityScope ?? this.activeScope;
-    if (!inVehicle && this.input.wasActionPressed('c4Detonate')) {
-      this.c4KeyPriming = false;
-      this.explosives.setC4Priming(false);
-      this.explosives.handleC4Action(
-        this.renderer.camera,
-        this.collisionWorld,
-        this.vehicles,
-        entityScope,
-        true,
-        (msg, dur) => this.missionDirector?.showAlert(msg, dur)
-      );
-    } else if (!inVehicle && shiftHeldForC4 && this.input.wasActionPressed('c4')) {
-      this.c4KeyPriming = false;
-      this.explosives.setC4Priming(false);
-      this.explosives.handleC4Action(
-        this.renderer.camera,
-        this.collisionWorld,
-        this.vehicles,
-        entityScope,
-        true,
-        (msg, dur) => this.missionDirector?.showAlert(msg, dur)
-      );
-    } else if (c4Held && !shiftHeldForC4) {
-      this.c4KeyPriming = true;
-      this.explosives.setC4Priming(true);
-    } else if (this.c4KeyPriming) {
-      this.c4KeyPriming = false;
-      this.explosives.setC4Priming(false);
-      if (!inVehicle) {
-        this.explosives.handleC4Action(
-          this.renderer.camera,
-          this.collisionWorld,
-          this.vehicles,
-          entityScope,
-          false,
-          (msg, dur) => this.missionDirector?.showAlert(msg, dur)
-        );
-      }
-    } else if (!inVehicle && this.input.wasActionPressed('c4')) {
-      // Touch tap fallback where 'c4' is pulsed via justPressed without a held key frame
-      this.explosives.handleC4Action(
-        this.renderer.camera,
-        this.collisionWorld,
-        this.vehicles,
-        entityScope,
-        false,
-        (msg, dur) => this.missionDirector?.showAlert(msg, dur)
-      );
-    }
-
-    // [V] Call Selected Conventional Bomb Strike / [Shift+V] Cycle Bomb Type
-    if (this.input.wasActionPressed('cycleBomb')) {
-      const nextId = this.explosives.cycleBombType();
-      const prof = EXPLOSIVE_BY_ID[nextId];
-      this.missionDirector.showAlert(
-        `ORDNANCE SELECTED: ${prof.shortName} (${prof.requisitionCost} REQ)`,
-        2.0
-      );
-    } else if (this.input.wasActionPressed('bombStrike')) {
-      const shiftHeld = this.input.isKeyHeld('ShiftLeft') || this.input.isKeyHeld('ShiftRight');
-      if (shiftHeld) {
-        const nextId = this.explosives.cycleBombType();
-        const prof = EXPLOSIVE_BY_ID[nextId];
-        this.missionDirector.showAlert(
-          `ORDNANCE SELECTED: ${prof.shortName} (${prof.requisitionCost} REQ)`,
-          2.0
-        );
-      } else {
-        this.explosives.callBombStrike(
-          this.renderer.camera,
-          this.collisionWorld,
-          (cost) => this.stores.progression.spendRequisition(cost),
-          sandboxAuthorized,
-          entityScope,
-          (msg, dur) => this.missionDirector?.showAlert(msg, dur)
-        );
-      }
-    }
-
-    // [N] Strategic Nuclear Weapon Request + [Enter] Confirm / [Backspace] Cancel
-    if (this.input.wasActionPressed('strategicNuke')) {
-      this.explosives.requestStrategicNuke(
-        this.renderer.camera,
-        this.collisionWorld,
-        req,
-        sandboxAuthorized,
-        (msg, dur) => this.missionDirector?.showAlert(msg, dur)
-      );
-    }
-    if (this.input.wasActionPressed('confirmNuke')) {
-      this.explosives.confirmStrategicNuke(
-        (cost) => this.stores.progression.spendRequisition(cost),
-        sandboxAuthorized,
-        entityScope,
-        (msg, dur) => this.missionDirector?.showAlert(msg, dur)
-      );
-    }
-    if (this.input.wasActionPressed('cancelNuke')) {
-      this.explosives.cancelStrategicNuke();
-    }
-
-    // Solo Operator Emergency Trauma Self-Recovery on [F] while downed
-    if (
-      this.activeDeploymentMode === 'solo' &&
-      this.downedCoordinator.isDowned &&
-      this.input.wasActionPressed('interact')
-    ) {
-      this.triggerSoloSelfRecovery();
-    }
-
-    // Stage 7 TRN-37: Desktop Squad Quick Keys [F1]-[F4] (Fireteam mode only)
-    // When Developer Mode is active, F3/F4 control Diagnostics & Combat Debug overlays so avoid dual-firing.
-    if (this.activeDeploymentMode === 'fireteam') {
-      const devActive = isDeveloperModeActiveForSetting(
-        this.stores.settings.developer.devModeEnabled
-      );
-      if (this.input.wasActionPressed('squadOrderFollow')) {
-        this.issueSquadCommand('REGROUP', 'desktop_quick_key');
-      } else if (this.input.wasActionPressed('squadOrderHold')) {
-        this.issueSquadCommand('MOVE', 'desktop_quick_key');
-      } else if (!devActive && this.input.wasActionPressed('squadOrderAssault')) {
-        this.issueSquadCommand('ATTACK_TARGET', 'desktop_quick_key');
-      } else if (!devActive && this.input.wasActionPressed('squadOrderRegroup')) {
-        this.issueSquadCommand('FLANK', 'desktop_quick_key');
-      }
-    }
+    this.actionRouter.routeSampleInput();
   };
 
   /**
