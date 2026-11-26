@@ -36,8 +36,9 @@ export default defineConfig({
     },
   },
   webServer: {
-    command: 'npm run preview -- --port 4173 --host 127.0.0.1',
+    command: 'bun run preview -- --port 4173 --host 127.0.0.1',
     url: 'http://127.0.0.1:4173',
+    // A stale dist/ silently tests old code locally. CI always builds fresh (see verify.yml).
     reuseExistingServer: !process.env.CI,
     timeout: 30_000,
   },
