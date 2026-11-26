@@ -44,7 +44,20 @@ import type { WorkerBridge } from '@/src/workers/WorkerBridge';
 import type { FriendlyFireRequest } from '@/src/gameplay/squad/SquadTypes';
 import type { DeploymentMode } from '@/src/schemas/campaign.schema';
 import type { Difficulty } from '@/src/schemas/common.schema';
-import type { SustainmentContext } from '../interactables/SustainmentTypes';
+import type { SustainmentContext, SustainmentVehicleTarget } from '../interactables/SustainmentTypes';
+import type { VehicleEntity } from '../vehicles/VehicleManager';
+
+/**
+ * Pose of the authoritative camera after a fixed tick.
+ *
+ * Structurally identical to `CameraPoseSnapshot` in `src/engine/frame/applyCameraPose`, declared here
+ * because gameplay must not import the engine layer; the renderer consumes this read-only.
+ */
+export interface SimulationCameraPose {
+  position: THREE.Vector3;
+  quaternion: THREE.Quaternion;
+  fov: number;
+}
 
 export interface SimulationWorldDeps {
   readonly scene?: THREE.Scene;
@@ -151,6 +164,18 @@ export class SimulationWorld implements IResettable {
   public readonly inputRouter = new InputActionRouter();
   public readonly inputAdapter = new InputFrameQueryAdapter();
   public baseFov = 75;
+
+  /** Authoritative pose produced by the fixed tick. The renderer consumes it read-only. */
+  public readonly cameraPose: SimulationCameraPose = {
+    position: new THREE.Vector3(),
+    quaternion: new THREE.Quaternion(),
+    fov: 75,
+  };
+  public readonly prevCameraPose: SimulationCameraPose = {
+    position: new THREE.Vector3(),
+    quaternion: new THREE.Quaternion(),
+    fov: 75,
+  };
   private workerBridge: WorkerBridge | null = null;
   private coverNodes: THREE.Vector3[] = [];
   private roadWaypoints: THREE.Vector3[] = [];
@@ -159,7 +184,6 @@ export class SimulationWorld implements IResettable {
 
   private readonly resettables: IResettable[] = [];
   private readonly _liftOccupantsScratch: CargoLiftOccupantProxy[] = [];
-  private readonly _proxScratch: Array<{ position: THREE.Vector3; radius: number }> = [];
   private readonly _squadForwardScratch = new THREE.Vector3();
   private readonly _squadEnemyViewsScratch: SquadEnemyReadView[] = [];
   private readonly _seenGunshotSquadsScratch = new Set<string>();
@@ -371,6 +395,10 @@ export class SimulationWorld implements IResettable {
       difficulty: config.difficulty,
     };
     this.baseFov = config.baseFov;
+    // Adopt the deployment FOV immediately: the rig would otherwise ease from the previous mission's
+    // field of view over several hundred ms, which reads as a zoom sweep on every mission load.
+    this.camera.fov = config.baseFov;
+    this.camera.updateProjectionMatrix();
     this.coverNodes = config.coverNodes;
     this.roadWaypoints = config.roadWaypoints;
     if (config.workerBridge) this.setWorkerBridge(config.workerBridge);
@@ -421,6 +449,10 @@ export class SimulationWorld implements IResettable {
     this.updateEnvironment(safeDt);
 
     // 5. Player Kinematics, Stance & Vitals
+    this.prevCameraPose.position.copy(this.cameraPose.position);
+    this.prevCameraPose.quaternion.copy(this.cameraPose.quaternion);
+    this.prevCameraPose.fov = this.cameraPose.fov;
+
     const hadManualLookInput = this.updatePlayerAndCamera(safeDt, inVehicle, weaponCfg);
 
     // 6. Vehicles & Roof Turrets
@@ -433,9 +465,15 @@ export class SimulationWorld implements IResettable {
       this.roadWaypoints,
       this.combatDamage.onTurretShotCheck,
       this.combatDamage.onVehicleConvoyDestroyed,
-      75,
+      this.baseFov,
       hadManualLookInput
     );
+
+    // The pose is authoritative only after BOTH camera writers have run: player rig when on foot,
+    // vehicle rig when mounted. Capturing earlier is what left the vehicle view frozen.
+    this.cameraPose.position.copy(this.camera.position);
+    this.cameraPose.quaternion.copy(this.camera.quaternion);
+    this.cameraPose.fov = this.camera.fov;
 
     // 7. Weapons, Projectiles & Ballistics
     this.updateWeaponsAndProjectiles(safeDt, inVehicle);
@@ -520,7 +558,7 @@ export class SimulationWorld implements IResettable {
     if (!inVehicle) {
       this.player.syncCamera(
         this.camera,
-        75,
+        this.baseFov,
         weaponCfg.adsFov,
         this.weapons.isAds,
         safeDt
@@ -534,8 +572,9 @@ export class SimulationWorld implements IResettable {
   private updateWeaponsAndProjectiles(safeDt: number, inVehicle: boolean): void {
     // 7. Weapons, Projectiles & Ballistics
     const { hitscanTargets, lockCandidates } = this.combatDamage.collectFrameTargets();
-    this._proxScratch.length = 0;
-    this.combatDamage.collectProximityPositions();
+    // The resolver owns and fills this array. Clearing our own copy and passing it is what silently
+    // disabled every proximity fuse: rockets and guided missiles saw zero candidate entities.
+    const proximityEntities = this.combatDamage.collectProximityPositions();
 
     const shotsBefore = this.weapons.shotsFired;
     this.weapons.update(
@@ -586,7 +625,7 @@ export class SimulationWorld implements IResettable {
       safeDt,
       this.collisionWorld,
       this.combatDamage.handleExplosionEvent,
-      this._proxScratch
+      proximityEntities
     );
   }
 
@@ -681,11 +720,52 @@ export class SimulationWorld implements IResettable {
       (msg) => this.cueBuffer.pushUiSubtitle(msg)
     );
 
-    this.sustainment.update(safeDt, {
+    // A partial context used to crash on channel completion (ctx.explosives) and silently forced every
+    // difficulty to 'normal'. Both failures are now impossible: either the provider builds it or this
+    // local builder produces every required field.
+    const sustainmentCtx = this.sustainmentContextProvider
+      ? this.sustainmentContextProvider()
+      : this.buildLocalSustainmentContext();
+    this.sustainment.update(safeDt, sustainmentCtx);
+  }
+
+  /**
+   * Complete, valid context for headless tests and any path that has not configured a provider.
+   * Production supplies `GameEngineSustainmentService.buildSustainmentContext` through
+   * `configureMission`, so this fallback never runs in the game.
+   */
+  private buildLocalSustainmentContext(): SustainmentContext {
+    const toTarget = (v: VehicleEntity | null): SustainmentVehicleTarget | null => {
+      if (!v) return null;
+      return {
+        id: v.id,
+        alive: v.alive,
+        hostile: v.hostile,
+        displayName: v.displayName,
+        health: v.health,
+        maxHealth: v.maxHealth,
+        speed: v.speed,
+        position: v.position,
+        turretAmmo: v.turretAmmo,
+        maxTurretAmmo: v.maxTurretAmmo,
+        lastDamagedAtSec: v.lastDamagedAtSec,
+        repairAndRearm: (hullFraction, turretAmmoFraction) =>
+          this.vehicles.repairAndRearmVehicle(v, hullFraction, turretAmmoFraction),
+      };
+    };
+
+    const playerVehicle = this.vehicles.getPlayerVehicle();
+    return {
       player: this.player,
       weapons: this.weapons,
-      playerVehicle: this.vehicles.getPlayerVehicle(),
-    } as any);
+      explosives: this.explosives,
+      playerVehicle: toTarget(playerVehicle),
+      nearbyFriendlyVehicle: playerVehicle
+        ? null
+        : toTarget(this.vehicles.getNearestFriendlyVehicle(this.player.position, 7.5)),
+      difficulty: this.config.difficulty ?? 'normal',
+      nowSec: this.clock.elapsedSec,
+    };
   }
 
   /** Mission and encounter progression, solo director, coordination and exposure telemetry. */

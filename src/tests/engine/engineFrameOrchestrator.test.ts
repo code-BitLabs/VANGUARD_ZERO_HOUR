@@ -67,6 +67,8 @@ function makeOrchestrator(overrides: Record<string, unknown> = {}) {
       clock: { elapsedSec: 0 },
       cargoLifts: {},
       collisionWorld: { broadphase: {} },
+      cameraPose: { position: new THREE.Vector3(), quaternion: new THREE.Quaternion(), fov: 75 },
+      prevCameraPose: { position: new THREE.Vector3(), quaternion: new THREE.Quaternion(), fov: 75 },
     },
     world: { cueBuffer, stepFixedTick: vi.fn(), activeMissionConfig: null, missionDirector: null },
     renderer: {
@@ -182,6 +184,31 @@ describe('EngineFrameOrchestrator', () => {
     orchestrator.reset();
     orchestrator.fixedStep(1 / 60);
     expect(f.recordExtractionAttempt).toHaveBeenCalledTimes(2);
+  });
+
+  it('writes the simulation pose into the render camera and never double-syncs the player rig', () => {
+    const { orchestrator, deps } = makeOrchestrator();
+    deps.getScreen = () => 'playing';
+    deps.getActiveMission = () => ({ id: 1 });
+    (deps.renderer as { camera: THREE.PerspectiveCamera }).camera.position.set(0, 1.6, 0);
+
+    const systems = deps.systems as {
+      prevCameraPose: { position: THREE.Vector3 };
+      cameraPose: { position: THREE.Vector3; fov: number };
+      player: { syncCamera: ReturnType<typeof vi.fn> };
+    };
+    systems.prevCameraPose.position.set(0, 1.6, 0);
+    systems.cameraPose.position.set(12, 3, -8);
+    systems.cameraPose.fov = 90;
+
+    orchestrator.render(1 / 60, 1);
+
+    expect((deps.renderer as { camera: THREE.PerspectiveCamera }).camera.position.x).toBeCloseTo(
+      12,
+      3
+    );
+    expect((deps.renderer as { camera: THREE.PerspectiveCamera }).camera.fov).toBeCloseTo(90, 3);
+    expect(systems.player.syncCamera).not.toHaveBeenCalled();
   });
 
   it('skips rendering when the context is lost or the screen is not playing', () => {

@@ -29,4 +29,6 @@ export type SimulationSystems = Pick<
   | 'clock'
   | 'rng'
   | 'collisionWorld'
+  | 'cameraPose'
+  | 'prevCameraPose'
 >;
