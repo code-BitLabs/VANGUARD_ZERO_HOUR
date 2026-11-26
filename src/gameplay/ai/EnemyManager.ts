@@ -813,6 +813,7 @@ export class EnemyManager implements IResettable {
   clear(): void {
     this.navPaths.reset();
     this.squadSync.reset();
+    this.alerting.reset();
     for (let i = 0; i < this.enemies.length; i++) {
       this.cargoLiftManager?.cancelRequestsForEntity(this.enemies[i].id);
     }
