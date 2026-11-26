@@ -89,4 +89,27 @@ describe('PlayerDownedCoordinator', () => {
     expect(coordinator.isDowned).toBe(false);
     expect(coordinator.timerSec).toBe(0);
   });
+
+  it('dispatches defeat exactly once even if step runs again after the window expires', () => {
+    const fakes = makeDeps();
+    const coordinator = new PlayerDownedCoordinator(fakes.deps as never);
+
+    coordinator.step(0.1);
+    expect(coordinator.step(2.4)).toBe('defeated');
+    expect(coordinator.step(0.1)).toBe('defeated');
+    expect(fakes.onDefeated).toHaveBeenCalledTimes(1);
+  });
+
+  it('re-arms defeat dispatch for a new downed window', () => {
+    const fakes = makeDeps();
+    const coordinator = new PlayerDownedCoordinator(fakes.deps as never);
+
+    coordinator.step(0.1);
+    coordinator.step(2.4);
+    coordinator.reset();
+
+    coordinator.step(0.1);
+    coordinator.step(2.4);
+    expect(fakes.onDefeated).toHaveBeenCalledTimes(2);
+  });
 });

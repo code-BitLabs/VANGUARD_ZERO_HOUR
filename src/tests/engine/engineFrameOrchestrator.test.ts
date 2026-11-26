@@ -28,6 +28,7 @@ function makeOrchestrator(overrides: Record<string, unknown> = {}) {
     showSubtitle: vi.fn(),
     onExtractionReached: vi.fn(),
     isMissionEnded: vi.fn(() => false),
+    getOutcome: vi.fn(() => null as { finished: true; victory: boolean } | null),
     subtitleText: null,
     alertText: null,
   };
@@ -141,7 +142,13 @@ function makeOrchestrator(overrides: Record<string, unknown> = {}) {
   };
 
   const orchestrator = new EngineFrameOrchestrator(deps as never);
-  return { orchestrator, f: f as Record<string, ReturnType<typeof vi.fn>>, deps, cueBuffer };
+  return {
+    orchestrator,
+    f: f as Record<string, ReturnType<typeof vi.fn>>,
+    deps,
+    cueBuffer,
+    missionDirector,
+  };
 }
 
 describe('EngineFrameOrchestrator', () => {
@@ -269,5 +276,39 @@ describe('EngineFrameOrchestrator', () => {
     expect(snapshot.deploymentMode).toBe('solo');
     expect(snapshot.squadSummary).toBeUndefined();
     expect(snapshot.squadOrderTarget).toBeNull();
+  });
+
+  it('completes once with the latched victory outcome', () => {
+    const { orchestrator, f, missionDirector } = makeOrchestrator();
+    missionDirector.isMissionEnded.mockReturnValue(true);
+    missionDirector.getOutcome.mockReturnValue({ finished: true, victory: true });
+
+    orchestrator.fixedStep(1 / 60);
+    orchestrator.fixedStep(1 / 60);
+
+    expect(f.completeMission).toHaveBeenCalledTimes(1);
+    expect(f.completeMission).toHaveBeenCalledWith(true);
+  });
+
+  it('completes with defeat when defeat was latched', () => {
+    const { orchestrator, f, missionDirector } = makeOrchestrator();
+    missionDirector.isMissionEnded.mockReturnValue(true);
+    missionDirector.getOutcome.mockReturnValue({ finished: true, victory: false });
+
+    orchestrator.fixedStep(1 / 60);
+
+    expect(f.completeMission).toHaveBeenCalledWith(false);
+  });
+
+  it('allows a new mission to complete after reset', () => {
+    const { orchestrator, f, missionDirector } = makeOrchestrator();
+    missionDirector.isMissionEnded.mockReturnValue(true);
+    missionDirector.getOutcome.mockReturnValue({ finished: true, victory: true });
+
+    orchestrator.fixedStep(1 / 60);
+    orchestrator.reset();
+    orchestrator.fixedStep(1 / 60);
+
+    expect(f.completeMission).toHaveBeenCalledTimes(2);
   });
 });

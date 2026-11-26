@@ -52,6 +52,8 @@ const SOLO_TRAUMA_WINDOW_SEC = 4.8;
 export class PlayerDownedCoordinator {
   private active = false;
   private timer = 0;
+  /** A downed window owns exactly one defeat dispatch, however many steps follow it. */
+  private defeatDispatched = false;
 
   constructor(private readonly deps: PlayerDownedCoordinatorDeps) {}
 
@@ -117,7 +119,10 @@ export class PlayerDownedCoordinator {
 
     if (this.timer <= 0) {
       this.deps.hudPublisher.publishDownedState(null, 0, true);
-      this.deps.onDefeated();
+      if (!this.defeatDispatched) {
+        this.defeatDispatched = true;
+        this.deps.onDefeated();
+      }
       return 'defeated';
     }
     return 'downed';
@@ -126,10 +131,14 @@ export class PlayerDownedCoordinator {
   reset(): void {
     this.active = false;
     this.timer = 0;
+    this.defeatDispatched = false;
   }
 
   forceState(active: boolean, timerSec = 0): void {
     this.active = active;
     this.timer = timerSec;
+    if (!active || timerSec > 0) {
+      this.defeatDispatched = false;
+    }
   }
 }

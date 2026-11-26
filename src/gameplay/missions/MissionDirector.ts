@@ -62,6 +62,12 @@ interface InternalObjectiveState {
   unauthorizedDestructionCount: number;
 }
 
+/** Terminal result of a mission. Latched once and never recomputed. */
+export interface MissionOutcome {
+  readonly finished: true;
+  readonly victory: boolean;
+}
+
 export class MissionDirector {
   private readonly summaryCalculator = new MissionSummaryCalculator();
   private objectives: InternalObjectiveState[] = [];
@@ -85,7 +91,7 @@ export class MissionDirector {
   private checkpointHealth = 125;
   private checkpointArmor = 125;
   private checkpointSequence = 0;
-  private missionEnded = false;
+  private missionOutcome: MissionOutcome | null = null;
 
   constructor(
     private readonly config: MissionConfig,
@@ -154,7 +160,7 @@ export class MissionDirector {
     this.checkpointHealth = prof.playerMaxHealth;
     this.checkpointArmor = prof.playerMaxArmor;
     this.checkpointSequence = 0;
-    this.missionEnded = false;
+    this.missionOutcome = null;
 
     const stageTitle = this.getActiveStageTitle();
     this.showAlert(`${this.config.codeName}: ${this.config.title.toUpperCase()}`, 4.2);
@@ -210,7 +216,7 @@ export class MissionDirector {
     );
     this.checkpointHealth = clampedVitals.health;
     this.checkpointArmor = clampedVitals.armor;
-    this.missionEnded = false;
+    this.missionOutcome = null;
 
     const activeIdx = this.getActiveObjectiveIndex();
     const activeObj = this.objectives[activeIdx];
@@ -716,26 +722,34 @@ export class MissionDirector {
       this.checkpointArmor = Math.max(50, playerArmor);
     }
 
-    if (this.missionEnded) return { finished: true, victory: playerHealth > 0 };
+    if (this.missionOutcome) return this.missionOutcome;
 
-    if (playerHealth <= 0) {
-      this.missionEnded = true;
-      return { finished: true, victory: false };
-    }
+    // Player death is owned by the downed coordinator. While the bleed-out window is open the
+    // mission is neither won nor lost, so a revive can still change the result.
+    if (playerHealth <= 0) return { finished: false, victory: false };
 
-    const allDone = this.objectives
-      .filter((o) => !o.isOptional)
-      .every((o) => o.completed);
+    const allDone = this.objectives.every((o) => o.isOptional || o.completed);
     if (allDone) {
-      this.missionEnded = true;
-      return { finished: true, victory: true };
+      this.missionOutcome = { finished: true, victory: true };
+      this.showAlert('MISSION COMPLETE', 5.0);
+      return this.missionOutcome;
     }
 
     return { finished: false, victory: false };
   }
 
   isMissionEnded(): boolean {
-    return this.missionEnded;
+    return this.getOutcome() !== null;
+  }
+
+  /** Latches defeat. The first terminal outcome wins; later calls are ignored. */
+  public recordDefeat(): void {
+    if (this.missionOutcome) return;
+    this.missionOutcome = { finished: true, victory: false };
+  }
+
+  public getOutcome(): MissionOutcome | null {
+    return this.missionOutcome;
   }
 
   getCheckpointStats(): { health: number; armor: number } {

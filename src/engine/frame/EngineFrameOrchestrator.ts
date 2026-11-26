@@ -120,6 +120,8 @@ export class EngineFrameOrchestrator {
   private lastExtractionAttemptLogged = false;
   private lastDuckedSubtitle: string | null = null;
   private lastDuckedAlert: string | null = null;
+  /** One completion per mission; cleared when a new mission is deployed. */
+  private missionCompletionDispatched = false;
   private readonly audioDir = new THREE.Vector3();
 
   constructor(private readonly deps: FrameOrchestratorDeps) {}
@@ -129,6 +131,7 @@ export class EngineFrameOrchestrator {
     this.lastExtractionAttemptLogged = false;
     this.lastDuckedSubtitle = null;
     this.lastDuckedAlert = null;
+    this.missionCompletionDispatched = false;
   }
 
   sampleInput = (): void => {
@@ -211,9 +214,14 @@ export class EngineFrameOrchestrator {
     if (downed === 'defeated') return;
     if (downed === 'alive') {
       this.duckDialogueAudio(missionDirector);
-      if (missionDirector.isMissionEnded()) {
-        deps.completeMission(true);
-        return;
+      // The director owns the verdict: `isMissionEnded` is the terminal gate, `getOutcome` the result.
+      if (missionDirector.isMissionEnded() && !this.missionCompletionDispatched) {
+        const outcome = missionDirector.getOutcome();
+        if (outcome) {
+          this.missionCompletionDispatched = true;
+          deps.completeMission(outcome.victory);
+          return;
+        }
       }
     }
 

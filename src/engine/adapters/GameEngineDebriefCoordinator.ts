@@ -50,12 +50,22 @@ export interface DebriefCoordinatorDeps {
 }
 
 export class GameEngineDebriefCoordinator {
+  /** The debrief is a terminal side effect: one per mission, however many callers race to end it. */
+  private completionDispatched = false;
+
   constructor(private readonly deps: DebriefCoordinatorDeps) {}
+
+  /** Re-arms completion for the next mission. Called from the mission-load path. */
+  public resetCompletionState(): void {
+    this.completionDispatched = false;
+  }
 
   public completeMission(victory: boolean): void {
     const activeMission = this.deps.getActiveMission();
     const missionDirector = this.deps.getMissionDirector();
     if (!activeMission || !missionDirector) return;
+    if (this.completionDispatched) return;
+    this.completionDispatched = true;
 
     this.deps.setDownedActive(false);
     this.deps.setDownedTimerSec(0);
