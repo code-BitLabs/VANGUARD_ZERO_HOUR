@@ -49,7 +49,6 @@ import {
   MissionConsequenceModifiers,
   resolveMissionConsequences,
 } from '@/src/campaign/CampaignEventLedger';
-import { hardwareReadinessHarness } from '@/src/gameplay/diagnostics/HardwareReadinessHarness';
 import { DeploymentMode } from '@/src/schemas/campaign.schema';
 import {
   FriendlySquadManager,
@@ -59,7 +58,6 @@ import {
   SquadCommandSource,
   SquadOrderType,
 } from '@/src/gameplay/squad/SquadIntentRouter';
-import { SQUAD_ARCHETYPE_FLYWEIGHTS } from '@/src/data/squadRoster';
 import {
   DialogueTriggerInput,
   SquadDialogueDirector,
@@ -106,6 +104,7 @@ import { createMissionRuntimeStack } from '@/src/engine/composition/createMissio
 import { createCombatWiringStack } from '@/src/engine/composition/createCombatWiringStack';
 import { createInputRoutingStack } from '@/src/engine/composition/createInputRoutingStack';
 import { createFrameStack } from '@/src/engine/composition/createFrameStack';
+import { EngineFrameOrchestrator } from '@/src/engine/frame/EngineFrameOrchestrator';
 import type { PointerLockPausePolicy } from '@/src/engine/input/PointerLockPausePolicy';
 import { ContextLossCoordinator } from '@/src/engine/composition/ContextLossCoordinator';
 import { PlayerDownedCoordinator } from '@/src/engine/lifecycle/PlayerDownedCoordinator';
@@ -186,12 +185,9 @@ export class GameEngine implements GameCommandPort {
     reducedMotion: false,
     screenShakeReduction: false,
   };
-  private lastDuckedSubtitle: string | null = null;
-  private lastDuckedAlert: string | null = null;
   private weaponKillsMap: Record<string, number> = {};
   private activeModifiers: ReplayModifierId[] = [];
   private activeModifierEffects: CombinedModifierEffects = computeCombinedModifierEffects([]);
-  private lastExtractionAttemptLogged = false;
 
   private readonly pbrLibrary: PbrMaterialLibrary;
   private readonly spatialAcoustics: SpatialAcousticEngine;
@@ -246,7 +242,7 @@ export class GameEngine implements GameCommandPort {
   private readonly pointerLockPolicy: PointerLockPausePolicy;
   private readonly downedCoordinator: PlayerDownedCoordinator;
   private readonly actionRouter: GameEngineActionRouter;
-  private readonly _audioDir = new THREE.Vector3();
+  private readonly frameOrchestrator: EngineFrameOrchestrator;
   private readonly _aimAssistForward = new THREE.Vector3();
 
 
@@ -444,6 +440,52 @@ export class GameEngine implements GameCommandPort {
     });
     this.actionRouter = inputRouting.actionRouter;
     this.downedCoordinator = inputRouting.downedCoordinator;
+    this.frameOrchestrator = new EngineFrameOrchestrator({
+      systems: this.world,
+      world: this.world,
+      renderer: this.renderer,
+      resources: this.resourceManager,
+      audio: this.audio,
+      input: this.input,
+      vfx: this.vfx,
+      battlefieldVfx: this.battlefieldVfx,
+      surfaceDecals: this.surfaceDecals,
+      chunkManager: this.chunkManager,
+      governor: this.governor,
+      monitor: this.monitor,
+      hudPublisher: this.hudPublisher,
+      getTelemetryPublisher: () => this.telemetryPublisher,
+      perfProbe: this.perfProbe,
+      worldScenePresenter: this.worldScenePresenter,
+      audioPresenter: this.audioPresenter,
+      downedCoordinator: this.downedCoordinator,
+      playtestTracker: this.playtestTracker,
+      squadDialogue: this.squadDialogue,
+      encounterDirector: this.encounterDirector,
+      soloDirector: this.soloDirector,
+      debugRenderer: this.debugRenderer,
+      getGraphicsCoordinator: () => this.graphicsCoordinator,
+      getScreen: () => this.stores.ui.screen,
+      getSettings: () => this.stores.settings,
+      getMissionDirector: () => this.missionDirector,
+      getActiveMission: () => this.activeMission,
+      getActiveModifiers: () => this.activeModifiers,
+      getDeploymentMode: () => this.activeDeploymentMode,
+      getLights: () => this.lights,
+      getWorldData: () => this.worldData,
+      getMissionEnhancement: () => this.missionEnhancement,
+      sampleInput: () => this.actionRouter.routeSampleInput(),
+      getActiveScope: () => this.activeEntityScope ?? this.activeScope,
+      getWorkerBridge: () => this.workerBridge,
+      pushKillFeed: (entry) => this.stores.session.pushKillFeed(entry),
+      buildSustainmentContext: () => this.buildSustainmentContext(),
+      isPlayerNearSupplySwapStation: () => this.isPlayerNearSupplySwapStation(),
+      getMotionScaleSettings: () => this.getMotionScaleSettings(),
+      getLatestSquadHudSummary: () => this.latestSquadHudSummary,
+      getTouchAimFrictionScale: () => this.computeTouchAimFrictionScale(),
+      completeMission: (victory) => this.completeMission(victory),
+    });
+
     const frame = createFrameStack({
       callbacks: {
         sampleInput: this.onSampleInput,
@@ -890,7 +932,7 @@ export class GameEngine implements GameCommandPort {
     } else {
       this.weaponKillsMap = { ...(restoredCheckpoint.weaponKillsAtCheckpoint ?? {}) };
     }
-    this.lastExtractionAttemptLogged = false;
+    this.frameOrchestrator.reset();
 
     this.activeModifiers = [...(this.stores.progression.save.activeModifiers ?? [])];
     this.activeModifierEffects = computeCombinedModifierEffects(this.activeModifiers);
@@ -910,8 +952,6 @@ export class GameEngine implements GameCommandPort {
     this.player.setIncomingDamageScale(this.activeModifierEffects.enemyDamageMultiplier);
     this.weapons.setDamageModifiers(this.activeModifierEffects.headshotDamageMultiplier, 1.0);
     this.downedCoordinator.reset();
-    this.lastDuckedSubtitle = null;
-    this.lastDuckedAlert = null;
     this.hudPublisher.publishDownedState(null, 0, true);
 
     const incompleteObjectives = mission.objectives.filter((o) => !completedSet.has(o.id));
@@ -1436,7 +1476,7 @@ export class GameEngine implements GameCommandPort {
   }
 
   private onSampleInput = (): void => {
-    this.actionRouter.routeSampleInput();
+    this.frameOrchestrator.sampleInput();
   };
 
   /**
@@ -1492,188 +1532,31 @@ export class GameEngine implements GameCommandPort {
   }
 
   private onFixedStep = (dt: number): void => {
-    this.audio.tick(dt);
-    const screen = this.stores.ui.screen;
-    if (screen !== 'playing' || !this.missionDirector || !this.activeMission) {
-      return;
-    }
-
-    const inVehicle = this.vehicles.getPlayerVehicle() !== null;
-    const weaponCfg = this.weapons.getActiveState().config;
-    const settings = this.stores.settings;
-
-    this.player.touchAimFrictionScale = inVehicle ? 1.0 : this.computeTouchAimFrictionScale();
-    this.player.setMotionSettings(
-      settings.accessibility.screenShakeReduction
-        ? Math.min(0.4, settings.gameplay.cameraShakeIntensity)
-        : settings.gameplay.cameraShakeIntensity,
-      settings.accessibility.reducedMotion
-    );
-    const motionScratch = this._motionScaleScratch;
-    motionScratch.cameraShakeIntensity = settings.gameplay.cameraShakeIntensity;
-    motionScratch.reducedMotion = settings.accessibility.reducedMotion;
-    motionScratch.screenShakeReduction = settings.accessibility.screenShakeReduction;
-    this.weapons.setMotionSettings(motionScratch);
-
-    // Authoritative 10-stage simulation tick via SimulationWorld
-    this.world.activeMissionConfig = this.activeMission;
-    this.world.missionDirector = this.missionDirector;
-    this.world.stepFixedTick(dt, this.input);
-
-    // Drain presentation cues into UI, audio, and session store
-    this.world.cueBuffer.drainUi((cue) => {
-      if (cue.kind === 'hit_feedback') {
-        this.hudPublisher.queueHitFeedback(
-          cue.isHeadshot ?? false,
-          cue.isKill ?? false,
-          cue.damage ?? 0,
-          cue.hitKind ?? 'flesh'
-        );
-      } else if (cue.kind === 'kill_feed' && cue.killFeedItem) {
-        this.stores.session.pushKillFeed(cue.killFeedItem);
-      } else if (cue.kind === 'alert' && cue.text) {
-        this.missionDirector?.showAlert(cue.text, cue.durationSec ?? 3.0);
-      } else if (cue.kind === 'subtitle' && cue.text) {
-        this.missionDirector?.showSubtitle(cue.text, cue.durationSec ?? 3.5);
-      }
-    });
-    this.hudPublisher.flushHitFeedback();
-
-    // Extraction Beacon check for Mission 5
-    if (this.activeMission.extractionPoint && this.player.alive) {
-      const ep = this.activeMission.extractionPoint;
-      const distEx = Math.hypot(this.player.position.x - ep.x, this.player.position.z - ep.z);
-      if (distEx < 8.5) {
-        if (!this.lastExtractionAttemptLogged) {
-          this.playtestTracker.recordExtractionAttempt();
-          this.lastExtractionAttemptLogged = true;
-        }
-        this.missionDirector.onExtractionReached();
-      } else {
-        this.lastExtractionAttemptLogged = false;
-      }
-    }
-
-    const downed = this.downedCoordinator.step(dt);
-    if (downed === 'defeated') return;
-    if (downed === 'alive') {
-      if (
-        this.missionDirector.subtitleText &&
-        this.missionDirector.subtitleText !== this.lastDuckedSubtitle
-      ) {
-        this.lastDuckedSubtitle = this.missionDirector.subtitleText;
-        this.audio.duckMusicForDialogue(3.0, 0.34);
-      } else if (!this.missionDirector.subtitleText) {
-        this.lastDuckedSubtitle = null;
-      }
-      if (
-        this.missionDirector.alertText &&
-        this.missionDirector.alertText !== this.lastDuckedAlert
-      ) {
-        this.lastDuckedAlert = this.missionDirector.alertText;
-        this.audio.duckMusicForDialogue(2.0, 0.42);
-      } else if (!this.missionDirector.alertText) {
-        this.lastDuckedAlert = null;
-      }
-      if (this.missionDirector.isMissionEnded()) {
-        this.completeMission(true);
-        return;
-      }
-    }
-
-    this.hudPublisher.tickDamageArcDecay(dt);
-    this.telemetryPublisher.stepAndPublish(dt, settings, weaponCfg.shortName);
+    this.frameOrchestrator.fixedStep(dt);
   };
 
   private onEndSubsteps = (): void => {
-    this.input.endFrame();
+    this.frameOrchestrator.endSubsteps();
   };
 
   private onScheduleAI = (dt: number): void => {
-    if (this.stores.ui.screen !== 'playing' || !this.activeScope || !this.workerBridge) return;
-    this.workerBridge.flushCollisionRegionUpdates(this.collisionWorld.broadphase);
-    hardwareReadinessHarness.recordFrameTimeMs(dt * 1000);
+    this.frameOrchestrator.scheduleAI(dt);
   };
 
   private onUpdateVfx = (dt: number): void => {
-    if (this.stores.ui.screen !== 'playing') return;
-    this.worldScenePresenter.drainPresentationVfx(this.world.cueBuffer, this.vfx);
-    this.vfx.update(dt, this.renderer.camera.position);
-    this.battlefieldVfx.update(dt, this.renderer.camera.position);
-    this.surfaceDecals.update(dt, this.renderer.camera.position);
-    this.missionEnhancement?.update(dt);
-    if (this.worldData) {
-      const elapsed = this.simClock.elapsedSec;
-      for (const prop of this.worldData.animatedProps) {
-        prop.update(elapsed);
-      }
-    }
+    this.frameOrchestrator.updateAnimationAndVfx(dt);
   };
 
   private onUpdateAudio = (): void => {
-    if (this.stores.ui.screen !== 'playing') return;
-    this.audioPresenter.drainPresentationAudio(this.world.cueBuffer);
-    this.renderer.camera.getWorldDirection(this._audioDir);
-    this.audio.updateListener(
-      this.renderer.camera.position.x,
-      this.renderer.camera.position.y,
-      this.renderer.camera.position.z,
-      this._audioDir.x,
-      this._audioDir.y,
-      this._audioDir.z
-    );
+    this.frameOrchestrator.updateAudio();
   };
 
   private onRender = (dt = 1 / 60, alpha = 1): void => {
-    if (this.renderer.isContextLost()) return;
-    const screen = this.stores.ui.screen;
-    // Never waste GPU/CPU cycles rendering an invisible 3D scene behind opaque menu overlays or frozen pause screen
-    if (screen !== 'playing') return;
-    const t0 = performance.now();
-    const inVehicle = this.vehicles.getPlayerVehicle() !== null;
-    if (!inVehicle && this.activeMission && this.player.alive) {
-      const settings = this.stores.settings;
-      const weaponCfg = this.weapons.getActiveState().config;
-      this.player.syncCamera(
-        this.renderer.camera,
-        settings.graphics.fov,
-        weaponCfg.adsFov,
-        this.weapons.isAds,
-        dt,
-        alpha
-      );
-    }
-    if (this.activeMission && this.lights) {
-      this.lights.updateShadowFocus(
-        this.player.position.x,
-        this.player.position.y,
-        this.player.position.z,
-        this.governor.getProfile().shadowDistance
-      );
-    }
-    this.chunkManager.updateVisibility(this.renderer.camera, this.governor.getProfile().drawDistance);
-    this.renderer.setSuppressionVignette(this.player.suppressionLevel);
-    const showVm = !inVehicle;
-    this.renderer.renderFrame(showVm);
-    this.monitor.recordPhase('render', performance.now() - t0);
+    this.frameOrchestrator.render(dt, alpha);
   };
 
   private onFrameMeasured = (frameMs: number, rawDt = 1 / 60): void => {
-    if (this.stores.ui.screen !== 'playing') return;
-    this.perfProbe.record(frameMs);
-    const dt = Number.isFinite(rawDt) ? Math.max(0.001, Math.min(0.05, rawDt)) : 1 / 60;
-    this.graphicsCoordinator.recordFrameAndAdapt(frameMs, this.monitor, dt);
-
-    this.monitor.tick(
-      dt,
-      frameMs,
-      this.renderer,
-      this.resourceManager,
-      this.governor,
-      this.vfx.getActiveCount() + this.projectiles.getActiveCount(),
-      this.audio.getActiveVoiceCount(),
-      this.enemies.getActiveCount()
-    );
+    this.frameOrchestrator.onFrameMeasured(frameMs, rawDt);
   };
 
   private computeTouchAimFrictionScale(): number {
@@ -1692,50 +1575,7 @@ export class GameEngine implements GameCommandPort {
   }
 
   private publishHudSnapshot = (): void => {
-    const sustainmentPrompt = this.activeMission
-      ? this.sustainment.getPromptForContext(this.buildSustainmentContext())
-      : null;
-    const activeRadio = this.squadDialogue.getActiveTransmission(this.telemetry.getElapsedSec());
-    this.hudPublisher.publish({
-      player: this.player,
-      weapons: this.weapons,
-      enemies: this.enemies,
-      vehicles: this.vehicles,
-      airCombat: this.airCombat,
-      explosives: this.explosives,
-      destruction: this.destruction,
-      input: this.input,
-      missionDirector: this.missionDirector,
-      activeMission: this.activeMission,
-      worldData: this.worldData,
-      cargoLiftManager: this.cargoLiftManager,
-      sustainmentPrompt,
-      encounterPhase: this.encounterDirector.getPhase(),
-      optionalObjectivesCompleted: this.encounterDirector.getOptionalObjectivesCompletedCount(),
-      activeModifiers: this.activeModifiers,
-      camera: this.renderer.camera,
-      squadSummary: this.activeDeploymentMode === 'solo' ? undefined : this.latestSquadHudSummary,
-      carriedWeaponIds: this.weapons.getCarriedMissionSlots(),
-      nearSupplySwapStation: this.isPlayerNearSupplySwapStation(),
-      deploymentMode: this.activeDeploymentMode,
-      soloTraumaKit:
-        this.activeDeploymentMode === 'solo'
-          ? this.soloDirector.getTraumaKitStatus()
-          : undefined,
-      activeRadioSubtitle: activeRadio
-        ? {
-            id: activeRadio.id,
-            callsign: activeRadio.callsign,
-            roleBadge: SQUAD_ARCHETYPE_FLYWEIGHTS[activeRadio.role]?.shortBadge ?? 'CMD',
-            text: activeRadio.text,
-            priority: activeRadio.priority,
-          }
-        : null,
-      squadOrderTarget:
-        this.activeDeploymentMode === 'solo'
-          ? null
-          : this.friendlySquad.getActiveOrderPingTarget(),
-    });
+    this.frameOrchestrator.publishHudSnapshot();
   };
 
   private completeMission(victory: boolean): void {

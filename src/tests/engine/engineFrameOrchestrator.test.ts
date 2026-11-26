@@ -1,0 +1,222 @@
+import * as THREE from 'three';
+import { describe, expect, it, vi } from 'vitest';
+import { EngineFrameOrchestrator } from '@/src/engine/frame/EngineFrameOrchestrator';
+
+function makeOrchestrator(overrides: Record<string, unknown> = {}) {
+  const cueBuffer = {
+    drainUi: (cb: (cue: Record<string, unknown>) => void) => {
+      cueBuffer.cues.forEach(cb);
+    },
+    cues: [] as Array<Record<string, unknown>>,
+  };
+  const player = {
+    alive: true,
+    position: new THREE.Vector3(0, 0, 0),
+    suppressionLevel: 0,
+    touchAimFrictionScale: 1,
+    setMotionSettings: vi.fn(),
+    syncCamera: vi.fn(),
+  };
+  const weapons = {
+    getActiveState: () => ({ config: { shortName: 'RIFLE', adsFov: 60 } }),
+    isAds: false,
+    setMotionSettings: vi.fn(),
+    getCarriedMissionSlots: () => [],
+  };
+  const missionDirector = {
+    showAlert: vi.fn(),
+    showSubtitle: vi.fn(),
+    onExtractionReached: vi.fn(),
+    isMissionEnded: vi.fn(() => false),
+    subtitleText: null,
+    alertText: null,
+  };
+
+  const f: Record<string, unknown> = {
+    audioTick: vi.fn(),
+    duckMusic: vi.fn(),
+    hudPublish: vi.fn(),
+    queueHitFeedback: vi.fn(),
+    flushHitFeedback: vi.fn(),
+    tickDamageArcDecay: vi.fn(),
+    stepAndPublish: vi.fn(),
+    recordExtractionAttempt: vi.fn(),
+    completeMission: vi.fn(),
+    recordFrameAndAdapt: vi.fn(),
+    monitorTick: vi.fn(),
+    recordPhase: vi.fn(),
+    renderFrame: vi.fn(),
+    updateVisibility: vi.fn(),
+    setSuppressionVignette: vi.fn(),
+    pushKillFeed: vi.fn(),
+  };
+
+  const deps: Record<string, unknown> = {
+    systems: {
+      player,
+      weapons,
+      enemies: { getActiveCount: () => 0 },
+      vehicles: { getPlayerVehicle: () => null },
+      airCombat: {},
+      explosives: {},
+      destruction: {},
+      projectiles: { getActiveCount: () => 0 },
+      sustainment: { getPromptForContext: () => null },
+      friendlySquad: { getActiveOrderPingTarget: () => null },
+      telemetry: { getElapsedSec: () => 0 },
+      clock: { elapsedSec: 0 },
+      cargoLifts: {},
+      collisionWorld: { broadphase: {} },
+    },
+    world: { cueBuffer, stepFixedTick: vi.fn(), activeMissionConfig: null, missionDirector: null },
+    renderer: {
+      camera: new THREE.PerspectiveCamera(),
+      isContextLost: () => false,
+      renderFrame: f.renderFrame,
+      setSuppressionVignette: f.setSuppressionVignette,
+    },
+    resources: {},
+    audio: {
+      tick: f.audioTick,
+      duckMusicForDialogue: f.duckMusic,
+      updateListener: vi.fn(),
+      getActiveVoiceCount: () => 0,
+    },
+    input: { endFrame: vi.fn() },
+    vfx: { update: vi.fn(), getActiveCount: () => 0 },
+    battlefieldVfx: { update: vi.fn() },
+    surfaceDecals: { update: vi.fn() },
+    chunkManager: { updateVisibility: f.updateVisibility },
+    governor: { getProfile: () => ({ shadowDistance: 10, drawDistance: 20 }) },
+    monitor: { recordPhase: f.recordPhase, tick: f.monitorTick },
+    hudPublisher: {
+      publish: f.hudPublish,
+      queueHitFeedback: f.queueHitFeedback,
+      flushHitFeedback: f.flushHitFeedback,
+      tickDamageArcDecay: f.tickDamageArcDecay,
+    },
+    perfProbe: { record: vi.fn() },
+    worldScenePresenter: { drainPresentationVfx: vi.fn() },
+    audioPresenter: { drainPresentationAudio: vi.fn() },
+    downedCoordinator: { step: () => 'alive' },
+    playtestTracker: { recordExtractionAttempt: f.recordExtractionAttempt },
+    squadDialogue: { getActiveTransmission: () => null },
+    encounterDirector: { getPhase: () => 'infiltrate', getOptionalObjectivesCompletedCount: () => 0 },
+    soloDirector: { getTraumaKitStatus: () => undefined },
+    debugRenderer: {},
+    getGraphicsCoordinator: () => ({ recordFrameAndAdapt: f.recordFrameAndAdapt }),
+    getScreen: () => 'playing',
+    getSettings: () => ({
+      graphics: { fov: 75 },
+      gameplay: { cameraShakeIntensity: 1 },
+      accessibility: { reducedMotion: false, screenShakeReduction: false },
+      input: { mobileAimAssist: true },
+      developer: {},
+    }),
+    getMissionDirector: () => missionDirector,
+    getActiveMission: () => ({ id: 1 }),
+    getActiveModifiers: () => [],
+    getDeploymentMode: () => 'fireteam',
+    getLights: () => null,
+    getWorldData: () => null,
+    getMissionEnhancement: () => null,
+    sampleInput: vi.fn(),
+    getActiveScope: () => ({}),
+    getWorkerBridge: () => ({ flushCollisionRegionUpdates: vi.fn() }),
+    pushKillFeed: f.pushKillFeed,
+    buildSustainmentContext: () => ({}) as never,
+    isPlayerNearSupplySwapStation: () => false,
+    getMotionScaleSettings: () => ({
+      cameraShakeIntensity: 1,
+      reducedMotion: false,
+      screenShakeReduction: false,
+    }),
+    getLatestSquadHudSummary: () => undefined,
+    getTouchAimFrictionScale: () => 1,
+    completeMission: f.completeMission,
+    getTelemetryPublisher: () => ({ stepAndPublish: f.stepAndPublish }),
+    ...overrides,
+  };
+
+  const orchestrator = new EngineFrameOrchestrator(deps as never);
+  return { orchestrator, f: f as Record<string, ReturnType<typeof vi.fn>>, deps, cueBuffer };
+}
+
+describe('EngineFrameOrchestrator', () => {
+  it('ticks audio even when not playing, then stops before simulation', () => {
+    const { orchestrator, f } = makeOrchestrator({ getScreen: () => 'paused' });
+    orchestrator.fixedStep(1 / 60);
+    expect(f.audioTick).toHaveBeenCalledTimes(1);
+    expect(f.stepAndPublish).not.toHaveBeenCalled();
+  });
+
+  it('does not run the fixed step without an active mission', () => {
+    const { orchestrator, f } = makeOrchestrator({ getActiveMission: () => null });
+    orchestrator.fixedStep(1 / 60);
+    expect(f.stepAndPublish).not.toHaveBeenCalled();
+  });
+
+  it('drains hit-feedback and kill-feed cues into their owners', () => {
+    const deps = makeOrchestrator();
+    deps.cueBuffer.cues.push(
+      { kind: 'hit_feedback', isHeadshot: true, isKill: false, damage: 30, hitKind: 'flesh' },
+      { kind: 'kill_feed', killFeedItem: { id: 'kf_1' } }
+    );
+
+    deps.orchestrator.fixedStep(1 / 60);
+
+    expect(deps.f.queueHitFeedback).toHaveBeenCalledWith(true, false, 30, 'flesh');
+    expect(deps.f.pushKillFeed).toHaveBeenCalledWith({ id: 'kf_1' });
+    expect(deps.f.flushHitFeedback).toHaveBeenCalledTimes(1);
+  });
+
+  it('locks the extraction attempt to a single report per approach', () => {
+    const { orchestrator, f } = makeOrchestrator({
+      getActiveMission: () => ({ id: 5, extractionPoint: { x: 0, y: 0, z: 0 } }),
+    });
+
+    orchestrator.fixedStep(1 / 60);
+    orchestrator.fixedStep(1 / 60);
+    expect(f.recordExtractionAttempt).toHaveBeenCalledTimes(1);
+
+    orchestrator.reset();
+    orchestrator.fixedStep(1 / 60);
+    expect(f.recordExtractionAttempt).toHaveBeenCalledTimes(2);
+  });
+
+  it('skips rendering when the context is lost or the screen is not playing', () => {
+    const lost = makeOrchestrator({
+      renderer: {
+        camera: new THREE.PerspectiveCamera(),
+        isContextLost: () => true,
+        renderFrame: vi.fn(),
+        setSuppressionVignette: vi.fn(),
+      },
+    });
+    lost.orchestrator.render(1 / 60, 1);
+    expect(lost.f.renderFrame).not.toHaveBeenCalled();
+
+    const paused = makeOrchestrator({ getScreen: () => 'paused' });
+    paused.orchestrator.render(1 / 60, 1);
+    expect(paused.f.renderFrame).not.toHaveBeenCalled();
+  });
+
+  it('clamps the measured frame delta before adapting graphics', () => {
+    const { orchestrator, f } = makeOrchestrator();
+    orchestrator.onFrameMeasured(9, 10);
+    const tickArgs = f.monitorTick.mock.calls[0];
+    expect(tickArgs[0]).toBe(0.05);
+
+    orchestrator.onFrameMeasured(9, 0);
+    expect(f.monitorTick.mock.calls[1][0]).toBe(0.001);
+  });
+
+  it('publishes solo HUD without squad summary or order target', () => {
+    const { orchestrator, f } = makeOrchestrator({ getDeploymentMode: () => 'solo' });
+    orchestrator.publishHudSnapshot();
+    const snapshot = f.hudPublish.mock.calls[0][0];
+    expect(snapshot.deploymentMode).toBe('solo');
+    expect(snapshot.squadSummary).toBeUndefined();
+    expect(snapshot.squadOrderTarget).toBeNull();
+  });
+});
