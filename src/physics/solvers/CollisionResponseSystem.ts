@@ -22,8 +22,25 @@ import { VehicleCollisionSolver } from './VehicleCollisionSolver';
  * generalized multi-orientation slope traversal, headroom-aware underside/side-rail blocking,
  * terrain gradient enforcement, and bridge-aware vehicle OBB deflection.
  */
+
+/** Per-call environment for the iterative contact passes. Reused; never allocated per tick. */
+interface CapsulePassContext {
+  radius: number;
+  height: number;
+  stepHeight: number;
+  preSlopeActive: OrientedSlopeRegion | null;
+  preSlopeTopY: number;
+}
+
 export class CollisionResponseSystem {
   private readonly queryScratch: SpatialAABB[] = [];
+  private readonly passCtx: CapsulePassContext = {
+    radius: 0,
+    height: 0,
+    stepHeight: 0,
+    preSlopeActive: null,
+    preSlopeTopY: 0,
+  };
   private readonly nearbySlopesScratch: OrientedSlopeRegion[] = [];
   private readonly contact2D: CircleBoxContact2D = {
     overlaps: false,
@@ -271,224 +288,35 @@ export class CollisionResponseSystem {
 
     // 2. Iterative horizontal & vertical capsule resolution (4 iterations prevent corner seam pushing)
     const maxIterations = 4;
+    const passCtx = this.passCtx;
+    passCtx.radius = radius;
+    passCtx.height = height;
+    passCtx.stepHeight = stepHeight;
+    passCtx.preSlopeActive = preSlopeActive;
+    passCtx.preSlopeTopY = preSlopeTopY;
     for (let iter = 0; iter < maxIterations; iter++) {
-      let anyCorrectionThisPass = false;
-
-      // 2a. Headroom-aware OrientedSlopeRegion underside & exterior side-rail horizontal blocking
-      for (let i = 0; i < nearbySlopes.length; i++) {
-        const s = nearbySlopes[i];
-        if (
-          resolveOrientedSlopeHorizontalBlock(
-            s,
-            pos.x,
-            pos.y,
-            pos.z,
-            radius,
-            height,
-            stepHeight,
-            this.slopeBlockScratch
-          )
-        ) {
-          pos.x += this.slopeBlockScratch.pushX;
-          pos.z += this.slopeBlockScratch.pushZ;
-
-          const nx = this.slopeBlockScratch.normalX;
-          const nz = this.slopeBlockScratch.normalZ;
-          const vn = vel.x * nx + vel.z * nz;
-          if (vn < 0) {
-            vel.x -= vn * nx;
-            vel.z -= vn * nz;
-          }
-
-          res.hitWall = true;
-          res.lastBlockerId = `${s.id}_${this.slopeBlockScratch.reason}`;
-          res.wallNormalX = nx;
-          res.wallNormalY = 0;
-          res.wallNormalZ = nz;
-          res.penetrationCorrected += this.slopeBlockScratch.penetration;
-          anyCorrectionThisPass = true;
-
-          if (iter === 0) {
-            this.recordContact(
-              entityId,
-              res.lastBlockerId,
-              'stair_ramp',
-              pos.x - nx * radius,
-              pos.y + height * 0.5,
-              pos.z - nz * radius,
-              nx,
-              0,
-              nz,
-              this.slopeBlockScratch.penetration,
-              Math.abs(vn)
-            );
-          }
-        }
-      }
-
-      // 2b. Static & dynamic SpatialAABB colliders
-      const candidates = spatialHash.queryAABB(
-        pos.x - radius - 0.8,
-        pos.z - radius - 0.8,
-        pos.x + radius + 0.8,
-        pos.z + radius + 0.8,
-        layerMask,
-        this.queryScratch
+      const slopeCorrected = this.applySlopeHorizontalBlockPass(
+        entityId,
+        iter,
+        nearbySlopes,
+        pos,
+        vel,
+        res,
+        radius,
+        height,
+        stepHeight
       );
-
-      for (let i = 0; i < candidates.length; i++) {
-        const box = candidates[i];
-        const feetY = pos.y;
-        const headY = pos.y + height;
-
-        // First test horizontal 2D circle-vs-box/OBB intersection!
-        const overlapsHoriz = this.collisionSystem.testCircleBox2D(
-          pos.x,
-          pos.z,
-          radius,
-          box,
-          this.contact2D
-        );
-        if (!overlapsHoriz) continue;
-
-        // Upward jump / head hitting underside of overhang, bridge, or door lintel
-        if (
-          vel.y > 0 &&
-          headY > box.minY &&
-          feetY < box.minY &&
-          headY - box.minY <= Math.max(0.65, vel.y * 0.05 + 0.35)
-        ) {
-          const clampedY = box.minY - height - 0.005;
-          const terrainFloorY = getTerrainHeightAt(pos.x, pos.z);
-          if (clampedY >= terrainFloorY - 0.02) {
-            pos.y = clampedY;
-            vel.y = 0;
-            res.hitCeiling = true;
-            res.lastBlockerId = box.id;
-            res.wallNormalX = 0;
-            res.wallNormalY = -1;
-            res.wallNormalZ = 0;
-            this.recordContact(
-              entityId,
-              box.id,
-              box.tag ?? 'world',
-              pos.x,
-              box.minY,
-              pos.z,
-              0,
-              -1,
-              0,
-              headY - box.minY,
-              Math.abs(vel.y)
-            );
-            continue;
-          }
-        }
-
-        // Ignore boxes completely above head or completely below feet
-        if (headY <= box.minY + 0.005 || feetY >= box.maxY - 0.005) {
-          continue;
-        }
-
-        // Slope-to-landing seam handoff: if agent is actively ascending an OrientedSlopeRegion
-        // whose top surface meets this landing/roof slab, step seamlessly onto the slab instead of wall-rejecting.
-        const effectiveFeetY = preSlopeActive ? Math.max(feetY, preSlopeTopY) : feetY;
-        const topPenetration = box.maxY - effectiveFeetY;
-        const rawTopPenetration = box.maxY - feetY;
-
-        // Landing on top of a platform / roof / crate when descending onto its top surface
-        const footSupportRadius = Math.max(0.14, radius * 0.48);
-        const minFootPen = Math.max(0.04, radius - footSupportRadius);
-        if (vel.y <= 0.05 && rawTopPenetration >= 0 && rawTopPenetration <= 0.18 && this.contact2D.penetration > minFootPen) {
-          const clearance = this.collisionSystem.hasVerticalCapsuleClearance(
-            spatialHash,
-            pos.x,
-            box.maxY,
-            pos.z,
-            radius * 0.9,
-            height,
-            layerMask
-          );
-          if (clearance.clear) {
-            pos.y = box.maxY;
-            if (vel.y < 0) vel.y = 0;
-            res.grounded = true;
-            continue;
-          }
-        }
-
-        // Step-up check: ONLY when actively moving horizontally into the step (or transitioning off an active slope)
-        // AND obstacle top is within stepHeight AND vertical clearance exists.
-        // Prevents stationary/retreating agents cantilevered off a cliff edge from snapping back up onto the ledge!
-        const allowedStep = preSlopeActive ? Math.max(stepHeight, 0.52) : stepHeight;
-        const movingIntoStep =
-          vel.x * this.contact2D.normalX + vel.z * this.contact2D.normalZ < -0.05;
-        if (
-          allowedStep > 0 &&
-          vel.y <= 0.25 &&
-          (preSlopeActive !== null || movingIntoStep) &&
-          topPenetration > (preSlopeActive !== null ? -0.05 : 0.01) &&
-          topPenetration <= allowedStep
-        ) {
-          const clearance = this.collisionSystem.hasVerticalCapsuleClearance(
-            spatialHash,
-            pos.x,
-            box.maxY,
-            pos.z,
-            radius * 0.9,
-            height,
-            layerMask
-          );
-          if (clearance.clear) {
-            pos.y = box.maxY;
-            if (vel.y < 0) vel.y = 0;
-            res.grounded = true;
-            res.steppedUp = true;
-            continue;
-          }
-        }
-
-        // Solid wall / barrier horizontal collision response: push out + slide along tangent plane
-        const pen = this.contact2D.penetration;
-        if (pen > 1e-5) {
-          const nx = this.contact2D.normalX;
-          const nz = this.contact2D.normalZ;
-          pos.x += nx * (pen + 0.0015);
-          pos.z += nz * (pen + 0.0015);
-
-          const vn = vel.x * nx + vel.z * nz;
-          if (vn < 0) {
-            vel.x -= vn * nx;
-            vel.z -= vn * nz;
-          }
-
-          res.hitWall = true;
-          res.lastBlockerId = box.id;
-          res.wallNormalX = nx;
-          res.wallNormalY = 0;
-          res.wallNormalZ = nz;
-          res.penetrationCorrected += pen;
-          anyCorrectionThisPass = true;
-
-          if (iter === 0) {
-            this.recordContact(
-              entityId,
-              box.id,
-              box.tag ?? 'world',
-              this.contact2D.contactX,
-              pos.y + height * 0.5,
-              this.contact2D.contactZ,
-              nx,
-              0,
-              nz,
-              pen,
-              Math.abs(vn)
-            );
-          }
-        }
-      }
-
-      if (!anyCorrectionThisPass) break;
+      const boxCorrected = this.applyBoxCollisionPass(
+        entityId,
+        iter,
+        spatialHash,
+        layerMask,
+        getTerrainHeightAt,
+        pos,
+        vel,
+        res
+      );
+      if (!slopeCorrected && !boxCorrected) break;
     }
 
     this.recordWallBlock(entityId, startX, startZ, pos, vel, res);
@@ -871,5 +699,247 @@ export class CollisionResponseSystem {
       res.activeSlopeId = activeSlope ? activeSlope.id : null;
     }
 
+  }
+
+  private applySlopeHorizontalBlockPass(
+    entityId: string,
+    iter: number,
+    nearbySlopes: readonly OrientedSlopeRegion[],
+    pos: THREE.Vector3,
+    vel: THREE.Vector3,
+    res: CharacterMoveResult,
+    radius: number,
+    height: number,
+    stepHeight: number
+  ): boolean {
+    let anyCorrectionThisPass = false;
+    for (let i = 0; i < nearbySlopes.length; i++) {
+      const s = nearbySlopes[i];
+      if (
+        resolveOrientedSlopeHorizontalBlock(
+          s,
+          pos.x,
+          pos.y,
+          pos.z,
+          radius,
+          height,
+          stepHeight,
+          this.slopeBlockScratch
+        )
+      ) {
+        pos.x += this.slopeBlockScratch.pushX;
+        pos.z += this.slopeBlockScratch.pushZ;
+
+        const nx = this.slopeBlockScratch.normalX;
+        const nz = this.slopeBlockScratch.normalZ;
+        const vn = vel.x * nx + vel.z * nz;
+        if (vn < 0) {
+          vel.x -= vn * nx;
+          vel.z -= vn * nz;
+        }
+
+        res.hitWall = true;
+        res.lastBlockerId = `${s.id}_${this.slopeBlockScratch.reason}`;
+        res.wallNormalX = nx;
+        res.wallNormalY = 0;
+        res.wallNormalZ = nz;
+        res.penetrationCorrected += this.slopeBlockScratch.penetration;
+        anyCorrectionThisPass = true;
+
+        if (iter === 0) {
+          this.recordContact(
+            entityId,
+            res.lastBlockerId,
+            'stair_ramp',
+            pos.x - nx * radius,
+            pos.y + height * 0.5,
+            pos.z - nz * radius,
+            nx,
+            0,
+            nz,
+            this.slopeBlockScratch.penetration,
+            Math.abs(vn)
+          );
+        }
+      }
+    }
+
+    return anyCorrectionThisPass;
+  }
+
+  private applyBoxCollisionPass(
+    entityId: string,
+    iter: number,
+    spatialHash: SpatialHash,
+    layerMask: number,
+    getTerrainHeightAt: (x: number, z: number) => number,
+    pos: THREE.Vector3,
+    vel: THREE.Vector3,
+    res: CharacterMoveResult
+  ): boolean {
+    const ctx = this.passCtx;
+    let anyCorrectionThisPass = false;
+    const candidates = spatialHash.queryAABB(
+      pos.x - ctx.radius - 0.8,
+      pos.z - ctx.radius - 0.8,
+      pos.x + ctx.radius + 0.8,
+      pos.z + ctx.radius + 0.8,
+      layerMask,
+      this.queryScratch
+    );
+
+    for (let i = 0; i < candidates.length; i++) {
+      const box = candidates[i];
+      const feetY = pos.y;
+      const headY = pos.y + ctx.height;
+
+      // First test horizontal 2D circle-vs-box/OBB intersection!
+      const overlapsHoriz = this.collisionSystem.testCircleBox2D(
+        pos.x,
+        pos.z,
+        ctx.radius,
+        box,
+        this.contact2D
+      );
+      if (!overlapsHoriz) continue;
+
+      // Upward jump / head hitting underside of overhang, bridge, or door lintel
+      if (
+        vel.y > 0 &&
+        headY > box.minY &&
+        feetY < box.minY &&
+        headY - box.minY <= Math.max(0.65, vel.y * 0.05 + 0.35)
+      ) {
+        const clampedY = box.minY - ctx.height - 0.005;
+        const terrainFloorY = getTerrainHeightAt(pos.x, pos.z);
+        if (clampedY >= terrainFloorY - 0.02) {
+          pos.y = clampedY;
+          vel.y = 0;
+          res.hitCeiling = true;
+          res.lastBlockerId = box.id;
+          res.wallNormalX = 0;
+          res.wallNormalY = -1;
+          res.wallNormalZ = 0;
+          this.recordContact(
+            entityId,
+            box.id,
+            box.tag ?? 'world',
+            pos.x,
+            box.minY,
+            pos.z,
+            0,
+            -1,
+            0,
+            headY - box.minY,
+            Math.abs(vel.y)
+          );
+          continue;
+        }
+      }
+
+      // Ignore boxes completely above head or completely below feet
+      if (headY <= box.minY + 0.005 || feetY >= box.maxY - 0.005) {
+        continue;
+      }
+
+      // Slope-to-landing seam handoff: if agent is actively ascending an OrientedSlopeRegion
+      // whose top surface meets this landing/roof slab, step seamlessly onto the slab instead of wall-rejecting.
+      const effectiveFeetY = ctx.preSlopeActive ? Math.max(feetY, ctx.preSlopeTopY) : feetY;
+      const topPenetration = box.maxY - effectiveFeetY;
+      const rawTopPenetration = box.maxY - feetY;
+
+      // Landing on top of a platform / roof / crate when descending onto its top surface
+      const footSupportRadius = Math.max(0.14, ctx.radius * 0.48);
+      const minFootPen = Math.max(0.04, ctx.radius - footSupportRadius);
+      if (vel.y <= 0.05 && rawTopPenetration >= 0 && rawTopPenetration <= 0.18 && this.contact2D.penetration > minFootPen) {
+        const clearance = this.collisionSystem.hasVerticalCapsuleClearance(
+          spatialHash,
+          pos.x,
+          box.maxY,
+          pos.z,
+          ctx.radius * 0.9,
+          ctx.height,
+          layerMask
+        );
+        if (clearance.clear) {
+          pos.y = box.maxY;
+          if (vel.y < 0) vel.y = 0;
+          res.grounded = true;
+          continue;
+        }
+      }
+
+      // Step-up check: ONLY when actively moving horizontally into the step (or transitioning off an active slope)
+      // AND obstacle top is within stepHeight AND vertical clearance exists.
+      // Prevents stationary/retreating agents cantilevered off a cliff edge from snapping back up onto the ledge!
+      const allowedStep = ctx.preSlopeActive ? Math.max(ctx.stepHeight, 0.52) : ctx.stepHeight;
+      const movingIntoStep =
+        vel.x * this.contact2D.normalX + vel.z * this.contact2D.normalZ < -0.05;
+      if (
+        allowedStep > 0 &&
+        vel.y <= 0.25 &&
+        (ctx.preSlopeActive !== null || movingIntoStep) &&
+        topPenetration > (ctx.preSlopeActive !== null ? -0.05 : 0.01) &&
+        topPenetration <= allowedStep
+      ) {
+        const clearance = this.collisionSystem.hasVerticalCapsuleClearance(
+          spatialHash,
+          pos.x,
+          box.maxY,
+          pos.z,
+          ctx.radius * 0.9,
+          ctx.height,
+          layerMask
+        );
+        if (clearance.clear) {
+          pos.y = box.maxY;
+          if (vel.y < 0) vel.y = 0;
+          res.grounded = true;
+          res.steppedUp = true;
+          continue;
+        }
+      }
+
+      // Solid wall / barrier horizontal collision response: push out + slide along tangent plane
+      const pen = this.contact2D.penetration;
+      if (pen > 1e-5) {
+        const nx = this.contact2D.normalX;
+        const nz = this.contact2D.normalZ;
+        pos.x += nx * (pen + 0.0015);
+        pos.z += nz * (pen + 0.0015);
+
+        const vn = vel.x * nx + vel.z * nz;
+        if (vn < 0) {
+          vel.x -= vn * nx;
+          vel.z -= vn * nz;
+        }
+
+        res.hitWall = true;
+        res.lastBlockerId = box.id;
+        res.wallNormalX = nx;
+        res.wallNormalY = 0;
+        res.wallNormalZ = nz;
+        res.penetrationCorrected += pen;
+        anyCorrectionThisPass = true;
+
+        if (iter === 0) {
+          this.recordContact(
+            entityId,
+            box.id,
+            box.tag ?? 'world',
+            this.contact2D.contactX,
+            pos.y + ctx.height * 0.5,
+            this.contact2D.contactZ,
+            nx,
+            0,
+            nz,
+            pen,
+            Math.abs(vn)
+          );
+        }
+      }
+    }
+
+    return anyCorrectionThisPass;
   }
 }
