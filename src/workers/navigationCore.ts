@@ -3,9 +3,8 @@
 // and Hierarchical Hybrid Multi-Elevation Surface + Portal Graph A* search.
 // Zero Three.js, DOM, or Web Worker globals so both navigation.worker.ts and Vitest unit/benchmark suites share one implementation.
 
-import { NavBinaryHeap, type NavHeapState } from './navigation/NavBinaryHeap';
 import { NavSurfaceRegistry } from './navigation/NavSurfaceRegistry';
-import { DIRS_COST, DIRS_DX, DIRS_DZ } from './navigation/NavGridGeometryConstants';
+import { NavLocalSearch } from './navigation/NavLocalSearch';
 import type {
   ElevatedNavSurfaceInput,
   NavigationMemoryStats,
@@ -95,28 +94,7 @@ export class NavigationSolver {
   private directedEdges: DirectedPortalEdge[] = [];
   private edgesByPortalId = new Map<number, DirectedPortalEdge[]>();
   private edgePairDist = new Float32Array(0);
-  private totalCells = 0;
-
-  // Persistent per-cell scratch buffers (sized to largest surface)
-  private gScore = new Float32Array(0);
-  private fScore = new Float32Array(0);
-  private parent = new Int32Array(0);
-  private visitedGen = new Uint32Array(0);
-  private closedGen = new Uint32Array(0);
-
-  // 1-indexed binary min-heap: valid positions [1 .. totalCells]
-  private readonly heapState: NavHeapState = {
-    nodes: new Int32Array(1),
-    pos: new Int32Array(0),
-    gen: new Uint32Array(0),
-    g: new Float32Array(0),
-    f: new Float32Array(0),
-    size: 0,
-    generation: 0,
-    capacity: 0,
-  };
-  private readonly heap = new NavBinaryHeap(this.heapState);
-  private pathChainScratch = new Int32Array(0);
+  private readonly search = new NavLocalSearch();
 
   // Persistent abstract portal-graph Dijkstra buffers (sized to directedEdges.length)
   private edgeCompatible = new Uint8Array(0);
@@ -143,17 +121,30 @@ export class NavigationSolver {
     return this.registry.rejectedCellUpdates;
   }
 
-  public readonly outWaypoint = new Float32Array(2);
+  public get outWaypoint(): Float32Array {
+    return this.search.outWaypoint;
+  }
   public readonly outWaypoint3D = new Float32Array(3);
   public readonly outMeta3D = new Int32Array(4);
 
-  private currentSearchId = 0;
-  public oobQueryCount = 0;
-  public lastIterations = 0;
-  public lastExhaustedBudget = false;
-  public lastGoalReached = false;
-  public lastChainLength = 0;
-  public lastPathDistanceMeters = 0;
+  public get oobQueryCount(): number {
+    return this.search.oobQueryCount;
+  }
+  public get lastIterations(): number {
+    return this.search.lastIterations;
+  }
+  public get lastExhaustedBudget(): boolean {
+    return this.search.lastExhaustedBudget;
+  }
+  public get lastGoalReached(): boolean {
+    return this.search.lastGoalReached;
+  }
+  public get lastChainLength(): number {
+    return this.search.lastChainLength;
+  }
+  public get lastPathDistanceMeters(): number {
+    return this.search.lastPathDistanceMeters;
+  }
   public lastPortalAStarCalls = 0;
 
   initGrid(
@@ -199,28 +190,7 @@ export class NavigationSolver {
   }
 
   private ensureCellScratchCapacity(total: number): void {
-    if (total > this.totalCells) {
-      this.totalCells = total;
-      this.gScore = new Float32Array(total);
-      this.fScore = new Float32Array(total);
-      this.parent = new Int32Array(total);
-      this.visitedGen = new Uint32Array(total);
-      this.closedGen = new Uint32Array(total);
-      this.heapState.nodes = new Int32Array(total + 1);
-      this.heapState.pos = new Int32Array(total);
-      this.heapState.gen = new Uint32Array(total);
-      this.heapState.g = this.gScore;
-      this.heapState.f = this.fScore;
-      this.heapState.capacity = total;
-      this.pathChainScratch = new Int32Array(total);
-    } else {
-      this.visitedGen.fill(0);
-      this.closedGen.fill(0);
-      this.heapState.gen.fill(0);
-    }
-    this.currentSearchId = 0;
-    this.heapState.generation = 0;
-    this.heap.reset();
+    this.search.resize(total);
   }
 
   private rebuildPortalGraph(portals: NavPortalInput[]): void {
@@ -428,15 +398,15 @@ export class NavigationSolver {
       this.edgeStartEvaluated.byteLength +
       this.edgeGoalEvaluated.byteLength;
     const scratchBytes =
-      this.gScore.byteLength +
-      this.fScore.byteLength +
-      this.parent.byteLength +
-      this.visitedGen.byteLength +
-      this.closedGen.byteLength +
-      this.heapState.nodes.byteLength +
-      this.heapState.pos.byteLength +
-      this.heapState.gen.byteLength +
-      this.pathChainScratch.byteLength +
+      this.search.gScore.byteLength +
+      this.search.fScore.byteLength +
+      this.search.parent.byteLength +
+      this.search.visitedGen.byteLength +
+      this.search.closedGen.byteLength +
+      this.search.heapState.nodes.byteLength +
+      this.search.heapState.pos.byteLength +
+      this.search.heapState.gen.byteLength +
+      this.search.pathChainScratch.byteLength +
       this.outWaypoint.byteLength +
       this.outWaypoint3D.byteLength +
       this.outMeta3D.byteLength;
@@ -456,50 +426,12 @@ export class NavigationSolver {
     return this.registry.resolveSurfaceId(wx, wy, wz);
   }
 
-  private findNearestWalkableCell(cellIdx: number, g: NavGridState): number {
-    if (cellIdx !== -1 && g.blocked[cellIdx] === 0) return cellIdx;
-    if (cellIdx === -1) return -1;
-    const cx = cellIdx % g.width;
-    const cz = (cellIdx / g.width) | 0;
-    let bestIdx = -1;
-    let bestDistSq = Infinity;
-    for (let rz = -2; rz <= 2; rz++) {
-      for (let rx = -2; rx <= 2; rx++) {
-        const nx = cx + rx;
-        const nz = cz + rz;
-        if (nx < 0 || nx >= g.width || nz < 0 || nz >= g.height) continue;
-        const idx = nz * g.width + nx;
-        if (g.blocked[idx] === 0) {
-          const dSq = rx * rx + rz * rz;
-          if (dSq < bestDistSq) {
-            bestDistSq = dSq;
-            bestIdx = idx;
-          }
-        }
-      }
-    }
-    return bestIdx;
-  }
-
-  private beginSearchGeneration(): number {
-    this.currentSearchId = (this.currentSearchId + 1) >>> 0;
-    if (this.currentSearchId === 0) {
-      this.visitedGen.fill(0);
-      this.closedGen.fill(0);
-      this.heapState.gen.fill(0);
-      this.currentSearchId = 1;
-    }
-    this.heap.reset();
-    this.heapState.generation = this.currentSearchId;
-    return this.currentSearchId;
-  }
-
   setSearchGenerationForTest(gen: number): void {
-    this.currentSearchId = gen >>> 0;
+    this.search.setSearchGenerationForTest(gen);
   }
 
   getSearchGeneration(): number {
-    return this.currentSearchId;
+    return this.search.getSearchGeneration();
   }
 
   inspectHeapForTest(): {
@@ -508,11 +440,11 @@ export class NavigationSolver {
     heapPosMatches: boolean;
     hasDuplicates: boolean;
   } {
-    return this.heap.inspect();
+    return this.search.inspectHeapForTest();
   }
 
   isNodeOpenForTest(nodeIdx: number): boolean {
-    return this.heap.isOpen(nodeIdx);
+    return this.search.isNodeOpenForTest(nodeIdx);
   }
 
   /**
@@ -530,11 +462,11 @@ export class NavigationSolver {
     if (!g) {
       this.outWaypoint[0] = tx;
       this.outWaypoint[1] = tz;
-      this.lastIterations = 0;
-      this.lastExhaustedBudget = false;
-      this.lastGoalReached = false;
-      this.lastChainLength = 0;
-      this.lastPathDistanceMeters = 0;
+      this.search.lastIterations = 0;
+      this.search.lastExhaustedBudget = false;
+      this.search.lastGoalReached = false;
+      this.search.lastChainLength = 0;
+      this.search.lastPathDistanceMeters = 0;
       return false;
     }
     return this.runLocalAStar(g, sx, sz, tx, tz, maxIter, false);
@@ -735,10 +667,10 @@ export class NavigationSolver {
 
     // 3. Partial fallback on start surface
     if (savedSameSurfacePartial) {
-      this.lastGoalReached = savedGoalReached;
-      this.lastIterations = savedIterations;
-      this.lastPathDistanceMeters = savedPathDistance;
-      this.lastChainLength = savedChainLength;
+      this.search.lastGoalReached = savedGoalReached;
+      this.search.lastIterations = savedIterations;
+      this.search.lastPathDistanceMeters = savedPathDistance;
+      this.search.lastChainLength = savedChainLength;
       outCoords[0] = savedSameSurfaceWx;
       outCoords[1] = startSurfY;
       outCoords[2] = savedSameSurfaceWz;
@@ -915,183 +847,6 @@ export class NavigationSolver {
     maxIter: number,
     allowNearestStartSnap: boolean
   ): boolean {
-    let startIdx = worldToCellIndex(sx, sz, g);
-    let goalIdx = worldToCellIndex(tx, tz, g);
-    const requestedGoalIdx = goalIdx;
-    if (startIdx === -1 || goalIdx === -1) {
-      this.oobQueryCount++;
-      this.outWaypoint[0] = tx;
-      this.outWaypoint[1] = tz;
-      this.lastIterations = 0;
-      this.lastExhaustedBudget = false;
-      this.lastGoalReached = false;
-      this.lastChainLength = 0;
-      this.lastPathDistanceMeters = Infinity;
-      return false;
-    }
-
-    if (allowNearestStartSnap) {
-      if (g.blocked[startIdx] === 1) {
-        const snapped = this.findNearestWalkableCell(startIdx, g);
-        if (snapped !== -1) startIdx = snapped;
-      }
-      if (g.blocked[goalIdx] === 1) {
-        const snappedGoal = this.findNearestWalkableCell(goalIdx, g);
-        if (snappedGoal !== -1) goalIdx = snappedGoal;
-      }
-    }
-
-    const goalWasSnapped = goalIdx !== requestedGoalIdx;
-    if (goalWasSnapped) {
-      cellIndexToWorld(goalIdx, g, this.outWaypoint);
-    } else {
-      this.outWaypoint[0] = tx;
-      this.outWaypoint[1] = tz;
-    }
-
-    if (startIdx === goalIdx) {
-      this.lastIterations = 0;
-      this.lastExhaustedBudget = false;
-      this.lastGoalReached = g.blocked[goalIdx] === 0;
-      this.lastChainLength = 1;
-      this.lastPathDistanceMeters = Math.hypot(tx - sx, tz - sz);
-      return true;
-    }
-
-    const w = g.width;
-    const h = g.height;
-    const blocked = g.blocked;
-
-    const scx = startIdx % w;
-    const scz = (startIdx / w) | 0;
-    const tcx = goalIdx % w;
-    const tcz = (goalIdx / w) | 0;
-
-    const searchId = this.beginSearchGeneration();
-    const startH = Math.hypot(tcx - scx, tcz - scz);
-
-    this.visitedGen[startIdx] = searchId;
-    this.gScore[startIdx] = 0;
-    this.fScore[startIdx] = startH;
-    this.parent[startIdx] = -1;
-    this.heap.push(startIdx);
-
-    let bestHeuristicNode = startIdx;
-    let bestH = startH;
-    let bestGAtH = 0;
-    let goalReached = false;
-    let iterations = 0;
-
-    while (this.heap.size > 0 && iterations < maxIter) {
-      iterations++;
-      const curr = this.heap.pop();
-      if (curr === goalIdx) {
-        bestHeuristicNode = curr;
-        goalReached = true;
-        break;
-      }
-
-      this.closedGen[curr] = searchId;
-
-      const cx = curr % w;
-      const cz = (curr / w) | 0;
-      const dGoal = Math.hypot(tcx - cx, tcz - cz);
-      const currG = this.gScore[curr];
-      if (dGoal < bestH - 1e-4 || (Math.abs(dGoal - bestH) <= 1e-4 && currG < bestGAtH)) {
-        bestH = dGoal;
-        bestGAtH = currG;
-        bestHeuristicNode = curr;
-      }
-
-      for (let d = 0; d < 8; d++) {
-        const dx = DIRS_DX[d];
-        const dz = DIRS_DZ[d];
-        const nx = cx + dx;
-        const nz = cz + dz;
-        if (nx < 0 || nx >= w || nz < 0 || nz >= h) continue;
-
-        const nIdx = nz * w + nx;
-        if (this.closedGen[nIdx] === searchId) continue;
-        if (blocked[nIdx] === 1) continue;
-
-        if (dx !== 0 && dz !== 0) {
-          const adj1 = cz * w + (cx + dx);
-          const adj2 = (cz + dz) * w + cx;
-          if (blocked[adj1] === 1 || blocked[adj2] === 1) continue;
-        }
-
-        const tentativeG = currG + DIRS_COST[d];
-        if (this.visitedGen[nIdx] !== searchId) {
-          this.visitedGen[nIdx] = searchId;
-          this.parent[nIdx] = curr;
-          this.gScore[nIdx] = tentativeG;
-          this.fScore[nIdx] = tentativeG + Math.hypot(tcx - nx, tcz - nz);
-          this.heap.push(nIdx);
-        } else if (tentativeG < this.gScore[nIdx]) {
-          this.parent[nIdx] = curr;
-          this.gScore[nIdx] = tentativeG;
-          this.fScore[nIdx] = tentativeG + Math.hypot(tcx - nx, tcz - nz);
-          if (this.heap.isOpen(nIdx)) {
-            this.heap.update(nIdx);
-          } else {
-            this.heap.push(nIdx);
-          }
-        }
-      }
-    }
-
-    this.lastIterations = iterations;
-    this.lastExhaustedBudget = !goalReached && iterations >= maxIter;
-    this.lastGoalReached = goalReached;
-
-    const targetNode = goalReached ? goalIdx : bestHeuristicNode;
-    this.lastPathDistanceMeters = this.gScore[targetNode] * g.cellSize;
-
-    if (targetNode === startIdx) {
-      cellIndexToWorld(startIdx, g, this.outWaypoint);
-      this.lastChainLength = 1;
-      return true;
-    }
-
-    let len = 0;
-    let trace = targetNode;
-    const maxLen = w * h;
-    while (trace !== -1 && len < maxLen) {
-      this.pathChainScratch[len++] = trace;
-      if (trace === startIdx) break;
-      trace = this.parent[trace];
-    }
-
-    if (len <= 1) {
-      cellIndexToWorld(startIdx, g, this.outWaypoint);
-      this.lastChainLength = len;
-      return true;
-    }
-
-    for (let lo = 0, hi = len - 1; lo < hi; lo++, hi--) {
-      const tmp = this.pathChainScratch[lo];
-      this.pathChainScratch[lo] = this.pathChainScratch[hi];
-      this.pathChainScratch[hi] = tmp;
-    }
-    this.lastChainLength = len;
-
-    let chosenIdx = this.pathChainScratch[1];
-    for (let i = len - 1; i >= 2; i--) {
-      const cand = this.pathChainScratch[i];
-      const ccx = cand % w;
-      const ccz = (cand / w) | 0;
-      if (hasGridLineOfSight(scx, scz, ccx, ccz, g)) {
-        chosenIdx = cand;
-        break;
-      }
-    }
-
-    if (goalReached && chosenIdx === goalIdx && !goalWasSnapped) {
-      this.outWaypoint[0] = tx;
-      this.outWaypoint[1] = tz;
-    } else {
-      cellIndexToWorld(chosenIdx, g, this.outWaypoint);
-    }
-    return true;
+    return this.search.run(g, sx, sz, tx, tz, maxIter, allowNearestStartSnap);
   }
 }
