@@ -6,11 +6,9 @@ import { ResourceManager, ResourceScope } from '@/src/core/ResourceManager';
 import { getMissionById } from '@/src/data/missions';
 import { WEAPON_BY_ID } from '@/src/data/weapons';
 import { VFXPool } from '@/src/effects/VFXPool';
-import { AirCombatManager } from '@/src/gameplay/vehicles/AirCombatManager';
 import { BallisticSolver } from '@/src/gameplay/combat/BallisticSolver';
 import { CargoLiftManager } from '@/src/gameplay/interactables/CargoLiftManager';
 import { CombatDamageResolver } from '@/src/gameplay/combat/CombatDamageResolver';
-import { CombatEngagementCoordinator } from '@/src/gameplay/combat/CombatEngagementCoordinator';
 import type { MotionScaleSettings } from '@/src/gameplay/combat/CombatFeedbackDirector';
 import { CombatTelemetryRecorder } from '@/src/gameplay/combat/CombatTelemetryRecorder';
 import { DiagnosticRulesEngine } from '@/src/gameplay/diagnostics/DiagnosticRulesEngine';
@@ -21,14 +19,12 @@ import { EncounterDirector } from '@/src/gameplay/missions/EncounterDirector';
 import { SoloEncounterDirector } from '@/src/gameplay/missions/SoloEncounterDirector';
 import { EnemyManager } from '@/src/gameplay/ai/EnemyManager';
 import { ExplosiveManager } from '@/src/gameplay/combat/ExplosiveManager';
-import { HealthPickupManager } from '@/src/gameplay/interactables/HealthPickupManager';
 import {
   MissionAttemptContext,
   MissionCheckpointSnapshot,
 } from '@/src/gameplay/missions/MissionCheckpoint';
 import { MissionDirector } from '@/src/gameplay/missions/MissionDirector';
 import { PlayerController } from '@/src/gameplay/player/PlayerController';
-import { ProjectileManager } from '@/src/gameplay/combat/ProjectileManager';
 import { SustainmentEconomyManager } from '@/src/gameplay/interactables/SustainmentEconomyManager';
 import type { SustainmentContext } from '@/src/gameplay/interactables/SustainmentTypes';
 import { VehicleManager } from '@/src/gameplay/vehicles/VehicleManager';
@@ -83,6 +79,7 @@ import { ImpactPresentationService } from '@/src/engine/composition/ImpactPresen
 import { MissionOptionalObjectiveReporter } from '@/src/engine/missions/MissionOptionalObjectiveReporter';
 import { MissionRuntimeState } from '@/src/engine/missions/MissionRuntimeState';
 import { MissionDeploymentBuilder } from '@/src/engine/missions/MissionDeploymentBuilder';
+import { CheckpointRestorer } from '@/src/engine/missions/CheckpointRestorer';
 import { createRenderingStack } from '@/src/engine/composition/createRenderingStack';
 import { createInputAudioStack } from '@/src/engine/composition/createInputAudioStack';
 import { createSimulationStack } from '@/src/engine/composition/createSimulationStack';
@@ -188,17 +185,13 @@ export class GameEngine implements GameCommandPort {
   private readonly session = new MissionSession();
   private get collisionWorld(): CollisionWorld { return this.world.collisionWorld; }
   private get telemetry(): CombatTelemetryRecorder { return this.world.telemetry; }
-  private get coordinator(): CombatEngagementCoordinator { return this.world.coordinator; }
   private get ballistics(): BallisticSolver { return this.world.ballistics; }
-  private get projectiles(): ProjectileManager { return this.world.projectiles; }
   private get explosives(): ExplosiveManager { return this.world.explosives; }
   private get destruction(): DestructionSystem { return this.world.destruction; }
   private get player(): PlayerController { return this.world.player; }
   private get weapons(): WeaponSystem { return this.world.weapons; }
   private get enemies(): EnemyManager { return this.world.enemies; }
   private get vehicles(): VehicleManager { return this.world.vehicles; }
-  private get airCombat(): AirCombatManager { return this.world.airCombat; }
-  private get healthPickups(): HealthPickupManager { return this.world.healthPickups; }
   private get sustainment(): SustainmentEconomyManager { return this.world.sustainment; }
   private get friendlySquad(): FriendlySquadManager { return this.world.friendlySquad; }
   private get combatDamage(): CombatDamageResolver { return this.world.combatDamage; }
@@ -226,6 +219,7 @@ export class GameEngine implements GameCommandPort {
   private readonly actionRouter: GameEngineActionRouter;
   private readonly frameOrchestrator: EngineFrameOrchestrator;
   private readonly deployment: MissionDeploymentBuilder;
+  private readonly checkpointRestorer: CheckpointRestorer;
   private readonly _aimAssistForward = new THREE.Vector3();
 
 
@@ -597,6 +591,75 @@ export class GameEngine implements GameCommandPort {
       getDeploymentMode: () => this.activeDeploymentMode,
       getProgressionSave: () => this.stores.progression.save,
       getReplayMode: () => this.stores.mission.replayMode,
+    });
+
+    this.checkpointRestorer = new CheckpointRestorer({
+      systems: this.world,
+      state: this.missionState,
+      mission: {
+        getActiveMission: () => this.activeMission,
+        getAttemptContext: () => this.attemptContext,
+        getCheckpointSnapshot: () => this.activeCheckpointSnapshot,
+        getActiveScope: () => this.activeScope,
+        getActiveEntityScope: () => this.activeEntityScope,
+        restoreMissionState: (input) => {
+          this.activeMission = input.mission;
+          this.attemptContext = input.attemptContext;
+          this.activeCheckpointSnapshot = input.checkpointSnapshot;
+          this.activeScope = input.scope;
+          this.activeEntityScope = input.entityScope;
+        },
+        clearPendingDefeatPayload: () => {
+          this.pendingDefeatPayload = null;
+        },
+        clearSquadHudSummary: () => {
+          this.latestSquadHudSummary = undefined;
+        },
+      },
+      session: this.session,
+      loadCoordinator: this.loadCoordinator,
+      audio: this.audio,
+      input: this.input,
+      loop: this.loop,
+      pointerLockPolicy: this.pointerLockPolicy,
+      renderer: this.renderer,
+      resources: this.resourceManager,
+      vfx: this.vfx,
+      battlefieldVfx: this.battlefieldVfx,
+      surfaceDecals: this.surfaceDecals,
+      rulesEngine: this.rulesEngine,
+      simClock: this.simClock,
+      rng: this.rng,
+      telemetry: this.telemetry,
+      telemetryPublisher: this.telemetryPublisher,
+      hudPublisher: this.hudPublisher,
+      downedCoordinator: this.downedCoordinator,
+      playtestTracker: this.playtestTracker,
+      getDifficulty: () => this.stores.mission.difficulty,
+      getWorldData: () => this.worldData,
+      resetSessionStore: () => this.stores.session.resetSession(),
+      sendRestartLifecycle: () => {
+        this.lifecycle.send({ type: 'RESTART_MISSION' });
+      },
+      setDebugSimPaused: (paused) => this.stores.ui.setDebugSimPaused(paused),
+      setScreen: (screen) => this.stores.ui.setScreen(screen),
+      isCombatDebugExpanded: () =>
+        this.stores.ui.combatDebugOpen && !this.stores.ui.combatDebugCollapsed,
+      requestPointerLock: () => this.requestPointerLock(),
+      publishHudSnapshot: () => this.publishHudSnapshot(),
+      repopulateEntitiesAndPlayer: (mission, difficulty, entityScope, preferredWeapon, snapshot) =>
+        this.populateEntitiesAndPlayerStep(
+          mission,
+          difficulty,
+          entityScope,
+          preferredWeapon,
+          snapshot
+        ),
+      finalizeMissionLoad: (mission, difficulty, snapshot) =>
+        this.finalizeMissionLoadStep(mission, difficulty, snapshot, true),
+      rebuildMissionWorld: (mission, difficulty, scope, preferredWeapon, snapshot) =>
+        this.populateMissionWorld(mission, difficulty, scope, preferredWeapon, snapshot),
+      clearWorldState: () => this.clearWorldState(),
     });
 
     this.lifecycle.start();
@@ -991,122 +1054,7 @@ export class GameEngine implements GameCommandPort {
   }
 
   restartCheckpoint(): void {
-    if (!this.activeMission) return;
-    const mission = this.activeMission;
-    const difficulty = this.stores.mission.difficulty;
-    const currentWeaponId = this.weapons.getActiveState().config.id;
-    const scope: ResourceScope = `mission:${mission.id}`;
-    const entityScope: ResourceScope = `mission:${mission.id}:entities`;
-
-    // Player chose checkpoint recovery rather than abandoning a failed attempt
-    this.pendingDefeatPayload = null;
-    if (this.attemptContext) {
-      this.attemptContext.checkpointDeathsCount += 1;
-    }
-    const preservedAttempt = this.attemptContext;
-    const snapshotToRestore = this.activeCheckpointSnapshot;
-
-    this.loadCoordinator.invalidateActiveLoad();
-    this.audio.resume();
-    this.audio.unlock();
-    this.audio.stopMissionLoops();
-    this.input.clearAllInputs();
-    this.telemetry.recordMissionRestart();
-    this.playtestTracker.recordCheckpointRestart();
-
-    const canInPlace = this.session.canResetInPlace(
-      this.activeMission,
-      this.worldData,
-      this.activeScope,
-      this.activeEntityScope
-    );
-
-    if (canInPlace && this.activeEntityScope) {
-      // Fast (<8ms) in-place reset: keeps static chunks, BVHs, lighting, CSM & nav grid resident
-      this.session.resetDynamicStateInPlace({
-        scene: this.renderer.scene,
-        resourceManager: this.resourceManager,
-        entityScope: this.activeEntityScope,
-        vfx: this.vfx,
-        battlefieldVfx: this.battlefieldVfx,
-        surfaceDecals: this.surfaceDecals,
-        projectiles: this.projectiles,
-        explosives: this.explosives,
-        enemies: this.enemies,
-        vehicles: this.vehicles,
-        airCombat: this.airCombat,
-        healthPickups: this.healthPickups,
-        sustainment: this.sustainment,
-        friendlySquad: this.friendlySquad,
-        destruction: this.destruction,
-        cargoLiftManager: this.cargoLiftManager,
-        player: this.player,
-        collisionWorld: this.collisionWorld,
-        coordinator: this.coordinator,
-        telemetry: this.telemetry,
-        rulesEngine: this.rulesEngine,
-        hudPublisher: this.hudPublisher,
-        telemetryPublisher: this.telemetryPublisher,
-        simClock: this.simClock,
-        rng: this.rng,
-        snapshot: snapshotToRestore,
-      });
-
-      this.attemptContext = preservedAttempt;
-      this.activeCheckpointSnapshot = snapshotToRestore;
-      this.activeScope = scope;
-      this.activeEntityScope = entityScope;
-      this.activeMission = mission;
-      this.latestSquadHudSummary = undefined;
-      this.downedCoordinator.reset();
-      this.stores.session.resetSession();
-
-      this.populateEntitiesAndPlayerStep(
-        mission,
-        difficulty,
-        entityScope,
-        currentWeaponId,
-        snapshotToRestore ?? undefined
-      );
-      this.finalizeMissionLoadStep(
-        mission,
-        difficulty,
-        snapshotToRestore ?? undefined,
-        true
-      );
-    } else {
-      // Fallback full rebuild when static world is not resident
-      this.missionState.workerBridge?.dispose();
-      this.missionState.workerBridge = null;
-      this.clearWorldState();
-
-      this.attemptContext = preservedAttempt;
-      this.activeCheckpointSnapshot = snapshotToRestore;
-      this.activeScope = scope;
-      this.activeEntityScope = entityScope;
-      this.activeMission = mission;
-      this.stores.session.resetSession();
-
-      this.populateMissionWorld(
-        mission,
-        difficulty,
-        scope,
-        currentWeaponId,
-        snapshotToRestore ?? undefined
-      );
-    }
-
-    this.lifecycle.send({ type: 'RESTART_MISSION' });
-    this.audio.startMissionAmbienceAndMusic();
-    this.pointerLockPolicy.setSuppressNextAutoPause(false);
-    this.stores.ui.setDebugSimPaused(false);
-    this.loop.setPaused(false);
-    this.loop.start();
-    this.stores.ui.setScreen('playing');
-    if (!(this.stores.ui.combatDebugOpen && !this.stores.ui.combatDebugCollapsed)) {
-      this.requestPointerLock();
-    }
-    this.publishHudSnapshot();
+    this.checkpointRestorer.restart();
   }
 
   abortToMenu(targetScreen: 'title' | 'campaign' = 'campaign'): void {
