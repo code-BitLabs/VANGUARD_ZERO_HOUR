@@ -190,6 +190,12 @@ export class EngineFrameOrchestrator {
         );
       } else if (cue.kind === 'kill_feed' && cue.killFeedItem) {
         deps.pushKillFeed(cue.killFeedItem);
+      } else if (
+        cue.kind === 'damage_arc' &&
+        cue.angleRad !== undefined &&
+        cue.intensity !== undefined
+      ) {
+        deps.hudPublisher.queueDamageArc(cue.angleRad, cue.intensity);
       } else if (cue.kind === 'alert' && cue.text) {
         missionDirector.showAlert(cue.text, cue.durationSec ?? 3.0);
       } else if (cue.kind === 'subtitle' && cue.text) {

@@ -1,7 +1,7 @@
 import type { HitKind, KillFeedItem } from '@/src/schemas/events.schema';
 
 export interface UiFeedCue {
-  kind: 'kill_feed' | 'hit_feedback' | 'alert' | 'subtitle';
+  kind: 'kill_feed' | 'hit_feedback' | 'alert' | 'subtitle' | 'damage_arc';
   text?: string;
   durationSec?: number;
   isHeadshot?: boolean;
@@ -9,6 +9,10 @@ export interface UiFeedCue {
   damage?: number;
   hitKind?: HitKind;
   killFeedItem?: KillFeedItem;
+  /** Relative yaw (rad) of the incoming damage source; only set for `damage_arc` cues. */
+  angleRad?: number;
+  /** 0..1 severity of the incoming hit; only set for `damage_arc` cues. */
+  intensity?: number;
 }
 
 /**
@@ -51,6 +55,8 @@ export class PresentationCueBuffer {
     slot.text = undefined;
     slot.durationSec = undefined;
     slot.killFeedItem = undefined;
+    slot.angleRad = undefined;
+    slot.intensity = undefined;
     return true;
   }
 
@@ -65,6 +71,8 @@ export class PresentationCueBuffer {
     slot.isKill = undefined;
     slot.damage = undefined;
     slot.hitKind = undefined;
+    slot.angleRad = undefined;
+    slot.intensity = undefined;
     return true;
   }
 
@@ -79,6 +87,8 @@ export class PresentationCueBuffer {
     slot.isKill = undefined;
     slot.damage = undefined;
     slot.hitKind = undefined;
+    slot.angleRad = undefined;
+    slot.intensity = undefined;
     return true;
   }
 
@@ -93,6 +103,28 @@ export class PresentationCueBuffer {
     slot.isKill = undefined;
     slot.damage = undefined;
     slot.hitKind = undefined;
+    slot.angleRad = undefined;
+    slot.intensity = undefined;
+    return true;
+  }
+
+  /**
+   * Directional damage feedback. The player knows the relative angle; this slot carries it to
+   * presentation without gameplay importing the UI store.
+   */
+  public pushUiDamageArc(angleRad: number, intensity: number): boolean {
+    if (this.uiCount >= this.uiCapacity) return false;
+    const slot = this.uiSlots[this.uiCount++];
+    slot.kind = 'damage_arc';
+    slot.angleRad = angleRad;
+    slot.intensity = intensity;
+    slot.text = undefined;
+    slot.durationSec = undefined;
+    slot.isHeadshot = undefined;
+    slot.isKill = undefined;
+    slot.damage = undefined;
+    slot.hitKind = undefined;
+    slot.killFeedItem = undefined;
     return true;
   }
 

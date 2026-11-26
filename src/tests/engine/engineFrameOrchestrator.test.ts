@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { describe, expect, it, vi } from 'vitest';
+import { HudSnapshotPublisher } from '@/src/engine/adapters/HudSnapshotPublisher';
 import { EngineFrameOrchestrator } from '@/src/engine/frame/EngineFrameOrchestrator';
+import { gameSessionStore } from '@/src/stores/gameSessionStore';
 
 function makeOrchestrator(overrides: Record<string, unknown> = {}) {
   const cueBuffer = {
@@ -40,6 +42,7 @@ function makeOrchestrator(overrides: Record<string, unknown> = {}) {
     duckMusic: vi.fn(),
     hudPublish: vi.fn(),
     queueHitFeedback: vi.fn(),
+    queueDamageArc: vi.fn(),
     flushHitFeedback: vi.fn(),
     tickDamageArcDecay: vi.fn(),
     stepAndPublish: vi.fn(),
@@ -97,6 +100,7 @@ function makeOrchestrator(overrides: Record<string, unknown> = {}) {
     hudPublisher: {
       publish: f.hudPublish,
       queueHitFeedback: f.queueHitFeedback,
+      queueDamageArc: f.queueDamageArc,
       flushHitFeedback: f.flushHitFeedback,
       tickDamageArcDecay: f.tickDamageArcDecay,
     },
@@ -204,6 +208,27 @@ describe('EngineFrameOrchestrator', () => {
     expect(deps.f.queueHitFeedback).toHaveBeenCalledWith(true, false, 30, 'flesh');
     expect(deps.f.pushKillFeed).toHaveBeenCalledWith({ id: 'kf_1' });
     expect(deps.f.flushHitFeedback).toHaveBeenCalledTimes(1);
+  });
+
+  it('routes a drained damage-arc cue to the HUD publisher', () => {
+    const deps = makeOrchestrator();
+    deps.cueBuffer.cues.push({ kind: 'damage_arc', angleRad: Math.PI / 2, intensity: 0.8 });
+
+    deps.orchestrator.fixedStep(1 / 60);
+
+    expect(deps.f.queueDamageArc).toHaveBeenCalledWith(Math.PI / 2, 0.8);
+  });
+
+  it('surfaces a drained damage-arc cue in the session store', () => {
+    const deps = makeOrchestrator({ hudPublisher: new HudSnapshotPublisher() });
+    deps.cueBuffer.cues.push({ kind: 'damage_arc', angleRad: -Math.PI / 2, intensity: 0.6 });
+
+    deps.orchestrator.fixedStep(1 / 60);
+
+    const arcs = gameSessionStore.getState().damageArcs;
+    expect(arcs).toHaveLength(1);
+    expect(arcs[0].angleRad).toBeCloseTo(-Math.PI / 2, 5);
+    expect(arcs[0].intensity).toBeCloseTo(0.6, 5);
   });
 
   it('locks the extraction attempt to a single report per approach', () => {
