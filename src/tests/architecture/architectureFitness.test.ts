@@ -532,4 +532,19 @@ describe('Architecture Fitness Gates (Rules A, A2, B, C, E, F)', () => {
     }
     expect(violations).toEqual([]);
   });
+
+  it('Rule L: only applyMissionDeployment.ts may call SimulationWorld.configureMission', () => {
+    // A second configuration path reintroduces the "forgot to wire X" class while the gate stays green.
+    // If this fails, the listed file is a real second path - do not add it to an allowlist.
+    const ALLOWED_CALLER = 'src/engine/composition/applyMissionDeployment.ts';
+    const violations: string[] = [];
+
+    for (const file of absFiles) {
+      const rel = toRel(file);
+      if (rel === ALLOWED_CALLER || rel.includes('/tests/')) continue;
+      const content = fs.readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
+      if (/\.configureMission\s*\(/.test(content)) violations.push(rel);
+    }
+    expect(violations).toEqual([]);
+  });
 });
