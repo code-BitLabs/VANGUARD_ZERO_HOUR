@@ -27,6 +27,7 @@ import { Difficulty } from '@/src/schemas/common.schema';
 import { useMissionSelectionStore } from '@/src/stores/missionSelectionStore';
 import { useProgressionStore } from '@/src/stores/progressionStore';
 import { useViewportMode } from '@/src/ui/app/useViewportMode';
+import { BriefingDossier } from '@/src/ui/features/campaign/BriefingDossier';
 import { Button } from '@/src/ui/primitives/Button';
 
 export type SecondaryDrawerTab = 'intel' | 'rules' | 'performance' | 'controls' | 'briefing';
@@ -187,41 +188,7 @@ export function CampaignSecondaryDrawers({
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-4 space-y-4">
-          {openTab === 'briefing' && (
-            <div className="space-y-4" data-testid="drawer-content-briefing">
-              <div>
-                <div className="font-mono text-[10px] uppercase tracking-wider text-amber-400">
-                  Full Operational Briefing
-                </div>
-                <p className="text-sm text-zinc-200 leading-relaxed mt-1.5">{mission.briefing}</p>
-              </div>
-
-              <div className="border-t border-zinc-800 pt-3 space-y-2">
-                <div className="font-mono text-[10px] uppercase tracking-wider text-cyan-400">
-                  Staged Mission Objectives ({mission.objectives.length})
-                </div>
-                <div className="space-y-2">
-                  {mission.objectives.map((obj, idx) => (
-                    <div
-                      key={obj.id}
-                      className="bg-[#141920] border border-zinc-800 p-3 rounded-sm flex items-start justify-between gap-3"
-                    >
-                      <div>
-                        <div className="font-mono text-[10px] text-amber-400 uppercase">
-                          Stage {obj.stageIndex ?? idx + 1} · {!obj.isOptional ? 'Primary' : 'Optional'}
-                        </div>
-                        <div className="text-sm font-semibold text-white mt-0.5">{obj.title}</div>
-                        <p className="text-xs text-zinc-400 mt-0.5">{obj.description}</p>
-                      </div>
-                      <span className="font-mono text-xs text-zinc-300 tabular-nums shrink-0">
-                        Target {obj.targetCount}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-          )}
+          {openTab === 'briefing' && <BriefingDossier mission={mission} />}
 
           {openTab === 'intel' && (
             <div className="space-y-4" data-testid="drawer-content-intel">
