@@ -31,6 +31,21 @@ export interface SaveLoadResult {
   recoveredFromStaging?: boolean;
 }
 
+export type SaveFailureReason = 'invalid_payload' | 'quota' | 'unavailable' | 'exception';
+
+/**
+ * Discriminated commit outcome. Callers that do not care may ignore the value; callers that
+ * own a player-visible mutation must inspect it, because `ok: false` means the mutation is
+ * live in memory but will not survive a reload.
+ */
+export type SaveResult =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly reason: SaveFailureReason };
+
+function failureReason(quotaExceeded: boolean): SaveFailureReason {
+  return quotaExceeded ? 'quota' : 'unavailable';
+}
+
 function tryDecodeStoredSlot(rawStr: string | null): {
   parsed: unknown;
   validEnvelope: boolean;
@@ -157,9 +172,9 @@ export class SaveManager {
    * 3. Copy previous verified SAVE_KEY to BACKUP_KEY.
    * 4. Promote envelope to SAVE_KEY and remove STAGING_KEY.
    */
-  static saveProgression(save: ProgressionSave): boolean {
+  static saveProgression(save: ProgressionSave): SaveResult {
     const validated = ProgressionSaveSchema.safeParse({ ...save, updatedAt: Date.now() });
-    if (!validated.success) return false;
+    if (!validated.success) return { ok: false, reason: 'invalid_payload' };
     try {
       const encoded = encodeEnvelope(validated.data);
       // Phase 1: Stage new snapshot
@@ -169,7 +184,9 @@ export class SaveManager {
         safeRemoveItem(BACKUP_KEY);
         safeRemoveItem(STAGING_KEY);
         const directRetry = safeSetItem(SAVE_KEY, encoded);
-        return directRetry.ok;
+        return directRetry.ok
+          ? { ok: true }
+          : { ok: false, reason: failureReason(directRetry.quotaExceeded) };
       }
 
       // Phase 2: Preserve previous verified primary in backup (non-fatal if backup quota is tight)
@@ -193,10 +210,12 @@ export class SaveManager {
       } else {
         safeRemoveItem(STAGING_KEY);
       }
-      return primaryRes.ok;
+      return primaryRes.ok
+        ? { ok: true }
+        : { ok: false, reason: failureReason(primaryRes.quotaExceeded) };
     } catch (err) {
       SaveManager.recordWarning('Failed to commit progression save', err);
-      return false;
+      return { ok: false, reason: 'exception' };
     }
   }
 

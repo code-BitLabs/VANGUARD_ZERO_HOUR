@@ -23,6 +23,7 @@ import {
 import { ProgressionSave } from '@/src/schemas/save.schema';
 import { WeaponId, WeaponUpgradeKey } from '@/src/schemas/weapon.schema';
 import { SaveManager } from '@/src/storage/SaveManager';
+import { persistProgressionSave } from './progressionPersistence';
 
 export { UPGRADE_COSTS, EXPEDITE_RECOVERY_REQ_COST };
 export type {
@@ -76,7 +77,7 @@ export const progressionStore = createStore<ProgressionStoreState>()(
     toggleModifier: (modifierId) => {
       const nextSave = CampaignProgressionService.toggleReplayModifier(get().save, modifierId);
       set({ save: nextSave });
-      SaveManager.saveProgression(nextSave);
+      persistProgressionSave(nextSave);
     },
 
     clearModifiers: () => {
@@ -84,14 +85,14 @@ export const progressionStore = createStore<ProgressionStoreState>()(
       if ((current.activeModifiers ?? []).length === 0) return;
       const nextSave = CampaignProgressionService.clearReplayModifiers(current);
       set({ save: nextSave });
-      SaveManager.saveProgression(nextSave);
+      persistProgressionSave(nextSave);
     },
 
     spendRequisition: (amount) => {
       const { nextSave, ok } = ArmoryService.spendRequisitionFromSave(get().save, amount);
       if (!ok) return false;
       set({ save: nextSave });
-      SaveManager.saveProgression(nextSave);
+      persistProgressionSave(nextSave);
       return true;
     },
 
@@ -99,7 +100,7 @@ export const progressionStore = createStore<ProgressionStoreState>()(
       const { nextSave, ok } = ArmoryService.upgradeWeaponStat(get().save, weaponId, key);
       if (!ok) return false;
       set({ save: nextSave });
-      SaveManager.saveProgression(nextSave);
+      persistProgressionSave(nextSave);
       return true;
     },
 
@@ -110,7 +111,7 @@ export const progressionStore = createStore<ProgressionStoreState>()(
         result
       );
       set({ save: nextSave });
-      SaveManager.saveProgression(nextSave);
+      persistProgressionSave(nextSave);
       void SaveManager.appendCombatLog(combatLog);
       return outcome;
     },
@@ -123,21 +124,21 @@ export const progressionStore = createStore<ProgressionStoreState>()(
       );
       if (committedCount === 0) return 0;
       set({ save: nextSave });
-      SaveManager.saveProgression(nextSave);
+      persistProgressionSave(nextSave);
       return committedCount;
     },
 
     updateMissionLoadout: (partial) => {
       const nextSave = LoadoutValidationService.updateActiveMissionLoadout(get().save, partial);
       set({ save: nextSave });
-      SaveManager.saveProgression(nextSave);
+      persistProgressionSave(nextSave);
     },
 
     applyLoadoutPreset: (presetId) => {
       const { nextSave, ok } = LoadoutValidationService.applyPresetToSave(get().save, presetId);
       if (!ok) return false;
       set({ save: nextSave });
-      SaveManager.saveProgression(nextSave);
+      persistProgressionSave(nextSave);
       return true;
     },
 
@@ -148,7 +149,7 @@ export const progressionStore = createStore<ProgressionStoreState>()(
         config
       );
       set({ save: nextSave });
-      SaveManager.saveProgression(nextSave);
+      persistProgressionSave(nextSave);
       return preset;
     },
 
@@ -159,7 +160,7 @@ export const progressionStore = createStore<ProgressionStoreState>()(
       );
       if (!ok) return false;
       set({ save: nextSave });
-      SaveManager.saveProgression(nextSave);
+      persistProgressionSave(nextSave);
       return true;
     },
 
@@ -171,7 +172,7 @@ export const progressionStore = createStore<ProgressionStoreState>()(
       );
       if (result.ok && nextSave !== get().save) {
         set({ save: nextSave });
-        SaveManager.saveProgression(nextSave);
+        persistProgressionSave(nextSave);
       }
       return result;
     },
@@ -185,7 +186,7 @@ export const progressionStore = createStore<ProgressionStoreState>()(
       );
       if (!ok) return false;
       set({ save: nextSave });
-      SaveManager.saveProgression(nextSave);
+      persistProgressionSave(nextSave);
       return true;
     },
 
@@ -197,7 +198,7 @@ export const progressionStore = createStore<ProgressionStoreState>()(
       );
       if (!ok) return false;
       set({ save: nextSave });
-      SaveManager.saveProgression(nextSave);
+      persistProgressionSave(nextSave);
       return true;
     },
 
@@ -209,7 +210,7 @@ export const progressionStore = createStore<ProgressionStoreState>()(
         attachments
       );
       set({ save: nextSave });
-      SaveManager.saveProgression(nextSave);
+      persistProgressionSave(nextSave);
       return build;
     },
 
@@ -217,7 +218,7 @@ export const progressionStore = createStore<ProgressionStoreState>()(
       const { nextSave, ok } = ArmoryService.removeNamedWeaponBuild(get().save, buildId);
       if (!ok) return false;
       set({ save: nextSave });
-      SaveManager.saveProgression(nextSave);
+      persistProgressionSave(nextSave);
       return true;
     },
 
@@ -225,7 +226,7 @@ export const progressionStore = createStore<ProgressionStoreState>()(
       const { nextSave, ok } = ArmoryService.unlockCosmeticItem(get().save, kind, id);
       if (!ok) return false;
       set({ save: nextSave });
-      SaveManager.saveProgression(nextSave);
+      persistProgressionSave(nextSave);
       return true;
     },
 
@@ -236,13 +237,13 @@ export const progressionStore = createStore<ProgressionStoreState>()(
         customization
       );
       set({ save: nextSave });
-      SaveManager.saveProgression(nextSave);
+      persistProgressionSave(nextSave);
     },
 
     setPlayerCustomization: (customization) => {
       const nextSave = LoadoutValidationService.updatePlayerCustomization(get().save, customization);
       set({ save: nextSave });
-      SaveManager.saveProgression(nextSave);
+      persistProgressionSave(nextSave);
     },
 
     expediteOperatorRecovery: (operatorId) => {
@@ -252,14 +253,14 @@ export const progressionStore = createStore<ProgressionStoreState>()(
       );
       if (!ok) return false;
       set({ save: nextSave });
-      SaveManager.saveProgression(nextSave);
+      persistProgressionSave(nextSave);
       return true;
     },
 
     toggleIronmanSquad: () => {
       const nextSave = CampaignProgressionService.toggleIronmanMode(get().save);
       set({ save: nextSave });
-      SaveManager.saveProgression(nextSave);
+      persistProgressionSave(nextSave);
     },
 
     resetAllProgress: () => {
