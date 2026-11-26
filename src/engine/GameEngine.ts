@@ -101,6 +101,7 @@ import { MissionLifecycleLoader } from '@/src/engine/lifecycle/MissionLifecycleL
 import { planMissionDeployment } from '@/src/engine/lifecycle/MissionDeploymentPlanner';
 import { MissionLoadCoordinator } from '@/src/engine/lifecycle/MissionLoadCoordinator';
 import { PerformanceGovernor } from '@/src/engine/telemetry/PerformanceGovernor';
+import { EnginePerfProbe } from '@/src/engine/telemetry/EnginePerfProbe';
 import { PerformanceMonitor } from '@/src/engine/telemetry/PerformanceMonitor';
 import { PbrMaterialLibrary } from '@/src/core/resources/PbrMaterialLibrary';
 import { SpatialAcousticEngine } from '@/src/audio/SpatialAcousticEngine';
@@ -222,7 +223,7 @@ export class GameEngine implements GameCommandPort {
     normalZ: 0,
     collider: null,
   };
-  private readonly _perfProbeFramesMs: number[] = [];
+  private readonly perfProbe = new EnginePerfProbe();
   private readonly _motionScaleScratch = {
     cameraShakeIntensity: 1,
     reducedMotion: false,
@@ -512,7 +513,35 @@ export class GameEngine implements GameCommandPort {
         this._audioOcclusionRayHit
       );
     });
-    this.registerOptInPerfProbe();
+    this.perfProbe.registerWindowApi(
+      () => ({
+        screen: this.stores.ui.screen,
+        missionId: this.activeMission?.id ?? null,
+        gpuFrameMs: this.renderer.getGpuFrameMs() ?? 0,
+        drawInfo: this.renderer.getDrawInfo(),
+        postProcess: this.renderer.getPostProcessState(),
+        occludedSpatialAudioCount: this.audio.getOccludedSpatialCount(),
+        resourceCounts: (() => {
+          const snap = this.resourceManager.getSnapshot();
+          return {
+            shared: snap.sharedCount,
+            mission: snap.missionCount,
+            pooled: snap.pooledCount,
+            total: snap.sharedCount + snap.missionCount + snap.pooledCount,
+          };
+        })(),
+      }),
+      () => {
+        if (typeof window === 'undefined') return false;
+        const searchParams = new URLSearchParams(window.location?.search ?? '');
+        return isEnvDevModeAllowed() && searchParams.get('perfProbe') === '1';
+      },
+      () => ({
+        restartCheckpoint: () => this.restartCheckpoint(),
+        startMission: (missionId: number, difficulty: Difficulty = 'normal') =>
+          this.startMission(missionId, difficulty),
+      })
+    );
 
     this.combatDamage.configure({
       audio: this.audio,
@@ -2326,12 +2355,7 @@ export class GameEngine implements GameCommandPort {
 
   private onFrameMeasured = (frameMs: number, rawDt = 1 / 60): void => {
     if (this.stores.ui.screen !== 'playing') return;
-    if (this._perfProbeFramesMs.length < 360) {
-      this._perfProbeFramesMs.push(frameMs);
-    } else {
-      this._perfProbeFramesMs.shift();
-      this._perfProbeFramesMs.push(frameMs);
-    }
+    this.perfProbe.record(frameMs);
     const dt = Number.isFinite(rawDt) ? Math.max(0.001, Math.min(0.05, rawDt)) : 1 / 60;
     this.graphicsCoordinator.recordFrameAndAdapt(frameMs, this.monitor, dt);
 
@@ -2346,53 +2370,6 @@ export class GameEngine implements GameCommandPort {
       this.enemies.getActiveCount()
     );
   };
-
-  private registerOptInPerfProbe(): void {
-    if (typeof window === 'undefined') {
-      return;
-    }
-    const searchParams = new URLSearchParams(window.location?.search ?? '');
-    if (!isEnvDevModeAllowed() || searchParams.get('perfProbe') !== '1') {
-      return;
-    }
-    const win = window as unknown as Record<string, unknown>;
-    win.__VANGUARD_PERF_PROBE__ = {
-      getSnapshot: () => {
-        const sorted = [...this._perfProbeFramesMs].sort((a, b) => a - b);
-        const pct = (p: number) =>
-          sorted.length === 0 ? 0 : sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))];
-        return {
-          screen: this.stores.ui.screen,
-          missionId: this.activeMission?.id ?? null,
-          sampleCount: sorted.length,
-          frameMsP50: Number(pct(0.5).toFixed(2)),
-          frameMsP95: Number(pct(0.95).toFixed(2)),
-          frameMsP99: Number(pct(0.99).toFixed(2)),
-          gpuFrameMs: this.renderer.getGpuFrameMs(),
-          drawInfo: this.renderer.getDrawInfo(),
-          postProcess: this.renderer.getPostProcessState(),
-          occludedSpatialAudioCount: this.audio.getOccludedSpatialCount(),
-          resourceCounts: (() => {
-            const snap = this.resourceManager.getSnapshot();
-            return {
-              shared: snap.sharedCount,
-              mission: snap.missionCount,
-              pooled: snap.pooledCount,
-              total: snap.sharedCount + snap.missionCount + snap.pooledCount,
-            };
-          })(),
-        };
-      },
-      resetSamples: () => {
-        this._perfProbeFramesMs.length = 0;
-      },
-      restartCheckpoint: () => {
-        this.restartCheckpoint();
-      },
-      startMission: (missionId: number, difficulty: Difficulty = 'normal') =>
-        this.startMission(missionId, difficulty),
-    };
-  }
 
   private computeTouchAimFrictionScale(): number {
     const inputSettings = this.stores.settings.input;
