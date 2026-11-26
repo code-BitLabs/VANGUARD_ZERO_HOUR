@@ -417,251 +417,20 @@ export class GameEngine implements GameCommandPort {
     });
     this.actionRouter = inputRouting.actionRouter;
     this.downedCoordinator = inputRouting.downedCoordinator;
-    this.frameOrchestrator = new EngineFrameOrchestrator({
-      systems: this.world,
-      world: this.world,
-      renderer: this.renderer,
-      resources: this.resourceManager,
-      audio: this.audio,
-      input: this.input,
-      vfx: this.vfx,
-      battlefieldVfx: this.battlefieldVfx,
-      surfaceDecals: this.surfaceDecals,
-      chunkManager: this.chunkManager,
-      governor: this.governor,
-      monitor: this.monitor,
-      hudPublisher: this.hudPublisher,
-      getTelemetryPublisher: () => this.telemetryPublisher,
-      perfProbe: this.perfProbe,
-      worldScenePresenter: this.worldScenePresenter,
-      audioPresenter: this.audioPresenter,
-      downedCoordinator: this.downedCoordinator,
-      playtestTracker: this.playtestTracker,
-      squadDialogue: this.squadDialogue,
-      encounterDirector: this.encounterDirector,
-      soloDirector: this.soloDirector,
-      debugRenderer: this.debugRenderer,
-      getGraphicsCoordinator: () => this.graphicsCoordinator,
-      getScreen: () => this.stores.ui.screen,
-      getSettings: () => this.stores.settings,
-      getMissionDirector: () => this.missionDirector,
-      getActiveMission: () => this.activeMission,
-      getActiveModifiers: () => this.missionState.modifiers,
-      getDeploymentMode: () => this.activeDeploymentMode,
-      getLights: () => this.lights,
-      getWorldData: () => this.worldData,
-      getMissionEnhancement: () => this.missionEnhancement,
-      sampleInput: () => this.actionRouter.routeSampleInput(),
-      getActiveScope: () => this.activeEntityScope ?? this.activeScope,
-      getWorkerBridge: () => this.missionState.workerBridge,
-      pushKillFeed: (entry) => this.stores.session.pushKillFeed(entry),
-      buildSustainmentContext: () => this.buildSustainmentContext(),
-      isPlayerNearSupplySwapStation: () => this.isPlayerNearSupplySwapStation(),
-      getMotionScaleSettings: () => this.getMotionScaleSettings(),
-      getLatestSquadHudSummary: () => this.latestSquadHudSummary,
-      getTouchAimFrictionScale: () => this.computeTouchAimFrictionScale(),
-      completeMission: (victory) => this.completeMission(victory),
-    });
-
-    const frame = createFrameStack({
-      callbacks: {
-        sampleInput: this.onSampleInput,
-        fixedStep: this.onFixedStep,
-        scheduleAI: this.onScheduleAI,
-        endSubsteps: this.onEndSubsteps,
-        updateAnimationAndVfx: this.onUpdateVfx,
-        updateAudio: this.onUpdateAudio,
-        render: this.onRender,
-        publishUiSnapshot: this.publishHudSnapshot,
-        onFrameMeasured: this.onFrameMeasured,
-      },
-      systems: this.world,
-      renderer: this.renderer,
-      resources: this.resourceManager,
-      assetManager: this.assetManager,
-      governor: this.governor,
-      pbrLibrary: this.pbrLibrary,
-      spatialAcoustics: this.spatialAcoustics,
-      battlefieldVfx: this.battlefieldVfx,
-      surfaceDecals: this.surfaceDecals,
-      vfx: this.vfx,
-      debugRenderer: this.debugRenderer,
-      monitor: this.monitor,
-      rulesEngine: this.rulesEngine,
-      chunkManager: this.chunkManager,
-      input: this.input,
-      audio: this.audio,
-      contextLoss: this.contextLoss,
-      getGraphics: () => this.stores.settings.graphics,
-      ui: this.stores.ui,
-      markTexturesNeedUpdate: () => {
-        this.assetManager.markTexturesNeedUpdate();
-        this.pbrLibrary.markTexturesNeedUpdate();
-        this.surfaceDecals.markTexturesNeedUpdate();
-        this.battlefieldVfx.markTexturesNeedUpdate();
-        this.vfx.markTexturesNeedUpdate();
-      },
-      getLights: () => this.lights,
-      setLoadProgress: (progress) => this.stores.session.setLoadProgress(progress),
-    });
-    this.loop = frame.loop;
-    this.graphicsCoordinator = frame.graphicsCoordinator;
-    this.telemetryPublisher = frame.telemetryPublisher;
-    this.missionLoader = frame.missionLoader;
-
-    const missionRuntime = createMissionRuntimeStack({
-      systems: this.world,
-      encounterDirector: this.encounterDirector,
-      audio: this.audio,
-      renderer: this.renderer,
-      hudPublisher: this.hudPublisher,
-      soloDirector: this.soloDirector,
-      playtestTracker: this.playtestTracker,
-      vfx: this.vfx,
-      loop: this.loop,
-      input: this.input,
-      graphicsCoordinator: this.graphicsCoordinator,
-      spatialAcoustics: this.spatialAcoustics,
-      resources: this.resourceManager,
-      getActiveMission: () => this.activeMission,
-      getMissionDirector: () => this.missionDirector,
-      getWorldData: () => this.worldData,
-      getDeploymentMode: () => this.activeDeploymentMode,
-      getDifficulty: () => this.stores.mission.difficulty,
-      getActiveModifierEffects: () => this.missionState.modifierEffects,
-      getActiveModifiers: () => this.missionState.modifiers,
-      getActiveOperationRunId: () => this.activeOperationRunId,
-      getWeaponKillsMap: () => this.missionState.weaponKills,
-      getAttemptContext: () => this.attemptContext,
-      getActiveCheckpointSnapshot: () => this.activeCheckpointSnapshot,
-      isDownedActive: () => this.downedCoordinator.isDowned,
-      setDownedActive: (d) => {
-        this.downedCoordinator.forceState(d, this.downedCoordinator.timerSec);
-      },
-      setDownedTimerSec: (t) => {
-        this.downedCoordinator.forceState(this.downedCoordinator.isDowned, t);
-      },
-      setPendingDefeatPayload: (p) => {
-        this.pendingDefeatPayload = p;
-      },
-      publishHudSnapshot: () => this.publishHudSnapshot(),
-      sendMissionEndedLifecycle: () => {
-        this.lifecycle.send({ type: 'MISSION_ENDED' });
-      },
-      releasePointerLock: () => {
-        this.releasePointerLockForDebug();
-      },
-      requestPointerLock: () => {
-        this.requestPointerLock();
-      },
-      pauseMission: () => {
-        this.pauseMission();
-      },
-    });
-    this.sustainmentService = missionRuntime.sustainmentService;
-    this.interactionService = missionRuntime.interactionService;
-    this.debriefCoordinator = missionRuntime.debriefCoordinator;
-    this.settingsCoordinator = missionRuntime.settingsCoordinator;
-    this.deployment = new MissionDeploymentBuilder({
-      systems: this.world,
-      state: this.missionState,
-      rng: this.rng,
-      renderer: this.renderer,
-      resources: this.resourceManager,
-      missionLoader: this.missionLoader,
-      monitor: this.monitor,
-      rulesEngine: this.rulesEngine,
-      downedCoordinator: this.downedCoordinator,
-      hudPublisher: this.hudPublisher,
-      playtestTracker: this.playtestTracker,
-      squadDialogue: this.squadDialogue,
-      soloDirector: this.soloDirector,
-      encounterDirector: this.encounterDirector,
-      resetActionRouter: () => this.actionRouter.reset(),
-      resetFrameState: () => this.frameOrchestrator.reset(),
-      emitSquadDialogue: (input) => this.emitSquadDialogue(input),
-      clearSquadHudSummary: () => {
-        this.latestSquadHudSummary = undefined;
-      },
-      clearSuppressorFlag: () => {
-        this.friendlySuppressorActiveThisTick = false;
-      },
-      getWorldData: () => this.worldData,
-      getActiveScope: () => this.activeScope,
-      getDeploymentMode: () => this.activeDeploymentMode,
-      getProgressionSave: () => this.stores.progression.save,
-      getReplayMode: () => this.stores.mission.replayMode,
-    });
-
-    this.checkpointRestorer = new CheckpointRestorer({
-      systems: this.world,
-      state: this.missionState,
-      mission: {
-        getActiveMission: () => this.activeMission,
-        getAttemptContext: () => this.attemptContext,
-        getCheckpointSnapshot: () => this.activeCheckpointSnapshot,
-        getActiveScope: () => this.activeScope,
-        getActiveEntityScope: () => this.activeEntityScope,
-        restoreMissionState: (input) => {
-          this.activeMission = input.mission;
-          this.attemptContext = input.attemptContext;
-          this.activeCheckpointSnapshot = input.checkpointSnapshot;
-          this.activeScope = input.scope;
-          this.activeEntityScope = input.entityScope;
-        },
-        clearPendingDefeatPayload: () => {
-          this.pendingDefeatPayload = null;
-        },
-        clearSquadHudSummary: () => {
-          this.latestSquadHudSummary = undefined;
-        },
-      },
-      session: this.session,
-      loadCoordinator: this.loadCoordinator,
-      audio: this.audio,
-      input: this.input,
-      loop: this.loop,
-      pointerLockPolicy: this.pointerLockPolicy,
-      renderer: this.renderer,
-      resources: this.resourceManager,
-      vfx: this.vfx,
-      battlefieldVfx: this.battlefieldVfx,
-      surfaceDecals: this.surfaceDecals,
-      rulesEngine: this.rulesEngine,
-      simClock: this.simClock,
-      rng: this.rng,
-      telemetry: this.telemetry,
-      telemetryPublisher: this.telemetryPublisher,
-      hudPublisher: this.hudPublisher,
-      downedCoordinator: this.downedCoordinator,
-      playtestTracker: this.playtestTracker,
-      getDifficulty: () => this.stores.mission.difficulty,
-      getWorldData: () => this.worldData,
-      resetSessionStore: () => this.stores.session.resetSession(),
-      sendRestartLifecycle: () => {
-        this.lifecycle.send({ type: 'RESTART_MISSION' });
-      },
-      setDebugSimPaused: (paused) => this.stores.ui.setDebugSimPaused(paused),
-      setScreen: (screen) => this.stores.ui.setScreen(screen),
-      isCombatDebugExpanded: () =>
-        this.stores.ui.combatDebugOpen && !this.stores.ui.combatDebugCollapsed,
-      requestPointerLock: () => this.requestPointerLock(),
-      publishHudSnapshot: () => this.publishHudSnapshot(),
-      repopulateEntitiesAndPlayer: (mission, difficulty, entityScope, preferredWeapon, snapshot) =>
-        this.populateEntitiesAndPlayerStep(
-          mission,
-          difficulty,
-          entityScope,
-          preferredWeapon,
-          snapshot
-        ),
-      finalizeMissionLoad: (mission, difficulty, snapshot) =>
-        this.finalizeMissionLoadStep(mission, difficulty, snapshot, true),
-      rebuildMissionWorld: (mission, difficulty, scope, preferredWeapon, snapshot) =>
-        this.populateMissionWorld(mission, difficulty, scope, preferredWeapon, snapshot),
-      clearWorldState: () => this.clearWorldState(),
-    });
-
+    const frameRuntime = this.createFrameRuntime();
+    this.frameOrchestrator = frameRuntime.orchestrator;
+    this.loop = frameRuntime.loop;
+    this.graphicsCoordinator = frameRuntime.graphicsCoordinator;
+    this.telemetryPublisher = frameRuntime.telemetryPublisher;
+    this.missionLoader = frameRuntime.missionLoader;
+    const application = this.createMissionApplicationServices();
+    this.sustainmentService = application.sustainmentService;
+    this.interactionService = application.interactionService;
+    this.debriefCoordinator = application.debriefCoordinator;
+    this.settingsCoordinator = application.settingsCoordinator;
+    const recovery = this.createDeploymentServices();
+    this.deployment = recovery.deployment;
+    this.checkpointRestorer = recovery.checkpointRestorer;
     this.lifecycle.start();
     this.lifecycle.send({ type: 'READY' });
 
@@ -1300,5 +1069,262 @@ export class GameEngine implements GameCommandPort {
     this.renderer.dispose();
     this.resourceManager.disposeAll();
     this.stores.dispose();
+  }
+
+  private createFrameRuntime() {
+    const orchestrator = new EngineFrameOrchestrator({
+      systems: this.world,
+      world: this.world,
+      renderer: this.renderer,
+      resources: this.resourceManager,
+      audio: this.audio,
+      input: this.input,
+      vfx: this.vfx,
+      battlefieldVfx: this.battlefieldVfx,
+      surfaceDecals: this.surfaceDecals,
+      chunkManager: this.chunkManager,
+      governor: this.governor,
+      monitor: this.monitor,
+      hudPublisher: this.hudPublisher,
+      getTelemetryPublisher: () => this.telemetryPublisher,
+      perfProbe: this.perfProbe,
+      worldScenePresenter: this.worldScenePresenter,
+      audioPresenter: this.audioPresenter,
+      downedCoordinator: this.downedCoordinator,
+      playtestTracker: this.playtestTracker,
+      squadDialogue: this.squadDialogue,
+      encounterDirector: this.encounterDirector,
+      soloDirector: this.soloDirector,
+      debugRenderer: this.debugRenderer,
+      getGraphicsCoordinator: () => this.graphicsCoordinator,
+      getScreen: () => this.stores.ui.screen,
+      getSettings: () => this.stores.settings,
+      getMissionDirector: () => this.missionDirector,
+      getActiveMission: () => this.activeMission,
+      getActiveModifiers: () => this.missionState.modifiers,
+      getDeploymentMode: () => this.activeDeploymentMode,
+      getLights: () => this.lights,
+      getWorldData: () => this.worldData,
+      getMissionEnhancement: () => this.missionEnhancement,
+      sampleInput: () => this.actionRouter.routeSampleInput(),
+      getActiveScope: () => this.activeEntityScope ?? this.activeScope,
+      getWorkerBridge: () => this.missionState.workerBridge,
+      pushKillFeed: (entry) => this.stores.session.pushKillFeed(entry),
+      buildSustainmentContext: () => this.buildSustainmentContext(),
+      isPlayerNearSupplySwapStation: () => this.isPlayerNearSupplySwapStation(),
+      getMotionScaleSettings: () => this.getMotionScaleSettings(),
+      getLatestSquadHudSummary: () => this.latestSquadHudSummary,
+      getTouchAimFrictionScale: () => this.computeTouchAimFrictionScale(),
+      completeMission: (victory) => this.completeMission(victory),
+    });
+
+    const frame = createFrameStack({
+      callbacks: {
+        sampleInput: this.onSampleInput,
+        fixedStep: this.onFixedStep,
+        scheduleAI: this.onScheduleAI,
+        endSubsteps: this.onEndSubsteps,
+        updateAnimationAndVfx: this.onUpdateVfx,
+        updateAudio: this.onUpdateAudio,
+        render: this.onRender,
+        publishUiSnapshot: this.publishHudSnapshot,
+        onFrameMeasured: this.onFrameMeasured,
+      },
+      systems: this.world,
+      renderer: this.renderer,
+      resources: this.resourceManager,
+      assetManager: this.assetManager,
+      governor: this.governor,
+      pbrLibrary: this.pbrLibrary,
+      spatialAcoustics: this.spatialAcoustics,
+      battlefieldVfx: this.battlefieldVfx,
+      surfaceDecals: this.surfaceDecals,
+      vfx: this.vfx,
+      debugRenderer: this.debugRenderer,
+      monitor: this.monitor,
+      rulesEngine: this.rulesEngine,
+      chunkManager: this.chunkManager,
+      input: this.input,
+      audio: this.audio,
+      contextLoss: this.contextLoss,
+      getGraphics: () => this.stores.settings.graphics,
+      ui: this.stores.ui,
+      markTexturesNeedUpdate: () => {
+        this.assetManager.markTexturesNeedUpdate();
+        this.pbrLibrary.markTexturesNeedUpdate();
+        this.surfaceDecals.markTexturesNeedUpdate();
+        this.battlefieldVfx.markTexturesNeedUpdate();
+        this.vfx.markTexturesNeedUpdate();
+      },
+      getLights: () => this.lights,
+      setLoadProgress: (progress) => this.stores.session.setLoadProgress(progress),
+    });
+    const loop = frame.loop;
+    const graphicsCoordinator = frame.graphicsCoordinator;
+    const telemetryPublisher = frame.telemetryPublisher;
+    const missionLoader = frame.missionLoader;
+
+    return { orchestrator, loop, graphicsCoordinator, telemetryPublisher, missionLoader };
+  }
+
+  private createMissionApplicationServices() {
+    const missionRuntime = createMissionRuntimeStack({
+      systems: this.world,
+      encounterDirector: this.encounterDirector,
+      audio: this.audio,
+      renderer: this.renderer,
+      hudPublisher: this.hudPublisher,
+      soloDirector: this.soloDirector,
+      playtestTracker: this.playtestTracker,
+      vfx: this.vfx,
+      loop: this.loop,
+      input: this.input,
+      graphicsCoordinator: this.graphicsCoordinator,
+      spatialAcoustics: this.spatialAcoustics,
+      resources: this.resourceManager,
+      getActiveMission: () => this.activeMission,
+      getMissionDirector: () => this.missionDirector,
+      getWorldData: () => this.worldData,
+      getDeploymentMode: () => this.activeDeploymentMode,
+      getDifficulty: () => this.stores.mission.difficulty,
+      getActiveModifierEffects: () => this.missionState.modifierEffects,
+      getActiveModifiers: () => this.missionState.modifiers,
+      getActiveOperationRunId: () => this.activeOperationRunId,
+      getWeaponKillsMap: () => this.missionState.weaponKills,
+      getAttemptContext: () => this.attemptContext,
+      getActiveCheckpointSnapshot: () => this.activeCheckpointSnapshot,
+      isDownedActive: () => this.downedCoordinator.isDowned,
+      setDownedActive: (d) => {
+        this.downedCoordinator.forceState(d, this.downedCoordinator.timerSec);
+      },
+      setDownedTimerSec: (t) => {
+        this.downedCoordinator.forceState(this.downedCoordinator.isDowned, t);
+      },
+      setPendingDefeatPayload: (p) => {
+        this.pendingDefeatPayload = p;
+      },
+      publishHudSnapshot: () => this.publishHudSnapshot(),
+      sendMissionEndedLifecycle: () => {
+        this.lifecycle.send({ type: 'MISSION_ENDED' });
+      },
+      releasePointerLock: () => {
+        this.releasePointerLockForDebug();
+      },
+      requestPointerLock: () => {
+        this.requestPointerLock();
+      },
+      pauseMission: () => {
+        this.pauseMission();
+      },
+    });
+    const sustainmentService = missionRuntime.sustainmentService;
+    const interactionService = missionRuntime.interactionService;
+    const debriefCoordinator = missionRuntime.debriefCoordinator;
+    const settingsCoordinator = missionRuntime.settingsCoordinator;
+    return { sustainmentService, interactionService, debriefCoordinator, settingsCoordinator };
+  }
+
+  private createDeploymentServices() {
+    const deployment = new MissionDeploymentBuilder({
+      systems: this.world,
+      state: this.missionState,
+      rng: this.rng,
+      renderer: this.renderer,
+      resources: this.resourceManager,
+      missionLoader: this.missionLoader,
+      monitor: this.monitor,
+      rulesEngine: this.rulesEngine,
+      downedCoordinator: this.downedCoordinator,
+      hudPublisher: this.hudPublisher,
+      playtestTracker: this.playtestTracker,
+      squadDialogue: this.squadDialogue,
+      soloDirector: this.soloDirector,
+      encounterDirector: this.encounterDirector,
+      resetActionRouter: () => this.actionRouter.reset(),
+      resetFrameState: () => this.frameOrchestrator.reset(),
+      emitSquadDialogue: (input) => this.emitSquadDialogue(input),
+      clearSquadHudSummary: () => {
+        this.latestSquadHudSummary = undefined;
+      },
+      clearSuppressorFlag: () => {
+        this.friendlySuppressorActiveThisTick = false;
+      },
+      getWorldData: () => this.worldData,
+      getActiveScope: () => this.activeScope,
+      getDeploymentMode: () => this.activeDeploymentMode,
+      getProgressionSave: () => this.stores.progression.save,
+      getReplayMode: () => this.stores.mission.replayMode,
+    });
+
+    const checkpointRestorer = new CheckpointRestorer({
+      systems: this.world,
+      state: this.missionState,
+      mission: {
+        getActiveMission: () => this.activeMission,
+        getAttemptContext: () => this.attemptContext,
+        getCheckpointSnapshot: () => this.activeCheckpointSnapshot,
+        getActiveScope: () => this.activeScope,
+        getActiveEntityScope: () => this.activeEntityScope,
+        restoreMissionState: (input) => {
+          this.activeMission = input.mission;
+          this.attemptContext = input.attemptContext;
+          this.activeCheckpointSnapshot = input.checkpointSnapshot;
+          this.activeScope = input.scope;
+          this.activeEntityScope = input.entityScope;
+        },
+        clearPendingDefeatPayload: () => {
+          this.pendingDefeatPayload = null;
+        },
+        clearSquadHudSummary: () => {
+          this.latestSquadHudSummary = undefined;
+        },
+      },
+      session: this.session,
+      loadCoordinator: this.loadCoordinator,
+      audio: this.audio,
+      input: this.input,
+      loop: this.loop,
+      pointerLockPolicy: this.pointerLockPolicy,
+      renderer: this.renderer,
+      resources: this.resourceManager,
+      vfx: this.vfx,
+      battlefieldVfx: this.battlefieldVfx,
+      surfaceDecals: this.surfaceDecals,
+      rulesEngine: this.rulesEngine,
+      simClock: this.simClock,
+      rng: this.rng,
+      telemetry: this.telemetry,
+      telemetryPublisher: this.telemetryPublisher,
+      hudPublisher: this.hudPublisher,
+      downedCoordinator: this.downedCoordinator,
+      playtestTracker: this.playtestTracker,
+      getDifficulty: () => this.stores.mission.difficulty,
+      getWorldData: () => this.worldData,
+      resetSessionStore: () => this.stores.session.resetSession(),
+      sendRestartLifecycle: () => {
+        this.lifecycle.send({ type: 'RESTART_MISSION' });
+      },
+      setDebugSimPaused: (paused) => this.stores.ui.setDebugSimPaused(paused),
+      setScreen: (screen) => this.stores.ui.setScreen(screen),
+      isCombatDebugExpanded: () =>
+        this.stores.ui.combatDebugOpen && !this.stores.ui.combatDebugCollapsed,
+      requestPointerLock: () => this.requestPointerLock(),
+      publishHudSnapshot: () => this.publishHudSnapshot(),
+      repopulateEntitiesAndPlayer: (mission, difficulty, entityScope, preferredWeapon, snapshot) =>
+        this.populateEntitiesAndPlayerStep(
+          mission,
+          difficulty,
+          entityScope,
+          preferredWeapon,
+          snapshot
+        ),
+      finalizeMissionLoad: (mission, difficulty, snapshot) =>
+        this.finalizeMissionLoadStep(mission, difficulty, snapshot, true),
+      rebuildMissionWorld: (mission, difficulty, scope, preferredWeapon, snapshot) =>
+        this.populateMissionWorld(mission, difficulty, scope, preferredWeapon, snapshot),
+      clearWorldState: () => this.clearWorldState(),
+    });
+
+    return { deployment, checkpointRestorer };
   }
 }
