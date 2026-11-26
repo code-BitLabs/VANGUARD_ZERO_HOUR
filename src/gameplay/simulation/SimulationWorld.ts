@@ -1083,6 +1083,10 @@ export class SimulationWorld implements IResettable {
     // teardown route (unload, dispose, in-place restart) because they all funnel through reset().
     this.workerBridge = null;
     this.enemies.setWorkerBridge(null);
+    // Deployment callbacks are mission-scoped too: they close over the world and the previous
+    // mission's ResourceScope. A tick landing in the unload->redeploy window must not fire them.
+    this.onSpawnDroneCallback = null;
+    this.reinforcementSpawner = null;
     this.cueBuffer.clear();
   }
 

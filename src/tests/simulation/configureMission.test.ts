@@ -113,6 +113,32 @@ describe('SimulationWorld.configureMission', () => {
     expect(world.getMissionWiringSnapshot().workerBridge).toBeNull();
   });
 
+  it('clears mission-scoped spawn callbacks on reset so a stale one cannot fire after unload', () => {
+    const world = new SimulationWorld({ fixedDt: 1 / 60 });
+    const onSpawnDrone = vi.fn();
+    const reinforcementSpawner = vi.fn();
+    world.configureMission({
+      deploymentMode: 'fireteam',
+      difficulty: 'normal',
+      baseFov: 75,
+      coverNodes: [],
+      roadWaypoints: [],
+      workerBridge: null,
+      onSpawnDrone,
+      reinforcementSpawner,
+      sustainmentContext: null,
+    });
+    const before = world.getMissionWiringSnapshot();
+    expect(before.onSpawnDrone).toBe(onSpawnDrone);
+    expect(before.reinforcementSpawner).toBe(reinforcementSpawner);
+
+    world.reset();
+
+    const after = world.getMissionWiringSnapshot();
+    expect(after.onSpawnDrone).toBeNull();
+    expect(after.reinforcementSpawner).toBeNull();
+  });
+
   it('records that a sustainment context provider was supplied', () => {
     const world = new SimulationWorld({ fixedDt: 1 / 60 });
     world.configureMission({
