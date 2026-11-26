@@ -55,6 +55,17 @@ export interface CombatDamageDependencies {
   readonly simClock?: SimulationClock;
   readonly onEnemyImpactVfx?: (point: THREE.Vector3, hitKind: HitKind) => void;
   readonly onHitFeedback?: (isHeadshot: boolean, isKill: boolean, damage: number, hitKind: HitKind) => void;
+  /**
+   * Weapon hitscan readout hook. Called once per ground-enemy weapon hit; explosives, air units and
+   * vehicle hits deliberately do not emit, so this stays a precise "what the bullet did" readout.
+   */
+  readonly onDamageNumber?: (
+    x: number,
+    y: number,
+    z: number,
+    damage: number,
+    isHeadshot: boolean
+  ) => void;
   readonly onKillFeed?: (entry: KillFeedItem) => void;
   readonly getMotionScaleSettings?: () => MotionScaleSettings;
   /**
@@ -342,6 +353,14 @@ export class CombatDamageResolver implements IResettable {
       unit.lastHitKind ?? (killed ? 'kill' : isHead ? 'headshot' : 'flesh');
     const armorBroken = Boolean(unit.lastArmorBroken);
     const impactPos = isHead ? unit.headPosition : unit.bodyCenter;
+
+    this.deps.onDamageNumber?.(
+      unit.position.x,
+      unit.position.y,
+      unit.position.z,
+      dmg,
+      isHead
+    );
 
     if (this.deps.onEnemyImpactVfx) {
       this.deps.onEnemyImpactVfx(impactPos, hitKind);

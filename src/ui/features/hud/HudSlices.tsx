@@ -15,6 +15,8 @@ export {
   HudReticleAndCombatOverlays,
 } from './slices/HudCombatReticleSlice';
 
+export { HudDamageNumbers } from './slices/HudDamageNumbers';
+
 export {
   HudTopCenterStack,
   HudTopLeftCluster,

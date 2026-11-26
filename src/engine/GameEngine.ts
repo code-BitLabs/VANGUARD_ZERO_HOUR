@@ -181,6 +181,7 @@ export class GameEngine implements GameCommandPort {
     holdToCrouch: false,
     autoReloadOnEmpty: true,
     autoSwitchOnEmpty: false,
+    showDamageNumbers: false,
   };
   private readonly missionState = new MissionRuntimeState();
 
@@ -1029,6 +1030,8 @@ export class GameEngine implements GameCommandPort {
       gameplay?.autoReloadOnEmpty ?? DEFAULT_GAMEPLAY_PREFERENCES.autoReloadOnEmpty;
     scratch.autoSwitchOnEmpty =
       gameplay?.autoSwitchOnEmpty ?? DEFAULT_GAMEPLAY_PREFERENCES.autoSwitchOnEmpty;
+    scratch.showDamageNumbers =
+      gameplay?.showDamageNumbers ?? DEFAULT_GAMEPLAY_PREFERENCES.showDamageNumbers;
     return scratch;
   }
 

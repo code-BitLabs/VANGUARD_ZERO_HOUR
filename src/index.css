@@ -184,3 +184,47 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Floating damage numbers: projected once at spawn, rise animated here so the tick path stays clean. */
+@keyframes vg-damage-number-rise {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 6px) scale(0.92);
+  }
+  12% {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+    transform: translate(-50%, -28px) scale(1);
+  }
+}
+
+@keyframes vg-damage-number-fade {
+  from {
+    opacity: 0;
+  }
+  12% {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+.vg-damage-number {
+  animation: vg-damage-number-rise 900ms ease-out forwards;
+}
+
+/* Reduced motion keeps the readout readable: fade only, no vertical rise. */
+[data-reduced-motion='true'] .vg-damage-number {
+  animation-name: vg-damage-number-fade;
+  animation-duration: 900ms !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vg-damage-number {
+    animation-name: vg-damage-number-fade;
+    animation-duration: 900ms !important;
+  }
+}

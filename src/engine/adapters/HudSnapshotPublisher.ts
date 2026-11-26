@@ -106,6 +106,9 @@ export class HudSnapshotPublisher {
   private readonly _projScratch = new THREE.Vector3();
   private readonly _camFwdScratch = new THREE.Vector3();
   private readonly _toMarkerScratch = new THREE.Vector3();
+  private readonly _damageProjScratch = new THREE.Vector3();
+  private readonly _damageFwdScratch = new THREE.Vector3();
+  private readonly _damageToPointScratch = new THREE.Vector3();
   private readonly guidance = new TacticalGuidanceSystem();
   private hudDecayAccum = 0;
   private downedPublishAccum = 0;
@@ -153,6 +156,35 @@ export class HudSnapshotPublisher {
    */
   queueDamageArc(angleRad: number, intensity: number): void {
     gameSessionStore.getState().pushDamageArc(angleRad, intensity);
+  }
+
+  /**
+   * Projects one damage readout to normalised screen coordinates **once at spawn** and hands it to
+   * the store; the HUD animates the rise in CSS. Never re-projected per frame, never mirrored onto
+   * screen from behind the camera.
+   */
+  queueDamageNumber(
+    wx: number,
+    wy: number,
+    wz: number,
+    damage: number,
+    isHeadshot: boolean,
+    camera?: THREE.PerspectiveCamera
+  ): void {
+    if (!camera) return;
+
+    this._damageProjScratch.set(wx, wy, wz);
+    camera.getWorldDirection(this._damageFwdScratch);
+    this._damageToPointScratch.subVectors(this._damageProjScratch, camera.position);
+    if (this._damageToPointScratch.dot(this._damageFwdScratch) <= 0.05) return;
+
+    this._damageProjScratch.project(camera);
+    const xPct = (this._damageProjScratch.x + 1) * 0.5;
+    const yPct = (1 - this._damageProjScratch.y) * 0.5;
+    // Off-viewport spawns would only create invisible DOM nodes.
+    if (xPct < 0 || xPct > 1 || yPct < 0 || yPct > 1) return;
+
+    gameSessionStore.getState().pushDamageNumber({ xPct, yPct, damage, isHeadshot });
   }
 
   flushHitFeedback(): void {
