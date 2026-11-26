@@ -452,3 +452,100 @@ test('deploys Mission 1 on Desktop 1920x1080 with Stage 5B context-adaptive HUD,
   await context.close();
 });
 
+test('mobile stick and look gestures accept independent multi-touch, release cleanly, and survive cancel', async ({
+  browser,
+}) => {
+  const context = await browser.newContext({
+    viewport: { width: 844, height: 390 },
+    hasTouch: true,
+    isMobile: true,
+  });
+  const page = await context.newPage();
+  const errors: string[] = [];
+  page.on('pageerror', (err) => errors.push(err.message));
+
+  await page.goto('/');
+  await page.getByRole('button', { name: /Play Campaign/i }).click();
+  await expect(page.getByTestId('campaign-step-mission')).toBeVisible();
+  await page.getByTestId('campaign-step1-continue').click();
+  await page.getByTestId('campaign-step2-continue').click();
+  await page.getByTestId('campaign-step3-continue').click();
+  await page.getByTestId('deploy-operation-btn').click();
+
+  await expect(page.getByTestId('mobile-touch-controls')).toBeVisible({ timeout: 15_000 });
+  const stickBox = await page.getByTestId('touch-move-stick').boundingBox();
+  const lookBox = await page.getByTestId('touch-look-zone').boundingBox();
+  expect(stickBox).not.toBeNull();
+  expect(lookBox).not.toBeNull();
+
+  const point = (x: number, y: number, id: number) => ({
+    x: Math.round(x),
+    y: Math.round(y),
+    id,
+    radiusX: 6,
+    radiusY: 6,
+    force: 1,
+  });
+
+  const stickCentre = point(
+    stickBox!.x + stickBox!.width / 2,
+    stickBox!.y + stickBox!.height / 2,
+    1
+  );
+  const lookStart = point(
+    lookBox!.x + lookBox!.width * 0.6,
+    lookBox!.y + lookBox!.height * 0.55,
+    2
+  );
+
+  const cdp = await context.newCDPSession(page);
+
+  // Two fingers down at once: movement stick + camera look.
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [stickCentre, lookStart] });
+
+  // Drag the stick forward while dragging the look finger sideways in the same frame.
+  await cdp.send('Input.dispatchTouchEvent', {
+    type: 'touchMove',
+    touchPoints: [
+      { ...stickCentre, y: stickCentre.y - 46 },
+      { ...lookStart, x: lookStart.x + 38 },
+    ],
+  });
+
+  const thumbTransform = await page.evaluate(() => {
+    const el = document.querySelector('[data-testid="touch-stick-thumb"]') as HTMLElement | null;
+    return el?.style.transform ?? '';
+  });
+  expect(thumbTransform).not.toBe('');
+  expect(thumbTransform).not.toContain('translate3d(0px, 0px, 0)');
+
+  // Lift only the look finger: the stick must keep ownership.
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [stickCentre] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [
+    { ...stickCentre, x: stickCentre.x - 30 },
+  ] });
+  await expect(page.getByTestId('mobile-touch-controls')).toBeVisible();
+
+  // Cancel the remaining gesture: everything must reset without throwing.
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
+  await expect(page.getByTestId('touch-stick-thumb')).toHaveAttribute(
+    'style',
+    /translate3d\(0px, 0px, 0(px)?\)/
+  );
+
+  // Paths still work after a cancel: a fresh stick press must engage again.
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [stickCentre] });
+  await cdp.send('Input.dispatchTouchEvent', {
+    type: 'touchMove',
+    touchPoints: [{ ...stickCentre, y: stickCentre.y - 40 }],
+  });
+  const secondTransform = await page.evaluate(() => {
+    const el = document.querySelector('[data-testid="touch-stick-thumb"]') as HTMLElement | null;
+    return el?.style.transform ?? '';
+  });
+  expect(secondTransform).not.toContain('translate3d(0px, 0px, 0)');
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+
+  expect(errors).toEqual([]);
+  await context.close();
+});
