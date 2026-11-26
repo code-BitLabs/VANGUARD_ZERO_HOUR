@@ -51,6 +51,7 @@ export interface MissionCheckpointSnapshot {
   killsAtCheckpoint: number;
   headshotsAtCheckpoint: number;
   airKillsAtCheckpoint: number;
+  weaponKillsAtCheckpoint?: Record<string, number>;
   simulationTick?: number;
   rngSeed?: number;
   rngState?: number;

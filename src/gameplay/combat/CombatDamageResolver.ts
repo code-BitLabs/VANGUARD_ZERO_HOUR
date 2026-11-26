@@ -94,6 +94,14 @@ export class CombatDamageResolver implements IResettable {
 
   private sequenceCounter = 0;
 
+  /**
+   * Replaces host-owned callbacks after construction so the composition root can wire
+   * live difficulty/scope/objective hooks onto the single resolver the world ticks.
+   */
+  public configure(overrides: Partial<CombatDamageDependencies>): void {
+    this.deps = { ...this.deps, ...overrides };
+  }
+
   private getKillFeedTimestamp(): number {
     return this.deps.simClock ? Math.round(this.deps.simClock.elapsedSec * 1000) : 0;
   }
@@ -106,7 +114,7 @@ export class CombatDamageResolver implements IResettable {
     return `${prefix}_kf_${this.sequenceCounter}`;
   }
 
-  constructor(private readonly deps: CombatDamageDependencies) {
+  constructor(private deps: CombatDamageDependencies) {
     this.cachedExplosiveCallbacks = {
       onEnemyKilled: (unit, weaponLabel) => {
         if (this.deps.feedbackDirector) {

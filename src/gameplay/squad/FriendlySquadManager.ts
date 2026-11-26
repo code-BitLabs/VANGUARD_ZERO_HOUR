@@ -603,6 +603,9 @@ export class FriendlySquadManager implements IResettable {
           }
           op.inVehicleId = null;
           op.state = 'EXECUTE_FORMATION';
+          op.lastDirective = null;
+          op.squadStuckAccumSec = 0;
+          this.navScheduler.enqueue(op.id);
           this.emitCallout(`${op.record.callsign}: Vehicle critical — dismounting!`, true);
         }
       }
@@ -734,6 +737,13 @@ export class FriendlySquadManager implements IResettable {
           this.syncOperatorRig(op, safeDt);
           continue;
         }
+        op.inVehicleId = null;
+        op.lastDirective = null;
+        op.state = 'EXECUTE_FORMATION';
+        op.squadStuckAccumSec = 0;
+        this.navScheduler.enqueue(op.id);
+        this.syncOperatorRig(op, safeDt);
+        continue;
       }
 
       // Dismount if ordered EXIT_VEHICLE
@@ -846,6 +856,10 @@ export class FriendlySquadManager implements IResettable {
       if (directive.microState === 'BOARD_VEHICLE' && directive.boardVehicleId) {
         const veh = params.vehicles.find((v) => v.id === directive.boardVehicleId);
         if (veh && veh.alive && !veh.hostile && op.position.distanceTo(veh.position) <= 4.2) {
+          if (op.inVehicleId && op.inVehicleId !== veh.id) {
+            params.vehicles.find((v) => v.id === op.inVehicleId)?.releaseSeat(op.id, params.collision);
+            op.inVehicleId = null;
+          }
           if (veh.tryBoardSeat(op.id)) {
             op.inVehicleId = veh.id;
             op.state = 'IN_VEHICLE';
@@ -880,8 +894,20 @@ export class FriendlySquadManager implements IResettable {
         op.state = op.recoveryHoldSec > 0 ? 'RECOVER_UNREACHABLE' : directive.microState;
       }
 
+      const tickDisp = Math.hypot(
+        op.position.x - prevX,
+        op.position.y - prevY,
+        op.position.z - prevZ
+      );
+      if (shouldMove && tickDisp < 0.12) {
+        op.squadStuckAccumSec = (op.squadStuckAccumSec ?? 0) + safeDt;
+      } else {
+        op.squadStuckAccumSec = 0;
+      }
+
       // Explicit Unreachable-Anchor Fallback Policy (NEVER arbitrary teleport!)
-      if (shouldMove && (op.stuckTimerSec ?? 0) >= UNREACHABLE_STUCK_THRESHOLD_SEC) {
+      if (shouldMove && (op.squadStuckAccumSec ?? 0) >= UNREACHABLE_STUCK_THRESHOLD_SEC) {
+        op.squadStuckAccumSec = 0;
         op.stuckTimerSec = 0;
         op.unreachableFallbackCount++;
         // Choose deterministic lateral tangent + backoff recovery anchor so corners,
@@ -904,11 +930,6 @@ export class FriendlySquadManager implements IResettable {
         );
       }
 
-      const tickDisp = Math.hypot(
-        op.position.x - prevX,
-        op.position.y - prevY,
-        op.position.z - prevZ
-      );
       if (tickDisp > maxDisplacementThisTick) {
         maxDisplacementThisTick = tickDisp;
       }

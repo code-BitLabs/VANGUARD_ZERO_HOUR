@@ -116,6 +116,8 @@ export interface BipedLocomotionUnit {
   actualHorizSpeed?: number;
   actualVertSpeed?: number;
   stuckTimerSec?: number;
+  /** Independent stall accumulator for squad operators whose planner threshold is longer than the locomotion escape window. */
+  squadStuckAccumSec?: number;
   lastProgressX?: number;
   lastProgressZ?: number;
   avoidanceDirX: number;

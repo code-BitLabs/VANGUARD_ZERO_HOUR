@@ -14,6 +14,10 @@ import { CombatTelemetryRecorder } from '@/src/gameplay/combat/CombatTelemetryRe
 import { EnemyManager } from '@/src/gameplay/ai/EnemyManager';
 import { ExplosiveManager } from '@/src/gameplay/combat/ExplosiveManager';
 import { FriendlySquadManager, SquadEnemyReadView, SquadHudSummary } from '@/src/gameplay/squad/FriendlySquadManager';
+import type { SquadVehicleSeatView } from '@/src/gameplay/squad/SquadTypes';
+import type { SquadIntentValidationContext } from '@/src/gameplay/squad/SquadIntentRouter';
+import { SOLID_OBSTRUCTION_MASK } from '@/src/gameplay/combat/BallisticSolver';
+import type { RayHit } from '@/src/physics/CollisionWorld';
 import { CargoLiftManager, type CargoLiftOccupantProxy } from '@/src/gameplay/interactables/CargoLiftManager';
 import { HealthPickupManager } from '@/src/gameplay/interactables/HealthPickupManager';
 import { PlayerController } from '@/src/gameplay/player/PlayerController';
@@ -37,6 +41,7 @@ import type {
   SimulationWorldConfig,
 } from '../contracts/SimulationContracts';
 import type { WorkerBridge } from '@/src/workers/WorkerBridge';
+import type { FriendlyFireRequest } from '@/src/gameplay/squad/SquadTypes';
 
 export interface SimulationWorldDeps {
   readonly scene?: THREE.Scene;
@@ -132,6 +137,40 @@ export class SimulationWorld implements IResettable {
     y: number;
     z: number;
   }> = [];
+  private readonly _squadSeatViewsScratch: SquadVehicleSeatView[] = [];
+  private readonly _squadLosHit: RayHit = {
+    hit: false,
+    distance: 0,
+    pointX: 0,
+    pointY: 0,
+    pointZ: 0,
+    normalX: 0,
+    normalY: 1,
+    normalZ: 0,
+    collider: null,
+  };
+  private readonly _squadValidationPlayerPos = { x: 0, y: 0, z: 0 };
+  private readonly _squadValidationCtx: SquadIntentValidationContext = {
+    playerPos: this._squadValidationPlayerPos,
+    isEnemyAlive: (id) => {
+      const u = this.enemies.getUnitById(id);
+      return Boolean(u && u.alive);
+    },
+    getEnemyPos: (id) => {
+      const u = this.enemies.getUnitById(id);
+      return u && u.alive ? { x: u.position.x, y: u.position.y, z: u.position.z } : null;
+    },
+    isVehicleBoardable: (id) => {
+      const v = this.vehicles.getVehicleById(id);
+      return Boolean(
+        v && v.alive && !v.hostile && v.passengerOccupantIds.length < v.maxPassengerSeats
+      );
+    },
+    getVehiclePos: (id) => {
+      const v = this.vehicles.getVehicleById(id);
+      return v && v.alive ? { x: v.position.x, y: v.position.y, z: v.position.z } : null;
+    },
+  };
 
   constructor(
     public readonly config: SimulationWorldConfig = {},
@@ -420,7 +459,7 @@ export class SimulationWorld implements IResettable {
         soundRadiusMeters: this.weapons.getActiveWeaponSoundRadiusMeters(),
         squadCentroids: this._gunshotCentroidsScratch,
         observedPlayerInVehicle: inVehicle,
-        observedFriendlySuppressor: false,
+        observedFriendlySuppressor: this.friendlySuppressorActiveThisTick,
       });
     }
 
@@ -473,6 +512,14 @@ export class SimulationWorld implements IResettable {
           slot.isElevated = isElev;
         }
       }
+      this._squadValidationPlayerPos.x = this.player.position.x;
+      this._squadValidationPlayerPos.y = this.player.position.y;
+      this._squadValidationPlayerPos.z = this.player.position.z;
+      const seatViews = this.vehicles.getFriendlySeatViews();
+      this._squadSeatViewsScratch.length = seatViews.length;
+      for (let i = 0; i < seatViews.length; i++) {
+        this._squadSeatViewsScratch[i] = seatViews[i];
+      }
       const squadOut = this.friendlySquad.update({
         dt,
         playerPos: this.player.position,
@@ -480,13 +527,10 @@ export class SimulationWorld implements IResettable {
         playerAlive: this.player.alive,
         collision: this.collisionWorld,
         enemies: this._squadEnemyViewsScratch,
-        vehicles: this.vehicles.getVehicles() as any,
-        intentValidationCtx: {
-          enemies: this.enemies.getUnits() as any,
-          vehicles: this.vehicles.getVehicles() as any,
-          playerPos: this.player.position,
-        } as any,
+        vehicles: this._squadSeatViewsScratch,
+        intentValidationCtx: this._squadValidationCtx,
       });
+      this.dispatchSquadFireRequests(squadOut.fireRequests);
       this.latestSquadHudSummary = squadOut.hudSummary;
       this.friendlySuppressorActiveThisTick = squadOut.friendlySuppressorActive;
     }
@@ -549,7 +593,7 @@ export class SimulationWorld implements IResettable {
         playerPos: this.player.position,
         playerAlive: this.player.alive,
         playerInVehicle: inVehicle,
-        friendlySuppressorActive: false,
+        friendlySuppressorActive: this.friendlySuppressorActiveThisTick,
       });
 
       if (encounterOut.alertText) {
@@ -628,6 +672,50 @@ export class SimulationWorld implements IResettable {
    * Deterministic 32-bit FNV-1a checksum over core authoritative simulation state.
    * Compares execution parity across framerates (30 vs 60 vs 120 FPS) and platforms.
    */
+  /**
+   * Routes friendly-squad fire requests through the shared obstruction mask so
+   * operators cannot damage hostiles through walls. Damage goes through the
+   * enemy registry's single damage resolver, preserving death/telemetry flow.
+   */
+  private dispatchSquadFireRequests(requests: readonly FriendlyFireRequest[]): void {
+    for (let i = 0; i < requests.length; i++) {
+      const req = requests[i];
+      const enemy = this.enemies.getUnitById(req.enemyId);
+      if (!enemy || !enemy.alive) continue;
+      const dx = enemy.position.x - req.originX;
+      const dy = enemy.position.y + 1.2 - req.originY;
+      const dz = enemy.position.z - req.originZ;
+      const dist = Math.hypot(dx, dy, dz);
+      if (dist < 1e-4) continue;
+      const inv = 1 / dist;
+      if (
+        this.collisionWorld.sweptSegmentTest(
+          req.originX,
+          req.originY,
+          req.originZ,
+          dx * inv,
+          dy * inv,
+          dz * inv,
+          dist - 0.4,
+          SOLID_OBSTRUCTION_MASK,
+          this._squadLosHit
+        ) &&
+        this._squadLosHit.hit &&
+        this._squadLosHit.distance < dist - 0.4
+      ) {
+        continue;
+      }
+      this.enemies.damageUnit(
+        enemy,
+        req.damage,
+        false,
+        undefined,
+        req.isAntiArmor ? 0.75 : 0.35,
+        0.8
+      );
+    }
+  }
+
   public computeStateHash(): number {
     let hash = 0x811c9dc5;
 

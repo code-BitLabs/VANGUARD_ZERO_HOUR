@@ -130,13 +130,13 @@ export class GameEngine implements GameCommandPort {
   private readonly loop: GameLoop;
   private readonly lifecycle = createLifecycleActor(engineLifecycleMachine);
 
-  private readonly collisionWorld = new CollisionWorld();
-  public readonly simClock = new SimulationClock();
-  public readonly rng = new SimulationRng(1337);
+  private readonly collisionWorld: CollisionWorld;
+  public readonly simClock: SimulationClock;
+  public readonly rng: SimulationRng;
   private readonly chunkManager = new WorldChunkManager();
-  private readonly telemetry = new CombatTelemetryRecorder();
+  private readonly telemetry: CombatTelemetryRecorder;
   private readonly rulesEngine = new DiagnosticRulesEngine();
-  private readonly coordinator = new CombatEngagementCoordinator(this.telemetry);
+  private readonly coordinator: CombatEngagementCoordinator;
   private readonly ballistics: BallisticSolver;
   private readonly debugRenderer: CombatDebugRenderer;
   private readonly vfx: VFXPool;
@@ -149,10 +149,14 @@ export class GameEngine implements GameCommandPort {
   private readonly vehicles: VehicleManager;
   private readonly airCombat: AirCombatManager;
   private readonly healthPickups: HealthPickupManager;
-  private readonly sustainment = new SustainmentEconomyManager();
-  private readonly encounterDirector = new EncounterDirector();
-  private readonly soloDirector = new SoloEncounterDirector();
-  private readonly friendlySquad = new FriendlySquadManager();
+  private readonly sustainment: SustainmentEconomyManager;
+  private get encounterDirector(): EncounterDirector {
+    return this.world.encounterDirector;
+  }
+  private get soloDirector(): SoloEncounterDirector {
+    return this.world.soloDirector;
+  }
+  private readonly friendlySquad: FriendlySquadManager;
   private readonly squadDialogue = new SquadDialogueDirector();
   private activeDeploymentMode: DeploymentMode = 'fireteam';
   private activeOperationRunId = '';
@@ -219,6 +223,11 @@ export class GameEngine implements GameCommandPort {
     collider: null,
   };
   private readonly _perfProbeFramesMs: number[] = [];
+  private readonly _motionScaleScratch = {
+    cameraShakeIntensity: 1,
+    reducedMotion: false,
+    screenShakeReduction: false,
+  };
   private readonly cargoLiftManager: CargoLiftManager;
   private lastDuckedSubtitle: string | null = null;
   private lastDuckedAlert: string | null = null;
@@ -505,7 +514,7 @@ export class GameEngine implements GameCommandPort {
     });
     this.registerOptInPerfProbe();
 
-    this.combatDamage = new CombatDamageResolver({
+    this.combatDamage.configure({
       audio: this.audio,
       vfx: this.vfx,
       collisionWorld: this.collisionWorld,
@@ -538,11 +547,7 @@ export class GameEngine implements GameCommandPort {
       onKillFeed: (entry) => {
         this.stores.session.pushKillFeed(entry);
       },
-      getMotionScaleSettings: () => ({
-        cameraShakeIntensity: this.stores.settings.gameplay.cameraShakeIntensity,
-        reducedMotion: this.stores.settings.accessibility.reducedMotion,
-        screenShakeReduction: this.stores.settings.accessibility.screenShakeReduction,
-      }),
+      getMotionScaleSettings: () => this.getMotionScaleSettings(),
       onWeaponKill: (weaponId) => {
         this.weaponKillsMap[weaponId] = (this.weaponKillsMap[weaponId] ?? 0) + 1;
       },
@@ -963,6 +968,9 @@ export class GameEngine implements GameCommandPort {
       simClock: this.simClock,
       rng: this.rng,
     });
+    if (snapshot) {
+      snapshot.weaponKillsAtCheckpoint = { ...this.weaponKillsMap };
+    }
     this.activeCheckpointSnapshot = snapshot;
     return snapshot;
   }
@@ -1142,6 +1150,8 @@ export class GameEngine implements GameCommandPort {
     if (!restoredCheckpoint) {
       this.playtestTracker.reset();
       this.weaponKillsMap = {};
+    } else {
+      this.weaponKillsMap = { ...(restoredCheckpoint.weaponKillsAtCheckpoint ?? {}) };
     }
     this.lastExtractionAttemptLogged = false;
 
@@ -1644,7 +1654,6 @@ export class GameEngine implements GameCommandPort {
     this.lifecycle.send({ type: 'UNLOADED' });
     this.loop.setPaused(true);
     this.loop.stop();
-    this.clearWorldState();
     this.stores.ui.setScreen(targetScreen);
   }
 
@@ -2038,11 +2047,11 @@ export class GameEngine implements GameCommandPort {
 
   private getMotionScaleSettings(): MotionScaleSettings {
     const s = this.stores.settings;
-    return {
-      cameraShakeIntensity: s.gameplay?.cameraShakeIntensity ?? 1.0,
-      reducedMotion: Boolean(s.accessibility?.reducedMotion),
-      screenShakeReduction: Boolean(s.accessibility?.screenShakeReduction),
-    };
+    const scratch = this._motionScaleScratch;
+    scratch.cameraShakeIntensity = s.gameplay?.cameraShakeIntensity ?? 1.0;
+    scratch.reducedMotion = Boolean(s.accessibility?.reducedMotion);
+    scratch.screenShakeReduction = Boolean(s.accessibility?.screenShakeReduction);
+    return scratch;
   }
 
   private findDecalTargetMesh(
@@ -2116,11 +2125,11 @@ export class GameEngine implements GameCommandPort {
         : settings.gameplay.cameraShakeIntensity,
       settings.accessibility.reducedMotion
     );
-    this.weapons.setMotionSettings({
-      cameraShakeIntensity: settings.gameplay.cameraShakeIntensity,
-      reducedMotion: settings.accessibility.reducedMotion,
-      screenShakeReduction: settings.accessibility.screenShakeReduction,
-    });
+    const motionScratch = this._motionScaleScratch;
+    motionScratch.cameraShakeIntensity = settings.gameplay.cameraShakeIntensity;
+    motionScratch.reducedMotion = settings.accessibility.reducedMotion;
+    motionScratch.screenShakeReduction = settings.accessibility.screenShakeReduction;
+    this.weapons.setMotionSettings(motionScratch);
 
     // Authoritative 10-stage simulation tick via SimulationWorld
     this.world.activeMissionConfig = this.activeMission;
