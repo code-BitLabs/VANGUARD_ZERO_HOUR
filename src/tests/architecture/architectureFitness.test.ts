@@ -495,4 +495,41 @@ describe('Architecture Fitness Gates (Rules A, A2, B, C, E, F)', () => {
     }
     expect(offenders).toEqual([]);
   });
+
+  it('Rule J: forbids upward edges from rendering into gameplay internals and from core into effects', () => {
+    // Rendering may only reach gameplay through src/gameplay/contracts/**. Core is a shared layer and
+    // must not depend on effects. Rule A only bans the reverse direction for these pairs, which is why
+    // the edges below were invisible to the gate.
+    //
+    // Not covered yet, deliberately (blocked on a scope decision, not allowlisted): core->physics
+    // (src/core/contracts/telemetry.ts re-uses the physics-owned PhysicsWorldDiagnosticsSnapshot, which
+    // drags eight nested physics types) and workers->physics/navigation (src/workers/ holds the whole
+    // navigation solver plus a runtime COLLISION_LAYER import, so those need a module relocation rather
+    // than a one-line type move). See the phase-0 task 0.2 report.
+    const RENDERING_TO_GAMEPLAY_ALLOWLIST = new Set<string>([
+      // Pre-existing edges. The set may only shrink; each entry should move behind a gameplay contract.
+      'src/rendering/WorldScenePresenter.ts -> src/gameplay/interactables/CargoLiftManager.ts', // presenter polls cargo-lift state directly
+      'src/rendering/WorldScenePresenter.ts -> src/gameplay/simulation/PresentationCueBuffer.ts', // consumes typed presentation cues
+      'src/rendering/viewmodels/WeaponViewModels.ts -> src/gameplay/player/FirstPersonAnimationGraph.ts', // per-weapon optic config table
+      'src/rendering/viewmodels/WeaponViewModels.ts -> src/gameplay/weapons/WeaponAnimProfiles.ts', // weapon animation profile table
+    ]);
+
+    const violations: string[] = [];
+    for (const [fromRel, targets] of graph.entries()) {
+      for (const toRelPath of targets) {
+        if (
+          fromRel.startsWith('src/rendering/') &&
+          toRelPath.startsWith('src/gameplay/') &&
+          !toRelPath.startsWith('src/gameplay/contracts/')
+        ) {
+          const edge = `${fromRel} -> ${toRelPath}`;
+          if (!RENDERING_TO_GAMEPLAY_ALLOWLIST.has(edge)) violations.push(edge);
+        }
+        if (fromRel.startsWith('src/core/') && /^src\/effects\//.test(toRelPath)) {
+          violations.push(`${fromRel} -> ${toRelPath}`);
+        }
+      }
+    }
+    expect(violations).toEqual([]);
+  });
 });

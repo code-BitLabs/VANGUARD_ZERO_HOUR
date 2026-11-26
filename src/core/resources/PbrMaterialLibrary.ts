@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { ResourceManager } from '@/src/core/ResourceManager';
-import { ImpactSurfaceMaterial } from '@/src/effects/SurfaceDecalManager';
+// Canonical owner is the schema layer. Importing it from effects (which only re-exports it) made a
+// type reference look like a core->effects dependency.
+import type { ImpactSurfaceMaterial } from '@/src/schemas/worldBlueprint.schema';
 
 export type PbrMaterialProfileId =
   | 'reinforced_concrete'
