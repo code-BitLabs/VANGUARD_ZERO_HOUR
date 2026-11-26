@@ -252,6 +252,16 @@ describe('Stage 5A TRN-15: Vertical Physics, Oriented Slopes & Multi-Stop Cargo 
           if (info) observedStates.add(info.state);
         }
       };
+      // Deterministic wait: no fixed tick counts, so travel-speed tweaks cannot silently retarget it.
+      const tickUntil = (predicate: () => boolean, maxSteps = 600): boolean => {
+        for (let i = 0; i < maxSteps; i++) {
+          if (predicate()) return true;
+          mgr.updateFixed(1 / 60, occupants);
+          const info = mgr.getLiftRuntimeInfo(def.id);
+          if (info) observedStates.add(info.state);
+        }
+        return predicate();
+      };
 
       // Initially idle at floor 0 (0m), gate 0 open (TRIGGER), gates 1 & 2 locked (WORLD)
       tickLift(1);
@@ -267,14 +277,27 @@ describe('Stage 5A TRN-15: Vertical Physics, Oriented Slopes & Multi-Stop Cargo 
       observedStates.add('requested');
 
       // Step into lift at floor 0 -> trigger ride L1 (0m) -> L2 (7m) -> L3 (14m)
-      // Wait for travel up to floor 2 (14m)
-      tickLift(360);
+      // Wait for travel up to floor 2 (14m). Deterministic, so travel-speed tweaks cannot retarget it.
+      expect(
+        tickUntil(() => mgr.getLiftRuntimeInfo(def.id)?.currentFloorIndex === 2)
+      ).toBe(true);
       expect(mgr.getLiftRuntimeInfo(def.id)?.currentFloorIndex).toBe(2);
-      expect(mgr.getLiftRuntimeInfo(def.id)?.state).toBe('idle');
+
+      // A call placed at floor 2 leaves a pickup ticket. The lift must arrive and WAIT for that caller
+      // rather than pruning the ticket and departing empty — the pre-fix behaviour this test used to
+      // assert. Waiting past the doors-opening window is what distinguishes the two: the retained
+      // ticket holds the carriage in 'boarding' for the caller, while the pruned queue falls to 'idle'.
+      expect(
+        tickUntil(() => mgr.getLiftRuntimeInfo(def.id)?.state === 'boarding', 120)
+      ).toBe(true);
+
+      // 'boarding' / 'doors_opening' are both valid waiting states.
+      const arrivalState = mgr.getLiftRuntimeInfo(def.id)?.state;
+      expect(['boarding', 'doors_opening', 'unloading']).toContain(arrivalState);
 
       // Board at floor 2 (14m), return down to floor 1 (7m), then floor 0 (0m)
-      playerPos.set(0, 14, -20);
-      tickLift(1);
+      tickLift(1); // caller is still on the landing: the carriage keeps waiting for them
+      playerPos.set(0, 14, -20); // caller steps onto the deck and takes the waiting carriage
       expect(mgr.tryPlayerInteract(playerPos)).toBe(true);
       expect(mgr.getLiftRuntimeInfo(def.id)?.targetFloorIndex).toBe(1);
       expect(mgr.getLiftRuntimeInfo(def.id)?.travelDirection).toBe('down');
