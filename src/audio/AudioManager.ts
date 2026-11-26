@@ -27,6 +27,17 @@ import {
 
 export type { ActiveVoice, VoiceCategory };
 
+/**
+ * Radio cue priority -> how long the cue owns the mix. Shared by the music duck and the spatial
+ * radio duck so both buses breathe on the same accents instead of drifting out of phase.
+ * BANTER is conversational filler and never ducks anything.
+ */
+const RADIO_DUCK_WINDOW_SEC: Record<'CRITICAL' | 'TACTICAL' | 'BANTER', number> = {
+  CRITICAL: 2.6,
+  TACTICAL: 1.8,
+  BANTER: 0,
+};
+
 const CORE_PREWARM_SOUND_IDS: readonly SoundId[] = [
   'shot_rifle',
   'shot_pistol',
@@ -106,6 +117,13 @@ export class AudioManager {
 
   private activeLoopNodes: Array<{ stop: () => void }> = [];
   private radioVoiceCueCount = 0;
+  private spatialAcoustics: SpatialAcousticEngine | null = null;
+  /** Mirror of `settings.radioDucking`; the only input the ducking decision needs from the store. */
+  private radioDuckingEnabled: boolean;
+  /** Seconds left in the current radio duck window; decayed by `tick` so it never needs a timer. */
+  private radioDuckingRemainingSec = 0;
+  /** Last value forwarded to the spatial mix, so a per-frame tick does not spam the engine. */
+  private radioDuckingPublished = false;
   private readonly prewarmer = new AudioBufferPrewarmer({
     isReady: () => this.ctx !== null,
     hasBuffer: (id) => this.buffers.has(id),
@@ -132,6 +150,7 @@ export class AudioManager {
   ) {
     const parsed = AudioSettingsSchema.parse(initialSettings);
     this.settings = parsed;
+    this.radioDuckingEnabled = parsed.radioDucking;
     this.musicController = new MusicPlayerController({
       initialTrackId: parsed.musicTrackId,
       initialShuffle: parsed.musicShuffle,
@@ -209,6 +228,10 @@ export class AudioManager {
   public applySettings(settings: Partial<AudioSettings>): void {
     const parsed = AudioSettingsSchema.parse({ ...this.settings, ...settings });
     this.settings = parsed;
+    // Ducking is a mix decision, not a gain ramp, so it must land even before the context unlocks
+    // (and before the early return below) — the toggle has to take effect mid-cue.
+    this.radioDuckingEnabled = parsed.radioDucking;
+    this.publishRadioDucking();
     this.musicController.syncPreferences({
       musicEnabled: parsed.musicEnabled,
       musicTrackId: parsed.musicTrackId,
@@ -241,8 +264,32 @@ export class AudioManager {
     return this.musicController.applyAdaptiveMood(mood, forceImmediate);
   }
 
+  /**
+   * Attaches the spatial mix. Radio ducking is applied here so the setting has a single owner:
+   * the audio manager decides when traffic owns the mix, the acoustics engine only renders it.
+   */
+  public attachSpatialAcoustics(acoustics: SpatialAcousticEngine | null): void {
+    this.spatialAcoustics = acoustics;
+    // A new engine starts unducked, so the published state must be republished rather than assumed.
+    this.radioDuckingPublished = false;
+    this.publishRadioDucking();
+  }
+
+  /** Forwards the duck decision only on change — `tick` calls this every frame. */
+  private publishRadioDucking(): void {
+    if (!this.spatialAcoustics) return;
+    const active = this.radioDuckingEnabled && this.radioDuckingRemainingSec > 0;
+    if (active === this.radioDuckingPublished) return;
+    this.radioDuckingPublished = active;
+    this.spatialAcoustics.setRadioDucking(active);
+  }
+
   public tick(dt: number): void {
     this.musicController.tick(dt);
+    if (this.radioDuckingRemainingSec > 0) {
+      this.radioDuckingRemainingSec = Math.max(0, this.radioDuckingRemainingSec - Math.max(0, dt));
+    }
+    this.publishRadioDucking();
   }
 
   public isSuspendedByLifecycle(): boolean {
@@ -297,13 +344,14 @@ export class AudioManager {
     priority: 'CRITICAL' | 'TACTICAL' | 'BANTER' = 'TACTICAL'
   ): void {
     this.radioVoiceCueCount++;
-    if (!this.settings.muted) {
-      if (priority === 'CRITICAL') {
-        this.duckMusicForDialogue(2.6, 0.34);
-      } else if (priority === 'TACTICAL') {
-        this.duckMusicForDialogue(1.8, 0.52);
-      }
+    const duckWindowSec = RADIO_DUCK_WINDOW_SEC[priority];
+    if (!this.settings.muted && duckWindowSec > 0) {
+      this.duckMusicForDialogue(duckWindowSec, priority === 'CRITICAL' ? 0.34 : 0.52);
     }
+    // Open (or extend) the radio duck window before the context guard: the window is a mix
+    // decision and must track the cue even while the graph is still locked or headless.
+    this.radioDuckingRemainingSec = Math.max(this.radioDuckingRemainingSec, duckWindowSec);
+    this.publishRadioDucking();
 
     if (!this.ctx || !this.dialogueGain || this.settings.muted) {
       return;
@@ -383,20 +431,6 @@ export class AudioManager {
     }
   }
 
-  public async loadExternalSoundBuffer(id: SoundId, url: string): Promise<boolean> {
-    if (!this.ctx) return false;
-    try {
-      const res = await fetch(url);
-      if (!res.ok) return false;
-      const arr = await res.arrayBuffer();
-      const decoded = await this.ctx.decodeAudioData(arr);
-      this.buffers.set(id, decoded);
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
   public hasCachedBuffer(id: SoundId): boolean {
     return this.buffers.has(id);
   }
@@ -470,10 +504,6 @@ export class AudioManager {
 
   public getContext(): AudioContext | null {
     return this.ctx;
-  }
-
-  public getSfxGain(): GainNode | null {
-    return this.sfxGain;
   }
 
   public playMaterialEvent(
@@ -846,6 +876,9 @@ export class AudioManager {
   public dispose(): void {
     this.cancelScheduledPrewarm();
     this.stopMissionLoops();
+    this.spatialAcoustics = null;
+    this.radioDuckingRemainingSec = 0;
+    this.radioDuckingPublished = false;
     this.musicController.dispose();
     this.voicePool.clear();
     this.buffers.clear();
