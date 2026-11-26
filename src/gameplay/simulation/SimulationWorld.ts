@@ -981,7 +981,7 @@ export class SimulationWorld implements IResettable {
       ) {
         continue;
       }
-      this.enemies.damageUnit(
+      const killed = this.enemies.damageUnit(
         enemy,
         req.damage,
         false,
@@ -989,6 +989,13 @@ export class SimulationWorld implements IResettable {
         req.isAntiArmor ? 0.75 : 0.35,
         0.8
       );
+      // Credit the operator who fired. Without this the debrief reports 0 kills for every operator even
+      // though their fire is what killed the enemy, and the vehicle-disable tally never moves.
+      if (killed) {
+        const armoredOrVehicle =
+          enemy.archetype === 'heavy_armor' || enemy.archetype === 'rocket_trooper';
+        this.friendlySquad.recordOperatorKill(req.operatorId, armoredOrVehicle);
+      }
     }
   }
 

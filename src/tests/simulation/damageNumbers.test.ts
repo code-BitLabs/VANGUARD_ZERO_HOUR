@@ -53,9 +53,10 @@ describe('Floating damage numbers (DMGNUM-01)', () => {
 
     const damageNumbers = drainCues(world).filter((cue) => cue.kind === 'damage_number');
     expect(damageNumbers).toHaveLength(1);
-    expect(damageNumbers[0].wx).toBeCloseTo(unit.position.x, 5);
-    expect(damageNumbers[0].wy).toBeCloseTo(unit.position.y, 5);
-    expect(damageNumbers[0].wz).toBeCloseTo(unit.position.z, 5);
+    // A headshot must read at head height, not at the enemy's feet.
+    expect(damageNumbers[0].wx).toBeCloseTo(unit.headPosition.x, 5);
+    expect(damageNumbers[0].wy).toBeCloseTo(unit.headPosition.y, 5);
+    expect(damageNumbers[0].wz).toBeCloseTo(unit.headPosition.z, 5);
     expect(damageNumbers[0].damage).toBe(27);
     expect(damageNumbers[0].isHeadshot).toBe(true);
   });

@@ -354,10 +354,11 @@ export class CombatDamageResolver implements IResettable {
     const armorBroken = Boolean(unit.lastArmorBroken);
     const impactPos = isHead ? unit.headPosition : unit.bodyCenter;
 
+    // The number belongs at the hit point, not the enemy's feet: a headshot must read at head height.
     this.deps.onDamageNumber?.(
-      unit.position.x,
-      unit.position.y,
-      unit.position.z,
+      impactPos.x,
+      impactPos.y,
+      impactPos.z,
       dmg,
       isHead
     );
