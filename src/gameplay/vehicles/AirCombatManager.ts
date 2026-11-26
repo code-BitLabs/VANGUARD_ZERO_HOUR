@@ -23,6 +23,7 @@ import {
 } from './VehicleAirCombatHelpers';
 import { BallisticSolver } from '@/src/gameplay/combat/BallisticSolver';
 import { SimulationRng } from '@/src/gameplay/simulation/SimulationRng';
+import type { SimulationProbeCounters } from '@/src/gameplay/simulation/SimulationProbeCounters';
 import { CombatEngagementCoordinator } from '@/src/gameplay/combat/CombatEngagementCoordinator';
 import { CombatTelemetryRecorder } from '@/src/gameplay/combat/CombatTelemetryRecorder';
 import type { EnemyDebugInspectorRow, FlightTelemetrySample } from '@/src/core/contracts/telemetry';
@@ -65,7 +66,8 @@ export class AirCombatManager implements IResettable {
     private readonly audio: AudioManager,
     private readonly coordinator?: CombatEngagementCoordinator,
     private readonly ballistics?: BallisticSolver,
-    private readonly telemetry?: CombatTelemetryRecorder
+    private readonly telemetry?: CombatTelemetryRecorder,
+    private readonly probeCounters?: SimulationProbeCounters
   ) {}
 
   setOnObjectAddedToScene(cb?: (obj: THREE.Object3D) => void): void {
@@ -185,6 +187,8 @@ export class AirCombatManager implements IResettable {
   spawnDynamicDrone(x: number, y: number, z: number, scope: ResourceScope): void {
     const angle = Math.atan2(z, x);
     this.spawnUnit('attack_drone', Math.max(10, y), Math.max(18, Math.hypot(x, z)), angle, scope);
+    // Call-site counter for the gated E2E probe; one integer write, no allocation.
+    if (this.probeCounters) this.probeCounters.droneSpawns++;
   }
 
   damageUnit(unit: AirUnit, damage: number, onAirKilled?: (u: AirUnit) => void): boolean {

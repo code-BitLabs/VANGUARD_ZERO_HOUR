@@ -74,6 +74,12 @@ import { MissionLifecycleLoader } from '@/src/engine/lifecycle/MissionLifecycleL
 import { MissionLoadCoordinator } from '@/src/engine/lifecycle/MissionLoadCoordinator';
 import { PerformanceGovernor } from '@/src/engine/telemetry/PerformanceGovernor';
 import { EnginePerfProbe } from '@/src/engine/telemetry/EnginePerfProbe';
+import {
+  createEngineTestBridge,
+  registerEngineTestBridge,
+  shouldExposeEngineTestBridge,
+  unregisterEngineTestBridge,
+} from '@/src/engine/diagnostics/EngineTestBridge';
 import { computeTouchAimFrictionScale } from '@/src/engine/input/touchAimFriction';
 import { ImpactPresentationService } from '@/src/engine/composition/ImpactPresentationService';
 import { MissionOptionalObjectiveReporter } from '@/src/engine/missions/MissionOptionalObjectiveReporter';
@@ -440,6 +446,36 @@ export class GameEngine implements GameCommandPort {
     this.clearWorldState();
     this.resourceManager.recordBaseline();
     this.loop.stop();
+    this.registerE2eBridgeIfAllowed();
+  }
+
+  /**
+   * Registers the gated browser E2E bridge (`window.__VANGUARD_E2E__`).
+   *
+   * The gate is `?e2e=1` plus a developer build or a loopback origin; see
+   * `shouldExposeEngineTestBridge` for why dev-mode alone cannot reach the preview build Playwright
+   * serves. Nothing is added to the engine's public surface: the bridge reads state and calls the
+   * existing fixed-step entry point, which keeps its own screen/mission guards.
+   */
+  private registerE2eBridgeIfAllowed(): void {
+    if (typeof window === 'undefined') return;
+    const allowed = shouldExposeEngineTestBridge({
+      search: window.location?.search,
+      hostname: window.location?.hostname,
+      devModeAllowed: isEnvDevModeAllowed(),
+    });
+    if (!allowed) return;
+    registerEngineTestBridge(
+      createEngineTestBridge({
+        world: this.world,
+        renderCameraPosition: this.renderer.camera.position,
+        fixedDt: this.world.clock.fixedDt,
+        stepFixedTick: this.frameOrchestrator.fixedStep,
+        getScreen: () => this.stores.ui.screen,
+        startMission: (missionId, difficulty, mode) =>
+          this.startMission(missionId, difficulty, undefined, mode),
+      })
+    );
   }
 
   getInputManager(): InputManager {
@@ -1058,6 +1094,7 @@ export class GameEngine implements GameCommandPort {
   }
 
   dispose(): void {
+    unregisterEngineTestBridge();
     this.loop.stop();
     this.lifecycle.stop();
     this.unloadCurrentWorld();
