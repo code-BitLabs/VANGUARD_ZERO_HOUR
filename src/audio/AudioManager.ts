@@ -431,20 +431,6 @@ export class AudioManager {
     }
   }
 
-  public async loadExternalSoundBuffer(id: SoundId, url: string): Promise<boolean> {
-    if (!this.ctx) return false;
-    try {
-      const res = await fetch(url);
-      if (!res.ok) return false;
-      const arr = await res.arrayBuffer();
-      const decoded = await this.ctx.decodeAudioData(arr);
-      this.buffers.set(id, decoded);
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
   public hasCachedBuffer(id: SoundId): boolean {
     return this.buffers.has(id);
   }
@@ -518,10 +504,6 @@ export class AudioManager {
 
   public getContext(): AudioContext | null {
     return this.ctx;
-  }
-
-  public getSfxGain(): GainNode | null {
-    return this.sfxGain;
   }
 
   public playMaterialEvent(
