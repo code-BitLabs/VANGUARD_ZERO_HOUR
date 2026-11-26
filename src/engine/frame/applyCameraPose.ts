@@ -20,7 +20,9 @@ export function applyCameraPose(
   current: CameraPoseSnapshot,
   alpha: number
 ): void {
-  const t = alpha < 0 ? 0 : alpha > 1 ? 1 : alpha;
+  // A non-finite alpha would write NaN into the camera, poisoning VFX, audio panning and chunk
+  // visibility for the rest of the frame. Degrade to "no interpolation" instead.
+  const t = Number.isFinite(alpha) ? Math.min(1, Math.max(0, alpha)) : 0;
   target.position.lerpVectors(previous.position, current.position, t);
   target.quaternion.slerpQuaternions(previous.quaternion, current.quaternion, t);
   const fov = previous.fov + (current.fov - previous.fov) * t;

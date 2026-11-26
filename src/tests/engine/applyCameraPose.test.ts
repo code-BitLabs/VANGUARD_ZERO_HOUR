@@ -44,4 +44,24 @@ describe('applyCameraPose', () => {
 
     expect(camera.position).toBe(identity);
   });
+
+  it('treats a non-finite alpha as 0 instead of poisoning the camera', () => {
+    const camera = new THREE.PerspectiveCamera(75, 1, 0.1, 100);
+    applyCameraPose(camera, pose(0, 0, 0, 75), pose(10, 0, 0, 75), Number.NaN);
+
+    expect(Number.isFinite(camera.position.x)).toBe(true);
+    expect(camera.position.x).toBeCloseTo(0, 5);
+  });
+
+  it('slerps orientation between the previous and current pose', () => {
+    const camera = new THREE.PerspectiveCamera(75, 1, 0.1, 100);
+    const previous = pose(0, 0, 0, 75);
+    const current = pose(0, 0, 0, 75);
+    current.quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2);
+
+    applyCameraPose(camera, previous, current, 0.5);
+
+    const expected = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 4);
+    expect(camera.quaternion.angleTo(expected)).toBeLessThan(1e-6);
+  });
 });
