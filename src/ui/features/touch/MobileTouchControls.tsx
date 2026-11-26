@@ -3,7 +3,7 @@ import { ExtendedInputAction, InputManager } from '@/src/engine/input/InputManag
 import { HudSnapshot, SquadCommandSource, SquadOrderType } from '@/src/schemas/events.schema';
 import { useMissionSelectionStore } from '@/src/stores/missionSelectionStore';
 import { useSettingsStore } from '@/src/stores/settingsStore';
-import { uiStore, useUIStore } from '@/src/stores/uiStore';
+import { useUIStore } from '@/src/stores/uiStore';
 import { useViewportMode } from '@/src/ui/app/useViewportMode';
 import {
   computeMobileHudLayout,
@@ -12,6 +12,7 @@ import {
 } from '@/src/ui/features/hud/mobileHudLayoutEngine';
 import { MobileSquadCommandStrip } from '@/src/ui/features/hud/MobileSquadCommandStrip';
 import { MobileVehicleControlsOverlay } from './MobileVehicleControlsOverlay';
+import { useTacticalOverlay, useTouchAdsToggle } from './useTouchOverlayState';
 import { MobileWeaponActionBar } from './MobileWeaponActionBar';
 import { MobileLookZone } from './MobileLookZone';
 import { MobileMovementPad } from './MobileMovementPad';
@@ -83,32 +84,12 @@ export const MobileTouchControls = React.memo(function MobileTouchControls({
   const [sprintLocked, setSprintLocked] = useState(false);
   const sprintLockedRef = useRef(false);
   const [autoSprintEngaged, setAutoSprintEngaged] = useState(false);
-  const [adsToggled, setAdsToggled] = useState(false);
-  const adsToggledRef = useRef(false);
-  const [tacticalOpen, setTacticalOpenState] = useState(false);
+  const { adsToggled, setAdsToggled, adsToggledRef } = useTouchAdsToggle(
+    touchAdsMode,
+    inputManagerRef
+  );
   const tacticalOverviewOpen = useUIStore((s) => s.tacticalOverviewOpen);
-
-  const setTacticalOpen = useCallback((nextOrUpdater: boolean | ((prev: boolean) => boolean)) => {
-    setTacticalOpenState((prev) => {
-      const next = typeof nextOrUpdater === 'function' ? nextOrUpdater(prev) : nextOrUpdater;
-      queueMicrotask(() => {
-        uiStore.getState().setTacticalKitOpen(next);
-      });
-      return next;
-    });
-  }, []);
-
-  useEffect(() => {
-    if (tacticalOverviewOpen) {
-      setTacticalOpenState(false);
-    }
-  }, [tacticalOverviewOpen]);
-
-  useEffect(() => {
-    return () => {
-      uiStore.getState().setTacticalKitOpen(false);
-    };
-  }, []);
+  const { tacticalOpen, setTacticalOpen } = useTacticalOverlay(tacticalOverviewOpen);
 
   useEffect(() => {
     inputManagerRef.current = inputManager;
@@ -121,18 +102,6 @@ export const MobileTouchControls = React.memo(function MobileTouchControls({
   useEffect(() => {
     sprintLockedRef.current = sprintLocked;
   }, [sprintLocked]);
-
-  useEffect(() => {
-    adsToggledRef.current = adsToggled;
-  }, [adsToggled]);
-
-  useEffect(() => {
-    if (touchAdsMode === 'toggle') return;
-    if (!adsToggledRef.current) return;
-    adsToggledRef.current = false;
-    setAdsToggled(false);
-    inputManagerRef.current?.setVirtualActionState('ads', false);
-  }, [touchAdsMode]);
 
   const lookPointerId = useRef<number | null>(null);
   const lookLastPos = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
