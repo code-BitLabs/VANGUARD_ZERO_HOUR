@@ -223,11 +223,15 @@ export class WeaponViewPresenter implements IWeaponViewPresenter {
 
   public triggerMuzzleFlash(weaponId: WeaponId, flashIntensity = 1.0): void {
     const rig = this.rigs.get(weaponId);
-    if (rig) {
-      rig.muzzleFlash.visible = true;
-      rig.muzzleSocket.getWorldPosition(this.viewModelMuzzleLight.position);
-      this.viewModelMuzzleLight.intensity = 6.2 * flashIntensity;
+    if (!rig) return;
+    if (flashIntensity <= 0) {
+      rig.muzzleFlash.visible = false;
+      this.viewModelMuzzleLight.intensity = 0;
+      return;
     }
+    rig.muzzleFlash.visible = true;
+    rig.muzzleSocket.getWorldPosition(this.viewModelMuzzleLight.position);
+    this.viewModelMuzzleLight.intensity = 6.2 * flashIntensity;
   }
 
   public setVisible(visible: boolean): void {

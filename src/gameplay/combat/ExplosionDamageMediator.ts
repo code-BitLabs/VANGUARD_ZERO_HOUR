@@ -24,6 +24,8 @@ export interface ExplosionCallbacks {
 
 export interface ExplosionDamageContext {
   explosionId: number;
+  /** Root id of the blast chain; the player is damaged at most once per chain. */
+  playerDamageExplosionId: number;
   player: PlayerController;
   collision: CollisionWorld;
   enemies: EnemyManager;
@@ -34,10 +36,12 @@ export interface ExplosionDamageContext {
   callbacks: ExplosionCallbacks;
   telemetry: CombatTelemetryRecorder | null;
   damagedIds: Set<string>;
-  onCascadeExplosion: (
-    cascadeEv: ExplosionEvent,
-    cascadeDamagedIds: Set<string>
-  ) => void;
+  /**
+   * Called once per destroyed destructible. Each invocation starts an independent
+   * blast, so the handler must supply its own dedup set; reusing the parent's set
+   * would suppress chain-reaction damage for entities already grazed by the root blast.
+   */
+  onCascadeExplosion: (cascadeEv: ExplosionEvent) => void;
 }
 
 export interface ExplosionDamageResult {
@@ -52,6 +56,9 @@ export interface ExplosionDamageResult {
  * Fully deterministic and decouples damage distribution from ExplosiveManager resource management.
  */
 export class ExplosionDamageMediator {
+  /** Deliberate survivability floor: self-inflicted splash can never exceed this. */
+  public static readonly MAX_SELF_SPLASH_DAMAGE = 45;
+
   private readonly _blastOrigin = new THREE.Vector3();
   private readonly _occHit: RayHit = {
     hit: false,
@@ -71,6 +78,7 @@ export class ExplosionDamageMediator {
   ): ExplosionDamageResult {
     const {
       explosionId,
+      playerDamageExplosionId,
       player,
       collision,
       enemies,
@@ -178,9 +186,17 @@ export class ExplosionDamageMediator {
           player.velocity.y = Math.max(player.velocity.y, Math.min(4.2, pushStrength * 0.45));
         }
         const selfScale = ev.fromPlayer && !isStrategic ? 0.35 : 0.48;
-        const rawSelfDmg = ev.damage * selfScale * falloff * occ;
-        const dmg = ev.fromPlayer && !isStrategic ? Math.min(45, rawSelfDmg) : rawSelfDmg;
-        const applied = player.applyValidatedExplosionDamage(explosionId, dmg, ev.x, ev.z);
+        const rawSelfDamage = ev.damage * selfScale * falloff * occ;
+        const dmg =
+          ev.fromPlayer && !isStrategic
+            ? Math.min(ExplosionDamageMediator.MAX_SELF_SPLASH_DAMAGE, rawSelfDamage)
+            : rawSelfDamage;
+        const applied = player.applyValidatedExplosionDamage(
+          playerDamageExplosionId,
+          dmg,
+          ev.x,
+          ev.z
+        );
         if (applied > 0) {
           entitiesHit++;
           totalDamageDealt += applied;
@@ -254,7 +270,12 @@ export class ExplosionDamageMediator {
         if (wasPlayerOccupied && destroyed && player.alive && !damagedIds.has('player')) {
           damagedIds.add('player');
           const breachDmg = Math.min(28, dmg * 0.25);
-          const applied = player.applyValidatedExplosionDamage(explosionId, breachDmg, ev.x, ev.z);
+          const applied = player.applyValidatedExplosionDamage(
+            playerDamageExplosionId,
+            breachDmg,
+            ev.x,
+            ev.z
+          );
           if (applied > 0) {
             totalDamageDealt += applied;
             const { armorAbsorbed, healthLost } = player.getLastDamageBreakdown();
@@ -326,26 +347,23 @@ export class ExplosionDamageMediator {
         d.id,
         dmg,
         (cx, cy, cz, cr, cd) => {
-          onCascadeExplosion(
-            {
-              explosiveId: 'grenade_shell',
-              category: 'launcher',
-              x: cx,
-              y: cy,
-              z: cz,
-              innerRadius: 1.5,
-              radius: cr,
-              damage: cd,
-              falloffExponent: 1.3,
-              vehicleDamageMultiplier: 1.2,
-              destructionPower: 1.3,
-              fromPlayer: ev.fromPlayer,
-              sourceUnitId: d.id,
-              sourceSquadId: 'world',
-              sourceDomain: 'ground',
-            },
-            damagedIds
-          );
+          onCascadeExplosion({
+            explosiveId: 'grenade_shell',
+            category: 'launcher',
+            x: cx,
+            y: cy,
+            z: cz,
+            innerRadius: 1.5,
+            radius: cr,
+            damage: cd,
+            falloffExponent: 1.3,
+            vehicleDamageMultiplier: 1.2,
+            destructionPower: 1.3,
+            fromPlayer: ev.fromPlayer,
+            sourceUnitId: d.id,
+            sourceSquadId: 'world',
+            sourceDomain: 'ground',
+          });
         },
         (destroyedEnt) =>
           callbacks.onDestructibleDestroyed(

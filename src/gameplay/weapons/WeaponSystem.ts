@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { AudioManager } from '@/src/audio/AudioManager';
 import type { IResettable } from '@/src/core/contracts/IResettable';
 import { WEAPON_BY_ID, WEAPON_CATALOG } from '@/src/data/weapons';
+import { EXPLOSIVE_BY_ID } from '@/src/schemas/explosive.schema';
 import { VFXPool } from '@/src/effects/VFXPool';
 import { CollisionWorld } from '@/src/physics/CollisionWorld';
 import { LockOnState } from '@/src/schemas/events.schema';
@@ -142,6 +143,7 @@ export class WeaponSystem implements IResettable {
     if (!this.reload.begin(cfg, state.ammoInMag, state.magSize, state.reserveAmmo, this.equipTimer)) {
       return false;
     }
+    this.burstRemaining = 0;
     this.audio.playReloadStageFoley(cfg.id, 'MAG_OUT');
     return true;
   }
@@ -155,6 +157,9 @@ export class WeaponSystem implements IResettable {
   ): boolean {
     const state = this.getActiveState();
     if (
+      !player.alive ||
+      player.isVaulting ||
+      this.sprintToFireTimer > 0 ||
       state.ammoInMag <= 0 ||
       state.fireCooldownSec > 0 ||
       this.isReloading ||
@@ -537,6 +542,9 @@ export class WeaponSystem implements IResettable {
       nextState.fireCooldownSec = 0;
     }
     this.animator.adsBlend = 0;
+    this.isAds = false;
+    this.isScoped = false;
+    this.burstRemaining = 0;
     this.guidance.reset();
   }
 
@@ -615,6 +623,9 @@ export class WeaponSystem implements IResettable {
         this.reload.reset();
         this.audio.cancelReloadFoley();
       }
+      this.burstRemaining = 0;
+      this.isAds = false;
+      this.isScoped = false;
       this.viewPresenter?.triggerMuzzleFlash(this.activeWeaponId, 0);
       return;
     }
@@ -645,7 +656,7 @@ export class WeaponSystem implements IResettable {
     // Mouse wheel or virtual touch weapon cycle (constrained strictly to carried mission kit)
     const wheel = input.consumeWheelDelta();
     const carriedSlots = this.getCarriedMissionSlots();
-    if (wheel !== 0 && !inVehicle && carriedSlots.length > 0) {
+    if (wheel !== 0 && !inVehicle && carriedSlots.length > 1) {
       const idx = carriedSlots.indexOf(this.activeWeaponId);
       const step = wheel > 0 ? 1 : -1;
       const nextIdx = (idx + step + carriedSlots.length) % carriedSlots.length;
@@ -661,6 +672,7 @@ export class WeaponSystem implements IResettable {
         this.reload.reset();
         this.audio.cancelReloadFoley();
       }
+      this.burstRemaining = 0;
       this.isAds = false;
       this.isScoped = false;
       this.viewPresenter?.triggerMuzzleFlash(this.activeWeaponId, 0);
@@ -674,8 +686,9 @@ export class WeaponSystem implements IResettable {
     }
 
     // Grenade throw [G]
-    if (input.wasActionPressed('grenade') && player.grenades > 0) {
+    if (input.wasActionPressed('grenade') && player.grenades > 0 && !player.isVaulting) {
       player.grenades--;
+      const grenade = EXPLOSIVE_BY_ID.hand_grenade;
       this._grenadeRayOrigin.copy(camera.position);
       camera.getWorldDirection(this._grenadeRayDir);
       this._grenadeRayDir.y += 0.22;
@@ -686,9 +699,9 @@ export class WeaponSystem implements IResettable {
         fromPlayer: true,
         origin: this._grenadeMuzzle,
         direction: this._grenadeRayDir,
-        speed: 22,
-        damage: 175,
-        blastRadius: 7.5,
+        speed: grenade.kinematics.initialSpeed,
+        damage: grenade.blast.maxDamage,
+        blastRadius: grenade.blast.outerRadius,
       });
       this.audio.play2D('reload', 5, 0.45);
     }
@@ -740,6 +753,7 @@ export class WeaponSystem implements IResettable {
       cfg.id === 'shotgun' &&
       wantsFire &&
       !player.isVaulting &&
+      this.sprintToFireTimer <= 0 &&
       state.ammoInMag > 0 &&
       state.fireCooldownSec <= 0 &&
       this.equipTimer <= 0

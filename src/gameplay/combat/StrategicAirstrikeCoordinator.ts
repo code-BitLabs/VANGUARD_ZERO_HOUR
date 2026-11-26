@@ -88,6 +88,41 @@ export class StrategicAirstrikeCoordinator {
     );
   }
 
+  /**
+   * Deterministic time-to-impact estimate for the TRIDENT-X descent, used so the
+   * ground warning marker survives until the warhead actually lands.
+   */
+  public estimateStrategicNukeDescentSec(target: THREE.Vector3): number {
+    const kin = EXPLOSIVE_BY_ID.strategic_nuclear_weapon.kinematics;
+    const originX = target.x - 16;
+    const originY = target.y + 92;
+    const originZ = target.z - 16;
+    const distance = Math.hypot(target.x - originX, target.y - originY, target.z - originZ);
+    const v0 = kin.initialSpeed;
+    const accel = kin.acceleration;
+    const boostSec = kin.boostDurationSec;
+    const maxSpeed = kin.maxSpeed;
+
+    if (accel <= 0 || boostSec <= 0) {
+      return distance / Math.max(1, v0);
+    }
+
+    const timeToMax = Math.max(0, (maxSpeed - v0) / accel);
+    const accelPhaseSec = Math.min(boostSec, timeToMax);
+    const accelDistance = v0 * accelPhaseSec + 0.5 * accel * accelPhaseSec * accelPhaseSec;
+    const boostDistance =
+      accelDistance + maxSpeed * Math.max(0, boostSec - accelPhaseSec);
+
+    if (distance <= accelDistance) {
+      const disc = v0 * v0 + 2 * accel * distance;
+      return (-v0 + Math.sqrt(Math.max(0, disc))) / accel;
+    }
+    if (distance <= boostDistance) {
+      return accelPhaseSec + (distance - accelDistance) / Math.max(1, maxSpeed);
+    }
+    return boostSec + (distance - boostDistance) / Math.max(1, maxSpeed);
+  }
+
   public launchStrategicNuke(
     target: THREE.Vector3,
     projectiles: ProjectileManager

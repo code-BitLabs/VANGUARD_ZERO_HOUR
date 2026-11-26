@@ -418,6 +418,24 @@ export class PlayerController implements IResettable {
       }
     }
 
+    this.applyVitalsDamage(amount, relAngle);
+  }
+
+  /**
+   * Environmental/status damage (radiation, hazard zones) that must reach the
+   * operator even when the occupied vehicle hull would otherwise absorb it.
+   */
+  applyDirectStatusDamage(amount: number, sourceX: number, sourceZ: number): void {
+    if (!this.alive || amount <= 0) return;
+    if (this.spawnProtectionRemainingSec > 0) {
+      this.lastArmorAbsorbed = 0;
+      this.lastHealthLost = 0;
+      return;
+    }
+    this.applyVitalsDamage(amount, this.computeRelativeThreatAngle(sourceX, sourceZ));
+  }
+
+  private applyVitalsDamage(amount: number, relAngle: number): void {
     this.timeSinceDamage = 0;
     this.isRegenerating = false;
     this.cameraRig.damageFlash = 1;

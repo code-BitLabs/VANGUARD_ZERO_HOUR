@@ -148,8 +148,8 @@ export function tickWeaponReload(params: TickReloadParams): {
 export function computeCurrentReloadStage(state: WeaponReloadState): WeaponReloadStage {
   if (!state.isReloading || state.activeReloadTotalSec <= 0) return 'READY';
   const prog = 1 - Math.max(0, Math.min(1, state.reloadTimer / state.activeReloadTotalSec));
-  if (prog < 0.38) return 'MAG_OUT';
-  if (prog < 0.76) return 'MAG_IN';
+  if (prog < 0.35) return 'MAG_OUT';
+  if (prog < 0.78) return 'MAG_IN';
   return 'CHAMBER';
 }
 

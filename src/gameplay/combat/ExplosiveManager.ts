@@ -31,8 +31,11 @@ interface DeployedC4 {
   normal: THREE.Vector3;
   attachedVehicle: VehicleEntity | null;
   localOffset: THREE.Vector3;
+  baseQuat: THREE.Quaternion;
   armedTimerSec: number;
   beepTimerSec: number;
+  /** Scheduled by the detonator; still tracks its host vehicle until the fuse lands. */
+  detonating: boolean;
   detonated: boolean;
 }
 
@@ -108,6 +111,7 @@ export class ExplosiveManager implements IResettable {
   private readonly _rayDir = new THREE.Vector3();
   private readonly _upAxis = new THREE.Vector3(0, 1, 0);
   private readonly _scratchVec = new THREE.Vector3();
+  private readonly _scratchQuat = new THREE.Quaternion();
   private readonly _damagedIdSetPool: Set<string>[] = [new Set<string>(), new Set<string>()];
   private readonly _rayHit: RayHit = {
     hit: false,
@@ -231,7 +235,7 @@ export class ExplosiveManager implements IResettable {
   }
 
   getActiveC4Count(): number {
-    return this.deployedC4.filter((c) => !c.detonated).length;
+    return this.deployedC4.filter((c) => !c.detonated && !c.detonating).length;
   }
 
   isPlayerInFallout(playerPos: THREE.Vector3): boolean {
@@ -433,6 +437,7 @@ export class ExplosiveManager implements IResettable {
     group.position.copy(this.previewHitPos);
     group.quaternion.setFromUnitVectors(this._upAxis, this.previewNormal);
     this.scene.add(group);
+    const baseQuat = group.quaternion.clone();
 
     let resourceId: string | null = null;
     if (scope) {
@@ -463,8 +468,10 @@ export class ExplosiveManager implements IResettable {
       normal: this.previewNormal.clone(),
       attachedVehicle,
       localOffset,
+      baseQuat,
       armedTimerSec: EXPLOSIVE_BY_ID.c4_charge.detonation.armingDelaySec,
       beepTimerSec: 0.4,
+      detonating: false,
       detonated: false,
     });
 
@@ -480,14 +487,15 @@ export class ExplosiveManager implements IResettable {
 
   detonateAllC4(): number {
     let scheduled = 0;
-    const active = this.deployedC4.filter((c) => !c.detonated);
-    for (let i = 0; i < active.length; i++) {
-      const c = active[i];
-      c.detonated = true;
+    let slot = 0;
+    for (const c of this.deployedC4) {
+      if (c.detonated || c.detonating) continue;
+      c.detonating = true;
       this.pendingC4Detonations.push({
         charge: c,
-        delaySec: i * 0.09, // 90ms staggered chain detonation
+        delaySec: Math.max(slot * 0.09, c.armedTimerSec),
       });
+      slot++;
       scheduled++;
     }
     this.telemetry?.recordEvent(
@@ -589,7 +597,11 @@ export class ExplosiveManager implements IResettable {
     this.nukeUsed = true;
     this.nukeCountdownSec = 5.0;
     this.nukeSirenAccum = 0;
-    this.spawnStrikeMarker(this.nukeTarget, 6.0, scope);
+    this.spawnStrikeMarker(
+      this.nukeTarget,
+      this.nukeCountdownSec + this.airstrikeCoordinator.estimateStrategicNukeDescentSec(this.nukeTarget),
+      scope
+    );
     this.audio.play2D('nuke_siren', 9, 0.78);
     onAlert?.('STRATEGIC STRIKE CONFIRMED — TAKE COVER IMMEDIATELY (5.0s)', 3.5);
     this.telemetry?.recordEvent(
@@ -655,6 +667,10 @@ export class ExplosiveManager implements IResettable {
           this._scratchVec.copy(c.localOffset).applyAxisAngle(this._upAxis, c.attachedVehicle.yaw);
           c.worldPos.copy(c.attachedVehicle.position).add(this._scratchVec);
           c.mesh.position.copy(c.worldPos);
+          this._scratchQuat
+            .setFromAxisAngle(this._upAxis, c.attachedVehicle.yaw)
+            .multiply(c.baseQuat);
+          c.mesh.quaternion.copy(this._scratchQuat);
         }
       }
       c.beepTimerSec -= dt;
@@ -674,6 +690,7 @@ export class ExplosiveManager implements IResettable {
       if (pend.delaySec <= 0) {
         this.pendingC4Detonations.splice(i, 1);
         const c = pend.charge;
+        c.detonated = true;
         this.scene.remove(c.mesh);
         if (c.resourceId) {
           this.resourceManager.release(c.resourceId);
@@ -759,7 +776,7 @@ export class ExplosiveManager implements IResettable {
           const dp = Math.hypot(player.position.x - zone.center.x, player.position.z - zone.center.z);
           if (dp <= zone.radius) {
             const wasInVehicle = player.isOccupyingVehicle();
-            player.applyDamage(stepDmg, zone.center.x, zone.center.z);
+            player.applyDirectStatusDamage(stepDmg, zone.center.x, zone.center.z);
             const { armorAbsorbed, healthLost } = player.getLastDamageBreakdown();
             if (armorAbsorbed + healthLost > 0 && this.telemetry) {
               this.telemetry.recordPlayerDamage(
@@ -815,75 +832,88 @@ export class ExplosiveManager implements IResettable {
     destruction: DestructionSystem,
     reducedMotion: boolean,
     callbacks: ExplosiveCallbacks,
-    cascadeDamagedIds?: Set<string>
+    cascadeDamagedIds?: Set<string>,
+    chainExplosionId?: number
   ): number {
     const explosionId = this.telemetry?.nextExplosionId() ?? this.rng.nextInt(1, 1e6);
+    const playerDamageExplosionId = chainExplosionId ?? explosionId;
     const isRootExplosion = !cascadeDamagedIds;
     const damagedIds = cascadeDamagedIds ?? (this._damagedIdSetPool.pop() ?? new Set<string>());
     if (isRootExplosion) {
       damagedIds.clear();
     }
     try {
-    const isStrategic = ev.explosiveId === 'strategic_nuclear_weapon';
+      const isStrategic = ev.explosiveId === 'strategic_nuclear_weapon';
 
-    if (isStrategic) {
-      this.vfx.spawnStrategicNukeVfx(ev.x, ev.y, ev.z, reducedMotion);
-      this.audio.play2D('nuke_detonation', 10, 0.96);
-      this.activeFalloutZones.push({
-        center: new THREE.Vector3(ev.x, ev.y, ev.z),
-        radius: ExplosiveManager.FALLOUT_RADIUS_METERS,
-        remainingSec: ExplosiveManager.FALLOUT_DURATION_SEC,
-        damageTickAccum: 0,
-      });
-      callbacks.onAlert('TRIDENT-X DETONATION — FALLOUT HAZARD ZONE ACTIVE (60s)', 4.2);
-    }
+      if (isStrategic) {
+        this.vfx.spawnStrategicNukeVfx(ev.x, ev.y, ev.z, reducedMotion);
+        this.audio.play2D('nuke_detonation', 10, 0.96);
+        this.activeFalloutZones.push({
+          center: new THREE.Vector3(ev.x, ev.y, ev.z),
+          radius: ExplosiveManager.FALLOUT_RADIUS_METERS,
+          remainingSec: ExplosiveManager.FALLOUT_DURATION_SEC,
+          damageTickAccum: 0,
+        });
+        callbacks.onAlert('TRIDENT-X DETONATION — FALLOUT HAZARD ZONE ACTIVE (60s)', 4.2);
+      }
 
-    const { entitiesHit, totalDamageDealt, occludedCount } =
-      this.damageMediator.applyRadialExplosionDamage(ev, {
+      const { entitiesHit, totalDamageDealt, occludedCount } =
+        this.damageMediator.applyRadialExplosionDamage(ev, {
+          explosionId,
+          playerDamageExplosionId,
+          player,
+          collision,
+          enemies,
+          vehicles,
+          airCombat,
+          destruction,
+          reducedMotion,
+          callbacks,
+          telemetry: this.telemetry ?? null,
+          damagedIds,
+          onCascadeExplosion: (cascadeEv) => {
+            const cascadeIds = this._damagedIdSetPool.pop() ?? new Set<string>();
+            cascadeIds.clear();
+            try {
+              this.resolveExplosion(
+                cascadeEv,
+                player,
+                collision,
+                enemies,
+                vehicles,
+                airCombat,
+                destruction,
+                reducedMotion,
+                callbacks,
+                cascadeIds,
+                playerDamageExplosionId
+              );
+            } finally {
+              cascadeIds.clear();
+              if (this._damagedIdSetPool.length < 6) {
+                this._damagedIdSetPool.push(cascadeIds);
+              }
+            }
+          },
+        });
+
+      this.telemetry?.recordExplosion({
         explosionId,
-        player,
-        collision,
-        enemies,
-        vehicles,
-        airCombat,
-        destruction,
-        reducedMotion,
-        callbacks,
-        telemetry: this.telemetry ?? null,
-        damagedIds,
-        onCascadeExplosion: (cascadeEv, cascadeDamagedIds) => {
-          this.resolveExplosion(
-            cascadeEv,
-            player,
-            collision,
-            enemies,
-            vehicles,
-            airCombat,
-            destruction,
-            reducedMotion,
-            callbacks,
-            cascadeDamagedIds
-          );
-        },
+        explosiveId: ev.explosiveId,
+        category: ev.category,
+        x: Number(ev.x.toFixed(1)),
+        y: Number(ev.y.toFixed(1)),
+        z: Number(ev.z.toFixed(1)),
+        innerRadius: ev.innerRadius,
+        outerRadius: ev.radius,
+        maxDamage: ev.damage,
+        entitiesHit,
+        occludedCount,
+        totalDamageDealt: Number(totalDamageDealt.toFixed(1)),
+        isStrategic,
       });
 
-    this.telemetry?.recordExplosion({
-      explosionId,
-      explosiveId: ev.explosiveId,
-      category: ev.category,
-      x: Number(ev.x.toFixed(1)),
-      y: Number(ev.y.toFixed(1)),
-      z: Number(ev.z.toFixed(1)),
-      innerRadius: ev.innerRadius,
-      outerRadius: ev.radius,
-      maxDamage: ev.damage,
-      entitiesHit,
-      occludedCount,
-      totalDamageDealt: Number(totalDamageDealt.toFixed(1)),
-      isStrategic,
-    });
-
-    return explosionId;
+      return explosionId;
     } finally {
       if (isRootExplosion) {
         damagedIds.clear();
