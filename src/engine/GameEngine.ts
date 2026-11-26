@@ -101,6 +101,7 @@ import { PerformanceGovernor } from '@/src/engine/telemetry/PerformanceGovernor'
 import { EnginePerfProbe } from '@/src/engine/telemetry/EnginePerfProbe';
 import { computeTouchAimFrictionScale } from '@/src/engine/input/touchAimFriction';
 import { ImpactPresentationService } from '@/src/engine/composition/ImpactPresentationService';
+import { createRenderingStack } from '@/src/engine/composition/createRenderingStack';
 import { ContextLossCoordinator } from '@/src/engine/composition/ContextLossCoordinator';
 import { PlayerDownedCoordinator } from '@/src/engine/lifecycle/PlayerDownedCoordinator';
 import { GameEngineActionRouter } from '@/src/engine/input/GameEngineActionRouter';
@@ -211,8 +212,8 @@ export class GameEngine implements GameCommandPort {
   private activeModifierEffects: CombinedModifierEffects = computeCombinedModifierEffects([]);
   private lastExtractionAttemptLogged = false;
 
-  private readonly pbrLibrary = new PbrMaterialLibrary(this.resourceManager);
-  private readonly spatialAcoustics = new SpatialAcousticEngine();
+  private readonly pbrLibrary: PbrMaterialLibrary;
+  private readonly spatialAcoustics: SpatialAcousticEngine;
   private readonly battlefieldVfx: BattlefieldVfxSystem;
   private readonly surfaceDecals: SurfaceDecalManager;
   private readonly impactPresentation: ImpactPresentationService;
@@ -248,42 +249,23 @@ export class GameEngine implements GameCommandPort {
   constructor(container: HTMLElement) {
     const audioSettings = this.stores.audioSettings;
 
-    this.assetManager = new AssetManager(this.resourceManager);
-    this.renderer = new EngineRenderer(
+    const rendering = createRenderingStack({
       container,
-      this.resourceManager,
-      () => this.contextLoss.handleLost(),
-      () => this.contextLoss.handleRestored()
-    );
-    this.assetManager.configureRenderer(this.renderer.renderer);
-    this.assetManager.setOnMaterialCreated((mat) => {
-      this.renderer.registerMaterialForShadows(mat);
+      resources: this.resourceManager,
+      graphics: this.stores.settings.graphics,
+      audio: audioSettings,
+      onContextLost: () => this.contextLoss.handleLost(),
+      onContextRestored: () => this.contextLoss.handleRestored(),
     });
-    this.pbrLibrary.setOnMaterialCreated((mat) => {
-      this.renderer.registerMaterialForShadows(mat);
-    });
-
-    const initialGraphics = this.stores.settings.graphics;
-    this.battlefieldVfx = new BattlefieldVfxSystem(
-      this.renderer.scene,
-      this.renderer.isSoftwareGl,
-      this.resourceManager
-    );
-    this.surfaceDecals = new SurfaceDecalManager(
-      this.renderer.scene,
-      initialGraphics.decalBudget,
-      85,
-      this.resourceManager
-    );
-    this.spatialAcoustics.configure({
-      spatialEnabled: audioSettings.spatialAudioEnabled,
-      reverbEnabled: audioSettings.environmentalReverbEnabled,
-      dynamicRange: audioSettings.dynamicRange,
-    });
-    this.governor = new PerformanceGovernor(
-      initialGraphics.quality,
-      initialGraphics.adaptiveGovernor
-    );
+    this.assetManager = rendering.assetManager;
+    this.renderer = rendering.renderer;
+    this.pbrLibrary = rendering.pbrLibrary;
+    this.battlefieldVfx = rendering.battlefieldVfx;
+    this.surfaceDecals = rendering.surfaceDecals;
+    this.spatialAcoustics = rendering.spatialAcoustics;
+    this.governor = rendering.governor;
+    this.debugRenderer = rendering.debugRenderer;
+    this.vfx = rendering.vfx;
 
     this.audio = new AudioManager(this.resourceManager, audioSettings, (prefs) => {
       const cur = this.stores.audioSettings;
@@ -332,12 +314,6 @@ export class GameEngine implements GameCommandPort {
     );
     this.input.attach(this.renderer.renderer.domElement);
 
-    this.debugRenderer = new CombatDebugRenderer(this.renderer.scene, this.resourceManager);
-    this.vfx = new VFXPool(
-      this.renderer.scene,
-      this.resourceManager,
-      this.renderer.lightBudgetManager
-    );
     this.world = new SimulationWorld(
       { fixedDt: 1 / 60 },
       {
