@@ -542,12 +542,11 @@ export class CargoLiftManager {
         case 'doors_opening': {
           r.phaseTimerSec -= dt;
           if (r.phaseTimerSec <= 0) {
-            // Remove completed requests that wanted this floor
-            r.queue = r.queue.filter(
-              (q) =>
-                q.toFloorIndex !== r.currentFloorIndex &&
-                q.fromFloorIndex !== r.currentFloorIndex
-            );
+            // A ticket is complete when the carriage reaches its DESTINATION. A ticket whose FROM
+            // floor is the arrival floor is a pickup still waiting to board: it must survive until
+            // the requester is aboard (or is cancelled). Pruning it here is why a player's [E]
+            // call never boarded and the lift departed empty.
+            r.queue = r.queue.filter((q) => q.toFloorIndex !== r.currentFloorIndex);
             r.state = r.aiOccupantIds.size > 0 ? 'unloading' : 'idle';
             r.phaseTimerSec = UNLOADING_GRACE_SEC;
             stateChanged = true;
