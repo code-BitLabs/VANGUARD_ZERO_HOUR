@@ -159,7 +159,6 @@ export class SimulationWorld implements IResettable {
 
   private readonly resettables: IResettable[] = [];
   private readonly _liftOccupantsScratch: CargoLiftOccupantProxy[] = [];
-  private readonly _proxScratch: Array<{ position: THREE.Vector3; radius: number }> = [];
   private readonly _squadForwardScratch = new THREE.Vector3();
   private readonly _squadEnemyViewsScratch: SquadEnemyReadView[] = [];
   private readonly _seenGunshotSquadsScratch = new Set<string>();
@@ -534,8 +533,9 @@ export class SimulationWorld implements IResettable {
   private updateWeaponsAndProjectiles(safeDt: number, inVehicle: boolean): void {
     // 7. Weapons, Projectiles & Ballistics
     const { hitscanTargets, lockCandidates } = this.combatDamage.collectFrameTargets();
-    this._proxScratch.length = 0;
-    this.combatDamage.collectProximityPositions();
+    // The resolver owns and fills this array. Clearing our own copy and passing it is what silently
+    // disabled every proximity fuse: rockets and guided missiles saw zero candidate entities.
+    const proximityEntities = this.combatDamage.collectProximityPositions();
 
     const shotsBefore = this.weapons.shotsFired;
     this.weapons.update(
@@ -586,7 +586,7 @@ export class SimulationWorld implements IResettable {
       safeDt,
       this.collisionWorld,
       this.combatDamage.handleExplosionEvent,
-      this._proxScratch
+      proximityEntities
     );
   }
 
