@@ -548,48 +548,7 @@ export class FriendlySquadManager implements IResettable {
     this.intentRouter.pruneStaleTargets(params.intentValidationCtx, this.nowSec);
 
     // 2. Refresh shared friendly threat awareness board + O(1) enemy lookup cache
-    this.aliveEnemyIdSet.clear();
-    this.enemyByIdScratch.clear();
-    for (let i = 0; i < params.enemies.length; i++) {
-      const e = params.enemies[i];
-      this.enemyByIdScratch.set(e.id, e);
-      if (e.alive) this.aliveEnemyIdSet.add(e.id);
-    }
-    this.threatBoard.update(safeDt, this.aliveEnemyIdSet);
-
-    for (let i = 0; i < this.operators.length; i++) {
-      const op = this.operators[i];
-      if (!op.alive || op.state === 'DOWNED' || op.state === 'MIA') continue;
-      const arch = SQUAD_ARCHETYPE_FLYWEIGHTS[op.role];
-      const spotRangeBonus = op.record.unlockedSpecializations.includes('armor_spotter') ? 1.1 : 1.0;
-      const spotRange = arch.spotRangeMeters * spotRangeBonus;
-
-      for (let eIdx = 0; eIdx < params.enemies.length; eIdx++) {
-        const enemy = params.enemies[eIdx];
-        if (!enemy.alive) continue;
-        const dist = op.position.distanceTo(enemy.position);
-        if (dist > spotRange) continue;
-        if (!this.hasSpotLineOfSight(params.collision, op, enemy, dist)) continue;
-        const hadPrior = this.threatBoard.hasThreat(enemy.id);
-        this.threatBoard.reportThreat({
-          enemyId: enemy.id,
-          x: enemy.position.x,
-          y: enemy.position.y,
-          z: enemy.position.z,
-          isArmoredOrVehicle: enemy.isArmoredOrVehicle,
-          isElevated: enemy.isElevated,
-          spottedByOperatorId: op.id,
-        });
-        if (!hadPrior) {
-          op.spotsMarkedThisOp++;
-          if (op.role === 'recon' && (enemy.isArmoredOrVehicle || enemy.isElevated)) {
-            this.emitCallout(
-              `${op.record.callsign}: Marked ${enemy.isArmoredOrVehicle ? 'armored threat' : 'elevated hostile'} for fireteam.`
-            );
-          }
-        }
-      }
-    }
+    this.refreshThreatBoard(params.enemies, params.collision, safeDt);
 
     // 3. Adaptive formation selection + world-space slot projection (engine owns formation state)
     const squadIntent = this.intentRouter.getSquadWideIntent();
@@ -1184,5 +1143,55 @@ export class FriendlySquadManager implements IResettable {
       spotsMarked: op.spotsMarkedThisOp,
       suppressionAssists: op.suppressionAssistsThisOp,
     }));
+  }
+
+  private refreshThreatBoard(
+    enemies: readonly SquadEnemyReadView[],
+    collision: CollisionWorld,
+    dt: number
+  ): void {
+    this.aliveEnemyIdSet.clear();
+    this.enemyByIdScratch.clear();
+    for (let i = 0; i < enemies.length; i++) {
+      const e = enemies[i];
+      this.enemyByIdScratch.set(e.id, e);
+      if (e.alive) this.aliveEnemyIdSet.add(e.id);
+    }
+    this.threatBoard.update(dt, this.aliveEnemyIdSet);
+
+    for (let i = 0; i < this.operators.length; i++) {
+      const op = this.operators[i];
+      if (!op.alive || op.state === 'DOWNED' || op.state === 'MIA') continue;
+      const arch = SQUAD_ARCHETYPE_FLYWEIGHTS[op.role];
+      const spotRangeBonus = op.record.unlockedSpecializations.includes('armor_spotter') ? 1.1 : 1.0;
+      const spotRange = arch.spotRangeMeters * spotRangeBonus;
+
+      for (let eIdx = 0; eIdx < enemies.length; eIdx++) {
+        const enemy = enemies[eIdx];
+        if (!enemy.alive) continue;
+        const dist = op.position.distanceTo(enemy.position);
+        if (dist > spotRange) continue;
+        if (!this.hasSpotLineOfSight(collision, op, enemy, dist)) continue;
+        const hadPrior = this.threatBoard.hasThreat(enemy.id);
+        this.threatBoard.reportThreat({
+          enemyId: enemy.id,
+          x: enemy.position.x,
+          y: enemy.position.y,
+          z: enemy.position.z,
+          isArmoredOrVehicle: enemy.isArmoredOrVehicle,
+          isElevated: enemy.isElevated,
+          spottedByOperatorId: op.id,
+        });
+        if (!hadPrior) {
+          op.spotsMarkedThisOp++;
+          if (op.role === 'recon' && (enemy.isArmoredOrVehicle || enemy.isElevated)) {
+            this.emitCallout(
+              `${op.record.callsign}: Marked ${enemy.isArmoredOrVehicle ? 'armored threat' : 'elevated hostile'} for fireteam.`
+            );
+          }
+        }
+      }
+    }
+
   }
 }
