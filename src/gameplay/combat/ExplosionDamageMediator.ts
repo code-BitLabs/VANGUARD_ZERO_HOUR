@@ -20,6 +20,23 @@ export interface ExplosionCallbacks {
   ) => void;
   onConvoyDestroyed: (veh: VehicleEntity) => void;
   onAirKilled: (u: AirUnit, weaponLabel: string) => void;
+  /**
+   * Outbound effect for one friendly operator caught in a blast. Injected rather than imported:
+   * the combat layer must not depend on the squad domain, and SimulationWorld owns both sides.
+   */
+  onFriendlyOperatorDamaged?: (operatorId: string, damage: number, isExplosive: boolean) => void;
+}
+
+/**
+ * Minimal structural view of a friendly operator for blast exposure. Declared here rather than
+ * imported from the squad domain so this mediator keeps its one-way dependency on combat: it needs
+ * an id, a world position, and the lifecycle state that makes an operator ineligible for damage.
+ */
+export interface BlastExposedOperator {
+  readonly id: string;
+  /** Squad lifecycle state; only `'MIA'` changes blast eligibility. */
+  readonly state: string;
+  readonly position: { readonly x: number; readonly y: number; readonly z: number };
 }
 
 export interface ExplosionDamageContext {
@@ -74,7 +91,8 @@ export class ExplosionDamageMediator {
 
   public applyRadialExplosionDamage(
     ev: ExplosionEvent,
-    ctx: ExplosionDamageContext
+    ctx: ExplosionDamageContext,
+    friendlyOperators?: readonly BlastExposedOperator[]
   ): ExplosionDamageResult {
     const {
       explosionId,
@@ -327,7 +345,39 @@ export class ExplosionDamageMediator {
       }
     }
 
-    // 5. Destructible Cover & Objective Targets (chain-guarded by damagedIds)
+    // 5. Friendly Operators — radial blasts only; friendly-fire hitscan stays deliberately unwired
+    // (whether an ally's bullet hurts a squadmate is a balance decision, not a wiring gap). Without
+    // this channel the fireteam is invulnerable to its own grenades and the triage/revive state
+    // machine can never be reached from real play.
+    if (callbacks.onFriendlyOperatorDamaged && friendlyOperators) {
+      for (let i = 0; i < friendlyOperators.length; i++) {
+        const op = friendlyOperators[i];
+        if (op.state === 'MIA') continue;
+        // Identical geometry to the ground-enemy loop above: chest-height distance, the same
+        // computeFalloff curve and the same three-sample occlusion. Operators must not get a
+        // second damage curve.
+        const dist = Math.hypot(
+          op.position.x - ev.x,
+          op.position.y + 1 - ev.y,
+          op.position.z - ev.z
+        );
+        if (dist > ev.radius) continue;
+        if (damagedIds.has(op.id)) {
+          telemetry?.recordDuplicateDamageBlocked();
+          continue;
+        }
+        damagedIds.add(op.id);
+        const falloff = computeFalloff(dist);
+        const occ = checkOcclusion(op.position.x, op.position.y + 1.0, op.position.z);
+        const dmg = ev.damage * falloff * occ;
+        if (dmg <= 0.5) continue;
+        entitiesHit++;
+        totalDamageDealt += dmg;
+        callbacks.onFriendlyOperatorDamaged(op.id, dmg, true);
+      }
+    }
+
+    // 6. Destructible Cover & Objective Targets (chain-guarded by damagedIds)
     this._blastOrigin.set(ev.x, ev.y, ev.z);
     for (const d of destruction.getAll()) {
       if (d.state === 'DESTROYED') continue;

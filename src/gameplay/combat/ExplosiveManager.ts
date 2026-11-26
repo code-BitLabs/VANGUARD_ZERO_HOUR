@@ -20,7 +20,7 @@ import { PlayerController } from '@/src/gameplay/player/PlayerController';
 import { ExplosionEvent, ProjectileManager } from './ProjectileManager';
 import { VehicleEntity, VehicleManager } from '@/src/gameplay/vehicles/VehicleManager';
 import { SimulationRng } from '@/src/gameplay/simulation/SimulationRng';
-import { ExplosionDamageMediator } from './ExplosionDamageMediator';
+import { ExplosionDamageMediator, type BlastExposedOperator } from './ExplosionDamageMediator';
 
 interface DeployedC4 {
   id: string;
@@ -69,6 +69,16 @@ export interface ExplosiveCallbacks {
   onAlert: (text: string, durationSec?: number) => void;
   /** Invoked for every resolved blast, including destructible chain reactions. */
   onBlastResolved?: (ev: ExplosionEvent) => void;
+  /**
+   * Radial blast damage to one friendly operator. Supplied by the composition root so the combat
+   * layer never imports the squad domain.
+   */
+  onFriendlyOperatorDamaged?: (operatorId: string, damage: number, isExplosive: boolean) => void;
+  /**
+   * Live friendly-operator view for radial blasts. Returns the squad's own array by reference, so a
+   * blast adds no allocation; resolveExplosion reads it once per blast.
+   */
+  getFriendlyOperators?: () => readonly BlastExposedOperator[];
 }
 
 export class ExplosiveManager implements IResettable {
@@ -908,44 +918,48 @@ export class ExplosiveManager implements IResettable {
       }
 
       const { entitiesHit, totalDamageDealt, occludedCount } =
-        this.damageMediator.applyRadialExplosionDamage(ev, {
-          explosionId,
-          playerDamageExplosionId,
-          player,
-          collision,
-          enemies,
-          vehicles,
-          airCombat,
-          destruction,
-          reducedMotion,
-          callbacks,
-          telemetry: this.telemetry ?? null,
-          damagedIds,
-          onCascadeExplosion: (cascadeEv) => {
-            const cascadeIds = this._damagedIdSetPool.pop() ?? new Set<string>();
-            cascadeIds.clear();
-            try {
-              this.resolveExplosion(
-                cascadeEv,
-                player,
-                collision,
-                enemies,
-                vehicles,
-                airCombat,
-                destruction,
-                reducedMotion,
-                callbacks,
-                cascadeIds,
-                playerDamageExplosionId
-              );
-            } finally {
+        this.damageMediator.applyRadialExplosionDamage(
+          ev,
+          {
+            explosionId,
+            playerDamageExplosionId,
+            player,
+            collision,
+            enemies,
+            vehicles,
+            airCombat,
+            destruction,
+            reducedMotion,
+            callbacks,
+            telemetry: this.telemetry ?? null,
+            damagedIds,
+            onCascadeExplosion: (cascadeEv) => {
+              const cascadeIds = this._damagedIdSetPool.pop() ?? new Set<string>();
               cascadeIds.clear();
-              if (this._damagedIdSetPool.length < 6) {
-                this._damagedIdSetPool.push(cascadeIds);
+              try {
+                this.resolveExplosion(
+                  cascadeEv,
+                  player,
+                  collision,
+                  enemies,
+                  vehicles,
+                  airCombat,
+                  destruction,
+                  reducedMotion,
+                  callbacks,
+                  cascadeIds,
+                  playerDamageExplosionId
+                );
+              } finally {
+                cascadeIds.clear();
+                if (this._damagedIdSetPool.length < 6) {
+                  this._damagedIdSetPool.push(cascadeIds);
+                }
               }
-            }
+            },
           },
-        });
+          callbacks.getFriendlyOperators?.()
+        );
 
       this.telemetry?.recordExplosion({
         explosionId,
