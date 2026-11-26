@@ -1,8 +1,5 @@
 import * as THREE from 'three';
 import { ResourceManager, ResourceScope } from '@/src/core/ResourceManager';
-import { BattlefieldVfxSystem } from '@/src/effects/BattlefieldVfxSystem';
-import { SurfaceDecalManager } from '@/src/effects/SurfaceDecalManager';
-import { VFXPool } from '@/src/effects/VFXPool';
 import { AirCombatManager } from '@/src/gameplay/vehicles/AirCombatManager';
 import { CargoLiftManager } from '@/src/gameplay/interactables/CargoLiftManager';
 import { CombatEngagementCoordinator } from '@/src/gameplay/combat/CombatEngagementCoordinator';
@@ -33,6 +30,7 @@ import { SimulationClock } from '@/src/gameplay/simulation/SimulationClock';
 import { SimulationRng } from '@/src/gameplay/simulation/SimulationRng';
 import { SimulationWorld } from '@/src/gameplay/simulation/SimulationWorld';
 import type { WorkerBridge } from '@/src/workers/WorkerBridge';
+import type { PresentationResources } from '@/src/engine/contracts/PresentationResources';
 
 export interface CheckpointCaptureContext {
   readonly mission: MissionConfig;
@@ -47,13 +45,10 @@ export interface CheckpointCaptureContext {
   readonly rng?: SimulationRng;
 }
 
-export interface InPlaceCheckpointResetContext {
+export interface InPlaceCheckpointResetContext extends Readonly<PresentationResources> {
   readonly scene: THREE.Scene;
   readonly resourceManager: ResourceManager;
   readonly entityScope: ResourceScope;
-  readonly vfx: VFXPool;
-  readonly battlefieldVfx: BattlefieldVfxSystem;
-  readonly surfaceDecals: SurfaceDecalManager;
   readonly projectiles: ProjectileManager;
   readonly explosives: ExplosiveManager;
   readonly enemies: EnemyManager;

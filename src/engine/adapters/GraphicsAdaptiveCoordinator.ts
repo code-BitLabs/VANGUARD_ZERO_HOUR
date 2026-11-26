@@ -1,7 +1,4 @@
 import { AssetManager } from '@/src/core/AssetManager';
-import { BattlefieldVfxSystem } from '@/src/effects/BattlefieldVfxSystem';
-import { SurfaceDecalManager } from '@/src/effects/SurfaceDecalManager';
-import { VFXPool } from '@/src/effects/VFXPool';
 import { GraphicsSettings } from '@/src/schemas/settings.schema';
 import { settingsStore } from '@/src/stores/settingsStore';
 import { uiStore } from '@/src/stores/uiStore';
@@ -12,14 +9,12 @@ import { PerformanceGovernor } from '@/src/engine/telemetry/PerformanceGovernor'
 import { PerformanceMonitor } from '@/src/engine/telemetry/PerformanceMonitor';
 import { EngineRenderer } from '@/src/rendering/Renderer';
 import { DirectorTelemetrySnapshot } from '@/src/rendering/RenderingQualityDirector';
+import type { PresentationResources } from '@/src/engine/contracts/PresentationResources';
 
-export interface GraphicsSyncDependencies {
+export interface GraphicsSyncDependencies extends Readonly<PresentationResources> {
   readonly renderer: EngineRenderer;
   readonly governor: PerformanceGovernor;
   readonly assetManager: AssetManager;
-  readonly battlefieldVfx: BattlefieldVfxSystem;
-  readonly surfaceDecals: SurfaceDecalManager;
-  readonly vfx: VFXPool;
   readonly loop: GameLoop;
   readonly getLights: () => SceneLights | null;
 }

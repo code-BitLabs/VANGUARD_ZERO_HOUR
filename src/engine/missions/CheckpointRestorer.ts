@@ -1,7 +1,4 @@
 import type { AudioManager } from '@/src/audio/AudioManager';
-import type { BattlefieldVfxSystem } from '@/src/effects/BattlefieldVfxSystem';
-import type { SurfaceDecalManager } from '@/src/effects/SurfaceDecalManager';
-import type { VFXPool } from '@/src/effects/VFXPool';
 import type { ResourceManager, ResourceScope } from '@/src/core/ResourceManager';
 import type { InputManager } from '@/src/engine/input/InputManager';
 import type { GameLoop } from '@/src/engine/GameLoop';
@@ -27,6 +24,7 @@ import type { Difficulty } from '@/src/schemas/common.schema';
 import type { WeaponId } from '@/src/schemas/weapon.schema';
 import type { SimulationSystems } from '@/src/engine/composition/SimulationSystems';
 import type { MissionRuntimeState } from './MissionRuntimeState';
+import type { PresentationResources } from '@/src/engine/contracts/PresentationResources';
 
 /**
  * Mission identity and attempt state the restorer reads and rewrites.
@@ -51,7 +49,7 @@ export interface CheckpointMissionContext {
   clearSquadHudSummary(): void;
 }
 
-export interface CheckpointRestorerDeps {
+export interface CheckpointRestorerDeps extends PresentationResources {
   systems: SimulationSystems;
   state: MissionRuntimeState;
   mission: CheckpointMissionContext;
@@ -64,9 +62,6 @@ export interface CheckpointRestorerDeps {
   pointerLockPolicy: PointerLockPausePolicy;
   renderer: EngineRenderer;
   resources: ResourceManager;
-  vfx: VFXPool;
-  battlefieldVfx: BattlefieldVfxSystem;
-  surfaceDecals: SurfaceDecalManager;
   rulesEngine: DiagnosticRulesEngine;
   simClock: SimulationClock;
   rng: SimulationRng;

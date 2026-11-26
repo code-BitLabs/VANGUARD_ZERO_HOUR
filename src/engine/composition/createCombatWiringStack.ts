@@ -2,9 +2,6 @@ import type { AudioManager } from '@/src/audio/AudioManager';
 import type { RayHit } from '@/src/physics/CollisionWorld';
 import type { CombatDamageDependencies } from '@/src/gameplay/combat/CombatDamageResolver';
 import { SOLID_OBSTRUCTION_MASK } from '@/src/gameplay/combat/BallisticSolver';
-import type { VFXPool } from '@/src/effects/VFXPool';
-import type { BattlefieldVfxSystem } from '@/src/effects/BattlefieldVfxSystem';
-import type { SurfaceDecalManager } from '@/src/effects/SurfaceDecalManager';
 import type { EngineRenderer } from '@/src/rendering/Renderer';
 import type { PerformanceMonitor } from '@/src/engine/telemetry/PerformanceMonitor';
 import type { AudioPresentationAdapter } from '@/src/engine/adapters/AudioPresentationAdapter';
@@ -13,6 +10,7 @@ import type { ImpactPresentationService } from '@/src/engine/composition/ImpactP
 import type { MissionOptionalObjectiveReporter } from '@/src/engine/missions/MissionOptionalObjectiveReporter';
 import { createSpatialOcclusionProbe } from '@/src/engine/audio/spatialOcclusionProbe';
 import type { SimulationSystems } from './SimulationSystems';
+import type { PresentationResources } from '@/src/engine/contracts/PresentationResources';
 
 type ResolverSuppliedKeys =
   | 'audio'
@@ -39,13 +37,10 @@ type ResolverSuppliedKeys =
 /** Callbacks the host keeps owning but the damage resolver needs. */
 export type CombatDamagePorts = Omit<CombatDamageDependencies, ResolverSuppliedKeys>;
 
-export interface CombatWiringDeps extends CombatDamagePorts {
+export interface CombatWiringDeps extends CombatDamagePorts, PresentationResources {
   systems: SimulationSystems;
   audio: AudioManager;
   renderer: EngineRenderer;
-  vfx: VFXPool;
-  battlefieldVfx: BattlefieldVfxSystem;
-  surfaceDecals: SurfaceDecalManager;
   monitor: PerformanceMonitor;
   impactPresentation: ImpactPresentationService;
   optionalObjectives: MissionOptionalObjectiveReporter;

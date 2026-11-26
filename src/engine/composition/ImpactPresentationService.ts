@@ -1,23 +1,18 @@
 import * as THREE from 'three';
 import type { CollisionWorld, RayHit } from '@/src/physics/CollisionWorld';
 import { SOLID_OBSTRUCTION_MASK } from '@/src/gameplay/combat/BallisticSolver';
-import type { VFXPool } from '@/src/effects/VFXPool';
-import type { BattlefieldVfxSystem } from '@/src/effects/BattlefieldVfxSystem';
 import type { BuiltWorldData } from '@/src/world/MapBuilderAsync';
 import type { WorldChunkManager } from '@/src/world/WorldChunkManager';
 import type { EnemyManager } from '@/src/gameplay/ai/EnemyManager';
 import {
   classifyImpactMaterialFromObject,
   type ImpactSurfaceMaterial,
-  type SurfaceDecalManager,
 } from '@/src/effects/SurfaceDecalManager';
+import type { PresentationResources } from '@/src/engine/contracts/PresentationResources';
 
-export interface ImpactPresentationDeps {
+export interface ImpactPresentationDeps extends PresentationResources {
   collisionWorld: CollisionWorld;
   chunkManager: WorldChunkManager;
-  battlefieldVfx: BattlefieldVfxSystem;
-  surfaceDecals: SurfaceDecalManager;
-  vfx: VFXPool;
   enemies: EnemyManager;
   getWorldData: () => BuiltWorldData | null;
 }

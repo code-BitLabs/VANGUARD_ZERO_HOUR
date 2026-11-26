@@ -1,9 +1,6 @@
 import type { AssetManager } from '@/src/core/AssetManager';
 import type { ResourceManager } from '@/src/core/ResourceManager';
 import type { AudioManager } from '@/src/audio/AudioManager';
-import type { BattlefieldVfxSystem } from '@/src/effects/BattlefieldVfxSystem';
-import type { SurfaceDecalManager } from '@/src/effects/SurfaceDecalManager';
-import type { VFXPool } from '@/src/effects/VFXPool';
 import type { PbrMaterialLibrary } from '@/src/core/resources/PbrMaterialLibrary';
 import type { SpatialAcousticEngine } from '@/src/audio/SpatialAcousticEngine';
 import type { EngineRenderer } from '@/src/rendering/Renderer';
@@ -25,6 +22,7 @@ import type { AssetLoadProgress } from '@/src/schemas/asset.schema';
 import { GameLoop } from '@/src/engine/GameLoop';
 import type { ContextLossCoordinator } from '@/src/engine/composition/ContextLossCoordinator';
 import type { SimulationSystems } from './SimulationSystems';
+import type { PresentationResources } from '@/src/engine/contracts/PresentationResources';
 
 export interface FrameCallbacks {
   sampleInput(): void;
@@ -38,7 +36,7 @@ export interface FrameCallbacks {
   onFrameMeasured(frameMs: number, rawDt: number): void;
 }
 
-export interface FrameStackDeps {
+export interface FrameStackDeps extends PresentationResources {
   callbacks: FrameCallbacks;
   systems: SimulationSystems;
   renderer: EngineRenderer;
@@ -47,9 +45,6 @@ export interface FrameStackDeps {
   governor: PerformanceGovernor;
   pbrLibrary: PbrMaterialLibrary;
   spatialAcoustics: SpatialAcousticEngine;
-  battlefieldVfx: BattlefieldVfxSystem;
-  surfaceDecals: SurfaceDecalManager;
-  vfx: VFXPool;
   debugRenderer: CombatDebugRenderer;
   monitor: PerformanceMonitor;
   rulesEngine: DiagnosticRulesEngine;

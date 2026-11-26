@@ -1,25 +1,23 @@
 import { AssetManager } from '@/src/core/AssetManager';
 import type { ResourceManager } from '@/src/core/ResourceManager';
-import { BattlefieldVfxSystem } from '@/src/effects/BattlefieldVfxSystem';
-import { SurfaceDecalManager } from '@/src/effects/SurfaceDecalManager';
-import { VFXPool } from '@/src/effects/VFXPool';
 import { PbrMaterialLibrary } from '@/src/core/resources/PbrMaterialLibrary';
 import { SpatialAcousticEngine } from '@/src/audio/SpatialAcousticEngine';
 import type { AudioSettings, GraphicsSettings } from '@/src/schemas/settings.schema';
 import { CombatDebugRenderer } from '@/src/engine/telemetry/CombatDebugRenderer';
 import { PerformanceGovernor } from '@/src/engine/telemetry/PerformanceGovernor';
 import { EngineRenderer } from '@/src/rendering/Renderer';
+import type { PresentationResources } from '@/src/engine/contracts/PresentationResources';
+import { BattlefieldVfxSystem } from '@/src/effects/BattlefieldVfxSystem';
+import { SurfaceDecalManager } from '@/src/effects/SurfaceDecalManager';
+import { VFXPool } from '@/src/effects/VFXPool';
 
-export interface RenderingStack {
+export interface RenderingStack extends PresentationResources {
   assetManager: AssetManager;
   renderer: EngineRenderer;
   governor: PerformanceGovernor;
   pbrLibrary: PbrMaterialLibrary;
   spatialAcoustics: SpatialAcousticEngine;
-  battlefieldVfx: BattlefieldVfxSystem;
-  surfaceDecals: SurfaceDecalManager;
   debugRenderer: CombatDebugRenderer;
-  vfx: VFXPool;
 }
 
 export interface RenderingStackInput {

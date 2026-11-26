@@ -1,9 +1,6 @@
 import * as THREE from 'three';
 import type { AudioManager } from '@/src/audio/AudioManager';
 import type { ResourceManager } from '@/src/core/ResourceManager';
-import type { BattlefieldVfxSystem } from '@/src/effects/BattlefieldVfxSystem';
-import type { SurfaceDecalManager } from '@/src/effects/SurfaceDecalManager';
-import type { VFXPool } from '@/src/effects/VFXPool';
 import type { WorldChunkManager } from '@/src/world/WorldChunkManager';
 import type { BuiltWorldData } from '@/src/world/MapBuilderAsync';
 import type { SceneLights } from '@/src/world/LightingRig';
@@ -37,17 +34,15 @@ import type { KillFeedItem } from '@/src/schemas/events.schema';
 import { hardwareReadinessHarness } from '@/src/gameplay/diagnostics/HardwareReadinessHarness';
 import { SQUAD_ARCHETYPE_FLYWEIGHTS } from '@/src/data/squadRoster';
 import type { SimulationSystems } from '@/src/engine/composition/SimulationSystems';
+import type { PresentationResources } from '@/src/engine/contracts/PresentationResources';
 
-export interface FrameOrchestratorDeps {
+export interface FrameOrchestratorDeps extends PresentationResources {
   systems: SimulationSystems;
   world: SimulationWorld;
   renderer: EngineRenderer;
   resources: ResourceManager;
   audio: AudioManager;
   input: InputManager;
-  vfx: VFXPool;
-  battlefieldVfx: BattlefieldVfxSystem;
-  surfaceDecals: SurfaceDecalManager;
   chunkManager: WorldChunkManager;
   governor: PerformanceGovernor;
   monitor: PerformanceMonitor;
