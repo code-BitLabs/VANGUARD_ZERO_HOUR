@@ -11,6 +11,7 @@ import { SOLID_OBSTRUCTION_MASK } from './BallisticSolver';
 import { CombatTelemetryRecorder } from './CombatTelemetryRecorder';
 import { EnemyManager, EnemyUnit } from '@/src/gameplay/ai/EnemyManager';
 import { ExplosiveCallbacks, ExplosiveManager } from './ExplosiveManager';
+import type { BlastExposedOperator } from './ExplosionDamageMediator';
 import { HealthPickupManager } from '@/src/gameplay/interactables/HealthPickupManager';
 import { MissionDirector } from '@/src/gameplay/missions/MissionDirector';
 import { Difficulty } from '@/src/schemas/common.schema';
@@ -24,6 +25,9 @@ import { VehicleEntity, VehicleManager } from '@/src/gameplay/vehicles/VehicleMa
 import { HitscanTarget, WeaponSystem } from '@/src/gameplay/weapons/WeaponSystem';
 import { SimulationClock } from '@/src/gameplay/simulation/SimulationClock';
 import type { PhasePerfRecorder, MotionScaleSettings } from '@/src/gameplay/contracts/GameplayPorts';
+
+/** Shared empty operator view so the no-squad blast path allocates nothing. */
+const NO_FRIENDLY_OPERATORS: readonly BlastExposedOperator[] = Object.freeze([]);
 
 export interface CombatDamageDependencies {
   readonly audio: AudioManager;
@@ -53,6 +57,17 @@ export interface CombatDamageDependencies {
   readonly onHitFeedback?: (isHeadshot: boolean, isKill: boolean, damage: number, hitKind: HitKind) => void;
   readonly onKillFeed?: (entry: KillFeedItem) => void;
   readonly getMotionScaleSettings?: () => MotionScaleSettings;
+  /**
+   * Radial blast damage to the friendly squad, injected by the composition root. Combat must not
+   * import the squad domain, so the effect and the operator source arrive as callbacks.
+   */
+  readonly onFriendlyOperatorDamaged?: (
+    operatorId: string,
+    damage: number,
+    isExplosive: boolean
+  ) => void;
+  /** Friendly operators exposed to radial blasts. Returns the live squad array; never a copy. */
+  readonly getFriendlyOperators?: () => readonly BlastExposedOperator[];
 }
 
 /**
@@ -207,6 +222,11 @@ export class CombatDamageResolver implements IResettable {
             ?.showSubtitle('TACTICAL: A field supply station was destroyed by blast damage.', 3.2);
         }
       },
+      // Delegated rather than captured so a later `configure()` override is still honoured.
+      onFriendlyOperatorDamaged: (operatorId, damage, isExplosive) => {
+        this.deps.onFriendlyOperatorDamaged?.(operatorId, damage, isExplosive);
+      },
+      getFriendlyOperators: () => this.deps.getFriendlyOperators?.() ?? NO_FRIENDLY_OPERATORS,
     };
   }
 

@@ -382,6 +382,19 @@ export class SimulationWorld implements IResettable {
       onKillFeed: (entry) => {
         this.cueBuffer.pushUiKillFeed(entry);
       },
+      // Radial blast damage to the fireteam. The combat layer must not import the squad, so both
+      // the effect and the operator source are injected here, where both domains are owned.
+      onFriendlyOperatorDamaged: (operatorId, damage, isExplosive) => {
+        this.friendlySquad.applyDamageToOperator(
+          operatorId,
+          damage,
+          0,
+          isExplosive,
+          this.vehicles.getFriendlySeatViews(),
+          this.collisionWorld
+        );
+      },
+      getFriendlyOperators: () => this.friendlySquad.getOperators(),
     });
 
     this.resettables.push(
