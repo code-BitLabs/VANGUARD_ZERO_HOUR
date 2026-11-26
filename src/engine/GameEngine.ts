@@ -104,6 +104,7 @@ import { PerformanceGovernor } from '@/src/engine/telemetry/PerformanceGovernor'
 import { EnginePerfProbe } from '@/src/engine/telemetry/EnginePerfProbe';
 import { computeTouchAimFrictionScale } from '@/src/engine/input/touchAimFriction';
 import { ImpactPresentationService } from '@/src/engine/composition/ImpactPresentationService';
+import { PlayerDownedCoordinator } from '@/src/engine/lifecycle/PlayerDownedCoordinator';
 import { PerformanceMonitor } from '@/src/engine/telemetry/PerformanceMonitor';
 import { PbrMaterialLibrary } from '@/src/core/resources/PbrMaterialLibrary';
 import { SpatialAcousticEngine } from '@/src/audio/SpatialAcousticEngine';
@@ -264,8 +265,7 @@ export class GameEngine implements GameCommandPort {
   private suppressAutoPauseOnUnlock = false;
   private pausedByContextLoss = false;
   private lastPointerUnlockPauseMs = 0;
-  private downedTimerSec = 0;
-  private downedActive = false;
+  private readonly downedCoordinator: PlayerDownedCoordinator;
   private readonly _audioDir = new THREE.Vector3();
   private readonly _aimAssistForward = new THREE.Vector3();
 
@@ -594,6 +594,21 @@ export class GameEngine implements GameCommandPort {
       this.workerBridge?.updatePortalState(u.portalId, u.enabled, u.dynamicWaitCostSec, u.activeOccupants);
     });
 
+    this.downedCoordinator = new PlayerDownedCoordinator({
+      player: this.player,
+      camera: this.renderer.camera,
+      hudPublisher: this.hudPublisher,
+      telemetry: this.telemetry,
+      playtestTracker: this.playtestTracker,
+      soloDirector: this.soloDirector,
+      input: this.input,
+      releasePointerLock: () => this.releasePointerLockForDebug(),
+      getMissionDirector: () => this.missionDirector,
+      getDeploymentMode: () => this.activeDeploymentMode,
+      getModifierEffects: () => this.activeModifierEffects,
+      getCheckpointSnapshot: () => this.activeCheckpointSnapshot,
+      onDefeated: () => this.completeMission(false),
+    });
     this.loop = new GameLoop({
       sampleInput: this.onSampleInput,
       fixedStep: this.onFixedStep,
@@ -674,12 +689,12 @@ export class GameEngine implements GameCommandPort {
       getDeploymentMode: () => this.activeDeploymentMode,
       getDifficulty: () => this.stores.mission.difficulty,
       getActiveModifierEffects: () => this.activeModifierEffects,
-      isDownedActive: () => this.downedActive,
+      isDownedActive: () => this.downedCoordinator.isDowned,
       setDownedActive: (d) => {
-        this.downedActive = d;
+        this.downedCoordinator.forceState(d, this.downedCoordinator.timerSec);
       },
       setDownedTimerSec: (t) => {
-        this.downedTimerSec = t;
+        this.downedCoordinator.forceState(this.downedCoordinator.isDowned, t);
       },
       getMissionDirector: () => this.missionDirector,
       onStateChanged: () => {
@@ -715,10 +730,10 @@ export class GameEngine implements GameCommandPort {
       getActiveModifierEffects: () => this.activeModifierEffects,
       getActiveCheckpointSnapshot: () => this.activeCheckpointSnapshot,
       setDownedActive: (d) => {
-        this.downedActive = d;
+        this.downedCoordinator.forceState(d, this.downedCoordinator.timerSec);
       },
       setDownedTimerSec: (t) => {
-        this.downedTimerSec = t;
+        this.downedCoordinator.forceState(this.downedCoordinator.isDowned, t);
       },
       setPendingDefeatPayload: (p) => {
         this.pendingDefeatPayload = p;
@@ -1123,8 +1138,7 @@ export class GameEngine implements GameCommandPort {
     this.player.setDifficultyProfile(DIFFICULTY_COMBAT_PROFILES[difficulty]);
     this.player.setIncomingDamageScale(this.activeModifierEffects.enemyDamageMultiplier);
     this.weapons.setDamageModifiers(this.activeModifierEffects.headshotDamageMultiplier, 1.0);
-    this.downedActive = false;
-    this.downedTimerSec = 0;
+    this.downedCoordinator.reset();
     this.lastDuckedSubtitle = null;
     this.lastDuckedAlert = null;
     this.hudPublisher.publishDownedState(null, 0, true);
@@ -1495,8 +1509,7 @@ export class GameEngine implements GameCommandPort {
       this.activeEntityScope = entityScope;
       this.activeMission = mission;
       this.latestSquadHudSummary = undefined;
-      this.downedActive = false;
-      this.downedTimerSec = 0;
+      this.downedCoordinator.reset();
       this.stores.session.resetSession();
 
       this.populateEntitiesAndPlayerStep(
@@ -1653,8 +1666,7 @@ export class GameEngine implements GameCommandPort {
       this.worldData = null;
       this.missionDirector = null;
       this.activeMission = null;
-      this.downedActive = false;
-      this.downedTimerSec = 0;
+      this.downedCoordinator.reset();
       this.hudPublisher.publishDownedState(null, 0, true);
     });
   }
@@ -1790,7 +1802,7 @@ export class GameEngine implements GameCommandPort {
     // Solo Operator Emergency Trauma Self-Recovery on [F] while downed
     if (
       this.activeDeploymentMode === 'solo' &&
-      this.downedActive &&
+      this.downedCoordinator.isDowned &&
       this.input.wasActionPressed('interact')
     ) {
       this.triggerSoloSelfRecovery();
@@ -2068,59 +2080,9 @@ export class GameEngine implements GameCommandPort {
       }
     }
 
-    // Downed / player defeat handling
-    if (!this.player.alive) {
-      const canUseSoloTraumaRevive =
-        this.activeDeploymentMode === 'solo' && this.soloDirector.canUseTraumaSelfRecovery();
-      const downedWindowSec = canUseSoloTraumaRevive ? 4.8 : 2.4;
-
-      if (!this.downedActive) {
-        this.downedActive = true;
-        this.downedTimerSec = downedWindowSec;
-        this.input.clearAllInputs();
-        this.releasePointerLockForDebug();
-        this.telemetry.recordPlayerDeath();
-        const fatal = this.telemetry.getFatalDamageAttribution();
-        this.playtestTracker.recordDeathLocation({
-          elapsedSec: this.missionDirector.elapsedSec,
-          x: this.player.position.x,
-          y: this.player.position.y,
-          z: this.player.position.z,
-          attackerArchetype: fatal?.attackerArchetype ?? 'hazard',
-          weaponLabel: fatal?.weaponLabel ?? 'Environment',
-        });
-      } else {
-        this.downedTimerSec = Math.max(0, this.downedTimerSec - dt);
-      }
-
-      // Lower and tilt camera during downed phase
-      const downedProgress = Math.min(1, 1 - this.downedTimerSec / downedWindowSec);
-      this.renderer.camera.position.y = Math.max(
-        this.player.position.y + 0.35,
-        this.renderer.camera.position.y - downedProgress * 0.85
-      );
-      this.renderer.camera.rotation.z = downedProgress * 0.22;
-
-      this.hudPublisher.publishDownedState(
-        {
-          active: true,
-          remainingSec: Number(this.downedTimerSec.toFixed(1)),
-          fatalSource: this.telemetry.getFatalDamageAttribution(),
-          lastHits: this.telemetry.getLastFiveDamageEvents(),
-          canRestartCheckpoint:
-            !this.activeModifierEffects.disableCheckpoints &&
-            this.activeCheckpointSnapshot !== null,
-          canUseSoloTraumaRevive,
-        },
-        dt
-      );
-
-      if (this.downedTimerSec <= 0) {
-        this.hudPublisher.publishDownedState(null, 0, true);
-        this.completeMission(false);
-        return;
-      }
-    } else {
+    const downed = this.downedCoordinator.step(dt);
+    if (downed === 'defeated') return;
+    if (downed === 'alive') {
       if (
         this.missionDirector.subtitleText &&
         this.missionDirector.subtitleText !== this.lastDuckedSubtitle
