@@ -355,6 +355,43 @@ export class MissionDirector {
     }
   }
 
+  /**
+   * Updates one objective's marker by id. The type-keyed variant cannot address missions with several
+   * objectives of the same type (mission 3 has two `air_defense` objectives), which is why moving
+   * targets use this.
+   */
+  public updateObjectiveMarkerPositionById(
+    id: string,
+    x: number,
+    y: number,
+    z: number
+  ): void {
+    for (let i = 0; i < this.objectives.length; i++) {
+      const o = this.objectives[i];
+      if (o.id === id && !o.completed) {
+        o.markerPos.x = x;
+        o.markerPos.y = y;
+        o.markerPos.z = z;
+        return;
+      }
+    }
+  }
+
+  /**
+   * Visits non-completed objectives that declare air targets. Callback-based rather than returning a
+   * collection because the world calls this every fixed tick and must not allocate per tick.
+   */
+  public forEachAirTrackedObjective(
+    visit: (id: string, targetAirUnitTypes: readonly AirUnitType[]) => void
+  ): void {
+    for (let i = 0; i < this.objectives.length; i++) {
+      const o = this.objectives[i];
+      // Kept on one line: the architecture scan reads an indented bare `name(` statement as a
+      // never-called method declaration, which would raise Rule M's zero-caller count.
+      if (!o.completed && o.targetAirUnitTypes?.length) visit(o.id, o.targetAirUnitTypes);
+    }
+  }
+
   public getExtractionStatus(): 'not_applicable' | 'locked' | 'available' | 'extracting' | 'completed' {
     const extractObj = this.objectives.find((o) => o.type === 'vehicle_extract');
     if (!extractObj) return 'not_applicable';
