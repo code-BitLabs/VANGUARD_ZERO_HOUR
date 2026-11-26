@@ -79,6 +79,8 @@ export interface MissionRuntimeHost {
   releasePointerLock(): void;
   requestPointerLock(): void;
   pauseMission(): void;
+  /** Forwarded to `SimulationWorld.setBaseFov`; the simulation owns the camera FOV. */
+  setBaseFov(fov: number): void;
 }
 
 /**
@@ -162,6 +164,7 @@ export function createMissionRuntimeStack(host: MissionRuntimeHost): MissionRunt
     releasePointerLockForDebug: host.releasePointerLock,
     requestPointerLock: host.requestPointerLock,
     pauseMission: host.pauseMission,
+    onFovChanged: host.setBaseFov,
   });
   settingsCoordinator.bindReactiveSettings();
 
