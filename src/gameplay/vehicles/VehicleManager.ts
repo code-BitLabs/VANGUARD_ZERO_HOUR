@@ -35,6 +35,7 @@ import { VehicleMountService } from './VehicleMountService';
 import { VehicleCombatAi } from './VehicleCombatAi';
 import { VehicleWheelContact } from './VehicleWheelContact';
 import { VehicleEgressResolver, type EgressPoint } from './VehicleEgressResolver';
+import { LockSlot, LockSlotPool } from './LockSlotPool';
 
 export type { VehicleEntity } from './VehicleTypes';
 
@@ -67,7 +68,7 @@ export class VehicleManager implements IResettable {
     veh: VehicleEntity | null;
     cb: ((veh: VehicleEntity, killed: boolean) => void) | null;
   }> = [];
-  private readonly _lockPool: Array<{ id: string; alive: boolean; position: THREE.Vector3; label: string }> = [];
+  private readonly _lockSlots = new LockSlotPool();
   private readonly _blipPool: MiniMapBlip[] = [];
   private readonly vehicleById = new Map<string, VehicleEntity>();
   private readonly _seatViewById = new Map<string, SquadVehicleSeatView>();
@@ -615,31 +616,16 @@ export class VehicleManager implements IResettable {
     }
   }
 
-  fillLockCandidates(
-    out: Array<{ id: string; alive: boolean; position: THREE.Vector3; label: string }>
-  ): void {
-    let slotIdx = 0;
+  fillLockCandidates(out: LockSlot[]): void {
+    this._lockSlots.beginFrame();
     for (let i = 0; i < this.vehicles.length; i++) {
       const v = this.vehicles[i];
       if (!v.alive || !v.hostile) continue;
-      let slot = this._lockPool[slotIdx];
-      if (!slot) {
-        slot = {
-          id: v.id,
-          alive: v.alive,
-          position: v.centerPos,
-          label: v.displayName.toUpperCase(),
-        };
-        this._lockPool.push(slot);
-      } else {
-        slot.id = v.id;
-        slot.alive = v.alive;
-        slot.position = v.centerPos;
-        slot.label = v.displayName.toUpperCase();
-      }
-      out.push(slot);
-      slotIdx++;
+      out.push(
+        this._lockSlots.slotFor(v.id, v.alive, v.centerPos, v.displayName.toUpperCase())
+      );
     }
+    this._lockSlots.endFrame();
   }
 
   update(
@@ -1007,7 +993,7 @@ export class VehicleManager implements IResettable {
       this._hitscanPool[i].target.alive = false;
       this._hitscanPool[i].target.position = this._muzzlePos;
     }
-    this._lockPool.length = 0;
+    this._lockSlots.clear();
     this._blipPool.length = 0;
   }
 
