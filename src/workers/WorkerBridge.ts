@@ -759,10 +759,7 @@ export class WorkerBridge {
       this.scheduleRecoveryAttempt();
       return Promise.resolve(null);
     }
-    if (this.pendingResolvers.size >= WorkerBridge.MAX_PENDING_JOBS) {
-      this.currentVersion++;
-      this.flushPendingWithFallback();
-    }
+    this.evictOverflowPathJobs();
 
     const jobId = this.nextJobId++;
     const jobVersion = this.currentVersion;
@@ -781,17 +778,7 @@ export class WorkerBridge {
     }
 
     return new Promise((resolve) => {
-      const timerId = setTimeout(() => {
-        const pending = this.pendingResolvers.get(jobId);
-        if (!pending) return;
-        this.pendingResolvers.delete(jobId);
-        this.consecutiveTimeouts++;
-        this.rejectPending(pending);
-        if (this.consecutiveTimeouts >= WorkerBridge.TIMEOUTS_BEFORE_RECOVERY) {
-          this.enterRecovery();
-        }
-      }, WorkerBridge.REQUEST_TIMEOUT_MS);
-
+      const timerId = this.armPathJobTimeout(jobId);
       this.pendingResolvers.set(jobId, { version: jobVersion, timerId, mode: '2d', resolve2d: resolve });
       if (
         !this.postJobMessage(
@@ -803,8 +790,7 @@ export class WorkerBridge {
           [buf.buffer]
         )
       ) {
-        this.pendingResolvers.delete(jobId);
-        clearTimeout(timerId);
+        this.abandonPathJob(jobId, timerId);
         resolve(null);
       }
     });
@@ -843,9 +829,7 @@ export class WorkerBridge {
       this.scheduleRecoveryAttempt();
       return Promise.resolve(null);
     }
-    if (this.pendingResolvers.size >= WorkerBridge.MAX_PENDING_JOBS) {
-      this.flushPendingWithFallback();
-    }
+    this.evictOverflowPathJobs();
 
     const jobId = this.nextJobId++;
     const jobVersion = this.currentVersion;
@@ -870,17 +854,7 @@ export class WorkerBridge {
     }
 
     return new Promise((resolve) => {
-      const timerId = setTimeout(() => {
-        const pending = this.pendingResolvers.get(jobId);
-        if (!pending) return;
-        this.pendingResolvers.delete(jobId);
-        this.consecutiveTimeouts++;
-        this.rejectPending(pending);
-        if (this.consecutiveTimeouts >= WorkerBridge.TIMEOUTS_BEFORE_RECOVERY) {
-          this.enterRecovery();
-        }
-      }, WorkerBridge.REQUEST_TIMEOUT_MS);
-
+      const timerId = this.armPathJobTimeout(jobId);
       this.pendingResolvers.set(jobId, { version: jobVersion, timerId, mode: '3d', resolve3d: resolve });
       if (
         !this.postJobMessage(
@@ -893,8 +867,7 @@ export class WorkerBridge {
           [coords.buffer, meta.buffer]
         )
       ) {
-        this.pendingResolvers.delete(jobId);
-        clearTimeout(timerId);
+        this.abandonPathJob(jobId, timerId);
         resolve(null);
       }
     });
@@ -940,6 +913,39 @@ export class WorkerBridge {
     this.elevatedDescriptors = [];
     this.syncSolver = null;
     this.terminateWorker();
+  }
+
+  /**
+   * Fails every queued job when the pending set is full, and bumps the generation so a late
+   * response for a flushed job is classified stale instead of being treated as current.
+   */
+  private evictOverflowPathJobs(): void {
+    if (this.pendingResolvers.size < WorkerBridge.MAX_PENDING_JOBS) return;
+    this.currentVersion++;
+    this.flushPendingWithFallback();
+  }
+
+  /**
+   * One timeout policy for every path job: drop the pending entry, count the timeout, and
+   * escalate to worker recovery after the configured streak.
+   */
+  private armPathJobTimeout(jobId: number): ReturnType<typeof setTimeout> {
+    return setTimeout(() => {
+      const pending = this.pendingResolvers.get(jobId);
+      if (!pending) return;
+      this.pendingResolvers.delete(jobId);
+      this.consecutiveTimeouts++;
+      this.rejectPending(pending);
+      if (this.consecutiveTimeouts >= WorkerBridge.TIMEOUTS_BEFORE_RECOVERY) {
+        this.enterRecovery();
+      }
+    }, WorkerBridge.REQUEST_TIMEOUT_MS);
+  }
+
+  /** Cleanup when the job could not be posted to the worker. */
+  private abandonPathJob(jobId: number, timerId: ReturnType<typeof setTimeout>): void {
+    this.pendingResolvers.delete(jobId);
+    clearTimeout(timerId);
   }
 
   private rejectPending(pending: PendingJob): void {
