@@ -8,7 +8,7 @@ export interface AirRigBuild {
   rotor: THREE.Object3D | null;
 }
 
-export class AirRigVisualPalette extends ScopedVisualPalette {
+class AirRigVisualPalette extends ScopedVisualPalette {
   constructor(resourceManager: ResourceManager, scope: ResourceScope) {
     super(resourceManager, scope, 'air_rig');
   }

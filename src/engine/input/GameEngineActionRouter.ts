@@ -17,7 +17,6 @@ import type { MissionDirector } from '@/src/gameplay/missions/MissionDirector';
 import type { MissionConfig } from '@/src/schemas/mission.schema';
 import type { DeploymentMode } from '@/src/schemas/campaign.schema';
 import type { SquadCommandSource, SquadOrderType } from '@/src/schemas/events.schema';
-import type { WeaponId } from '@/src/schemas/weapon.schema';
 import { EXPLOSIVE_BY_ID } from '@/src/schemas/explosive.schema';
 import { VEHICLE_CAMERA_MODE_LABELS } from '@/src/gameplay/vehicles/VehicleCameraRig';
 
@@ -233,10 +232,6 @@ export class GameEngineActionRouter {
         this.deps.issueSquadCommand('FLANK', 'desktop_quick_key');
       }
     }
-  }
-
-  selectWeapon(weaponId: WeaponId): void {
-    this.deps.weapons.selectWeapon(weaponId);
   }
 
   requestReload(): void {

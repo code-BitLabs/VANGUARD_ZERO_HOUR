@@ -6,7 +6,6 @@ import { SettingsManager } from '@/src/storage/SettingsManager';
 
 export interface AudioSettingsStoreState extends AudioSettings {
   updateAudio: (patch: Partial<AudioSettings>) => void;
-  toggleMute: () => void;
   resetAudio: () => void;
 }
 
@@ -39,10 +38,6 @@ export const audioSettingsStore = createStore<AudioSettingsStoreState>()(
       };
       set(next);
       persistAudio(next);
-    },
-    toggleMute: () => {
-      const nextMuted = !get().muted;
-      get().updateAudio({ muted: nextMuted });
     },
     resetAudio: () => {
       const def = AudioSettingsSchema.parse({});

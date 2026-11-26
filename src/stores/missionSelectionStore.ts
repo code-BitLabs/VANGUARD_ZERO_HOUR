@@ -148,7 +148,6 @@ export interface MissionSelectionState {
   confirmDeploymentMode: (mode: DeploymentMode, missionId?: number) => void;
   getDeploymentModeForMission: (missionId: number) => DeploymentMode;
   reloadPersistedPrefs: () => void;
-  markCampaignBriefingSeen: () => void;
   hasSeenMissionBriefing: (missionKey: string, briefingVersion: string) => boolean;
   markMissionBriefingSeen: (missionKey: string, briefingVersion: string) => void;
   markVehicleControlHintSeen: () => void;
@@ -245,11 +244,6 @@ export const missionSelectionStore = createStore<MissionSelectionState>()((set, 
       hasSeenVehicleControlHint: fresh.hasSeenVehicleControlHint,
       dismissedHintIds: fresh.dismissedHintIds,
     });
-  },
-  markCampaignBriefingSeen: () => {
-    if (get().hasSeenCampaignBriefing) return;
-    set({ hasSeenCampaignBriefing: true });
-    persistFromState(get());
   },
   hasSeenMissionBriefing: (missionKey, briefingVersion) => {
     return get().seenMissionBriefings[missionKey] === briefingVersion;
