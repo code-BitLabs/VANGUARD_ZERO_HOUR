@@ -158,11 +158,11 @@ describe('Stage 7 Adversarial Suite A — Campaign Persistence, Roster Continuit
     const save1 = ProgressionSaveSchema.parse({});
     save1.requisitionPoints = 777;
     save1.xp = 2400;
-    expect(SaveManager.saveProgression(save1)).toBe(true);
+    expect(SaveManager.saveProgression(save1)).toEqual({ ok: true });
 
     // Save a second snapshot so BACKUP_KEY now holds save1 and SAVE_KEY holds save2
     const save2 = { ...save1, requisitionPoints: 1250, xp: 3600 };
-    expect(SaveManager.saveProgression(save2)).toBe(true);
+    expect(SaveManager.saveProgression(save2)).toEqual({ ok: true });
 
     // Case A: Tamper with SAVE_KEY payload checksum -> must recover from verified BACKUP_KEY
     const rawPrimary = localStorage.getItem(SAVE_KEY);

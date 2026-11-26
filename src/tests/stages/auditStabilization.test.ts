@@ -596,7 +596,7 @@ describe('Stage 10 Audit Stabilization Suite (AUD-01 .. AUD-12)', () => {
     expect(loadedSettings.version).toBe(2);
 
     const updatedSave = ProgressionSaveSchema.parse({ ...loadedSave.save, xp: 420 });
-    expect(SaveManager.saveProgression(updatedSave)).toBe(true);
+    expect(SaveManager.saveProgression(updatedSave)).toEqual({ ok: true });
     expect(SaveManager.loadProgression().save.xp).toBe(420);
 
     // 2. QuotaExceededError when BACKUP_KEY occupies quota
@@ -625,7 +625,7 @@ describe('Stage 10 Audit Stabilization Suite (AUD-01 .. AUD-12)', () => {
     });
 
     const quotaSave = ProgressionSaveSchema.parse({ ...loadedSave.save, xp: 999 });
-    expect(SaveManager.saveProgression(quotaSave)).toBe(true);
+    expect(SaveManager.saveProgression(quotaSave)).toEqual({ ok: true });
     expect(backing.has(BACKUP_KEY)).toBe(false);
     expect(SaveManager.loadProgression().save.xp).toBe(999);
   });
