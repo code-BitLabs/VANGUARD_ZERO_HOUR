@@ -32,6 +32,9 @@ import type { SquadOperatorRecord } from '@/src/schemas/campaign.schema';
 import type { SquadFormationType } from '@/src/gameplay/squad/SquadFormationSolver';
 import type { BuiltWorldData } from '@/src/world/MapBuilderAsync';
 import type { SimulationSystems } from '@/src/engine/composition/SimulationSystems';
+import type { SimulationWorld } from '@/src/gameplay/simulation/SimulationWorld';
+import type { SustainmentContext } from '@/src/gameplay/interactables/SustainmentTypes';
+import { applyMissionDeployment } from '@/src/engine/composition/applyMissionDeployment';
 import type { MissionRuntimeState } from './MissionRuntimeState';
 
 export interface MissionDeploymentDeps {
@@ -58,6 +61,9 @@ export interface MissionDeploymentDeps {
   getWorldData(): BuiltWorldData | null;
   getActiveScope(): ResourceScope | null;
   getDeploymentMode(): DeploymentMode;
+  readonly world: SimulationWorld;
+  getBaseFov(): number;
+  getSustainmentContext: () => SustainmentContext;
   getProgressionSave(): MissionDeploymentSave;
   getReplayMode(): ReplayMode;
 }
@@ -140,7 +146,18 @@ export class MissionDeploymentBuilder {
       systems.cargoLifts.normalizeForCheckpoint();
     }
     systems.enemies.setCargoLiftManager(systems.cargoLifts);
-    systems.enemies.setWorkerBridge(this.deps.state.workerBridge);
+    applyMissionDeployment({
+      world: this.deps.world,
+      deploymentMode: this.deps.getDeploymentMode(),
+      difficulty,
+      baseFov: this.deps.getBaseFov(),
+      coverNodes: worldData.coverNodes,
+      roadWaypoints: worldData.roadWaypoints,
+      workerBridge: this.deps.state.workerBridge,
+      scope,
+      onSpawnDrone: null,
+      sustainmentContext: this.deps.getSustainmentContext,
+    });
 
     // Stage 4: campaign consequences, supply stations, run-state reset.
     const save = this.deps.getProgressionSave();

@@ -15,7 +15,8 @@
     "test:physics": "vitest run src/tests/physics",
     "test:lifecycle": "vitest run src/tests/lifecycle",
     "test:ui": "vitest run src/tests/ui",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "verify": "bun run lint && bun run test:arch && bun run test && bun run build && bun run test:e2e"
   },
   "dependencies": {
     "@radix-ui/react-dialog": "^1.3.1",

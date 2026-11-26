@@ -42,6 +42,9 @@ import type {
 } from '../contracts/SimulationContracts';
 import type { WorkerBridge } from '@/src/workers/WorkerBridge';
 import type { FriendlyFireRequest } from '@/src/gameplay/squad/SquadTypes';
+import type { DeploymentMode } from '@/src/schemas/campaign.schema';
+import type { Difficulty } from '@/src/schemas/common.schema';
+import type { SustainmentContext } from '../interactables/SustainmentTypes';
 
 export interface SimulationWorldDeps {
   readonly scene?: THREE.Scene;
@@ -57,6 +60,33 @@ export interface SimulationWorldDeps {
   readonly destruction?: DestructionSystem;
   readonly coverNodes?: THREE.Vector3[];
   readonly roadWaypoints?: THREE.Vector3[];
+}
+
+/** Everything a mission deployment must supply exactly once. */
+export interface MissionDeploymentConfig {
+  readonly deploymentMode: DeploymentMode;
+  readonly difficulty: Difficulty;
+  /** Base vertical FOV from settings; the simulation owns the authoritative camera pose. */
+  readonly baseFov: number;
+  readonly coverNodes: THREE.Vector3[];
+  readonly roadWaypoints: THREE.Vector3[];
+  /** Null keeps whatever bridge a previous deployment installed. */
+  readonly workerBridge: WorkerBridge | null;
+  readonly onSpawnDrone: ((x: number, y: number, z: number) => void) | null;
+  /** Authoritative sustainment context builder; null falls back to a world-local builder. */
+  readonly sustainmentContext: (() => SustainmentContext) | null;
+}
+
+/** Read-only view of the deployment wiring, used by the composition tests. */
+export interface MissionWiringSnapshot {
+  readonly deploymentMode: DeploymentMode | undefined;
+  readonly difficulty: Difficulty | undefined;
+  readonly baseFov: number;
+  readonly coverNodes: readonly THREE.Vector3[];
+  readonly roadWaypoints: readonly THREE.Vector3[];
+  readonly workerBridge: WorkerBridge | null;
+  readonly onSpawnDrone: ((x: number, y: number, z: number) => void) | null;
+  readonly hasSustainmentContext: boolean;
 }
 
 export interface SimulationCheckpointSnapshot {
@@ -120,9 +150,12 @@ export class SimulationWorld implements IResettable {
 
   public readonly inputRouter = new InputActionRouter();
   public readonly inputAdapter = new InputFrameQueryAdapter();
+  public baseFov = 75;
   private workerBridge: WorkerBridge | null = null;
   private coverNodes: THREE.Vector3[] = [];
   private roadWaypoints: THREE.Vector3[] = [];
+  private onSpawnDroneCallback: ((x: number, y: number, z: number) => void) | null = null;
+  private sustainmentContextProvider: (() => SustainmentContext) | null = null;
 
   private readonly resettables: IResettable[] = [];
   private readonly _liftOccupantsScratch: CargoLiftOccupantProxy[] = [];
@@ -173,7 +206,7 @@ export class SimulationWorld implements IResettable {
   };
 
   constructor(
-    public readonly config: SimulationWorldConfig = {},
+    public config: SimulationWorldConfig = {},
     deps: SimulationWorldDeps = {}
   ) {
     this.clock = deps.clock ?? new SimulationClock(config.fixedDt ?? 1 / 60, 0);
@@ -325,6 +358,37 @@ export class SimulationWorld implements IResettable {
 
   public setRoadWaypoints(waypoints: THREE.Vector3[]): void {
     this.roadWaypoints = waypoints;
+  }
+
+  /**
+   * The single deployment seam. `applyMissionDeployment` is the only caller; an architecture test
+   * enforces that. Everything a mission needs to become live is set here, once.
+   */
+  public configureMission(config: MissionDeploymentConfig): void {
+    this.config = {
+      ...this.config,
+      deploymentMode: config.deploymentMode,
+      difficulty: config.difficulty,
+    };
+    this.baseFov = config.baseFov;
+    this.coverNodes = config.coverNodes;
+    this.roadWaypoints = config.roadWaypoints;
+    if (config.workerBridge) this.setWorkerBridge(config.workerBridge);
+    this.onSpawnDroneCallback = config.onSpawnDrone;
+    this.sustainmentContextProvider = config.sustainmentContext;
+  }
+
+  public getMissionWiringSnapshot(): MissionWiringSnapshot {
+    return {
+      deploymentMode: this.config.deploymentMode,
+      difficulty: this.config.difficulty,
+      baseFov: this.baseFov,
+      coverNodes: this.coverNodes,
+      roadWaypoints: this.roadWaypoints,
+      workerBridge: this.workerBridge,
+      onSpawnDrone: this.onSpawnDroneCallback,
+      hasSustainmentContext: this.sustainmentContextProvider !== null,
+    };
   }
 
   /**
@@ -534,11 +598,9 @@ export class SimulationWorld implements IResettable {
       this.player,
       this.collisionWorld,
       this.coverNodes,
-      (this.workerBridge as any) ?? ({
-        isHealthy: () => false,
-        requestPaths3D: () => Promise.resolve(null),
-      } as any),
-      0.05
+      this.workerBridge,
+      0.05,
+      this.onSpawnDroneCallback ?? undefined
     );
 
     this.airCombat.update(safeDt, this.player, this.collisionWorld);
@@ -888,6 +950,10 @@ export class SimulationWorld implements IResettable {
     this.latestSquadHudSummary = undefined;
     this.friendlySuppressorActiveThisTick = false;
     this.inputRouter.reset();
+    // The bridge is mission-scoped and must not survive teardown. Clearing it here covers every
+    // teardown route (unload, dispose, in-place restart) because they all funnel through reset().
+    this.workerBridge = null;
+    this.enemies.setWorkerBridge(null);
     this.cueBuffer.clear();
   }
 
