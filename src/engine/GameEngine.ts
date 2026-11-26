@@ -101,6 +101,7 @@ import { PerformanceGovernor } from '@/src/engine/telemetry/PerformanceGovernor'
 import { EnginePerfProbe } from '@/src/engine/telemetry/EnginePerfProbe';
 import { computeTouchAimFrictionScale } from '@/src/engine/input/touchAimFriction';
 import { ImpactPresentationService } from '@/src/engine/composition/ImpactPresentationService';
+import { ContextLossCoordinator } from '@/src/engine/composition/ContextLossCoordinator';
 import { PlayerDownedCoordinator } from '@/src/engine/lifecycle/PlayerDownedCoordinator';
 import { GameEngineActionRouter } from '@/src/engine/input/GameEngineActionRouter';
 import { PerformanceMonitor } from '@/src/engine/telemetry/PerformanceMonitor';
@@ -196,6 +197,7 @@ export class GameEngine implements GameCommandPort {
     collider: null,
   };
   private readonly perfProbe = new EnginePerfProbe();
+  private readonly contextLoss = new ContextLossCoordinator();
   private readonly _motionScaleScratch = {
     cameraShakeIntensity: 1,
     reducedMotion: false,
@@ -235,7 +237,6 @@ export class GameEngine implements GameCommandPort {
   private activeCheckpointSnapshot: MissionCheckpointSnapshot | null = null;
   private pendingDefeatPayload: MissionResultPayload | null = null;
   private suppressAutoPauseOnUnlock = false;
-  private pausedByContextLoss = false;
   private lastPointerUnlockPauseMs = 0;
   private readonly downedCoordinator: PlayerDownedCoordinator;
   private readonly actionRouter: GameEngineActionRouter;
@@ -251,27 +252,8 @@ export class GameEngine implements GameCommandPort {
     this.renderer = new EngineRenderer(
       container,
       this.resourceManager,
-      () => {
-        this.pausedByContextLoss = !this.loop.isPaused();
-        this.loop.setPaused(true);
-        this.loop.stop();
-        this.input.clearAllInputs();
-        this.audio.suspend();
-        this.stores.ui.setContextLost(true);
-      },
-      () => {
-        this.assetManager.markTexturesNeedUpdate();
-        this.pbrLibrary.markTexturesNeedUpdate();
-        this.surfaceDecals.markTexturesNeedUpdate();
-        this.battlefieldVfx.markTexturesNeedUpdate();
-        this.vfx.markTexturesNeedUpdate();
-        this.stores.ui.setContextLost(false);
-        this.audio.resume();
-        this.loop.start();
-        if (this.pausedByContextLoss && this.stores.ui.screen === 'playing') {
-          this.loop.setPaused(false);
-        }
-      }
+      () => this.contextLoss.handleLost(),
+      () => this.contextLoss.handleRestored()
     );
     this.assetManager.configureRenderer(this.renderer.renderer);
     this.assetManager.setOnMaterialCreated((mat) => {
@@ -627,6 +609,19 @@ export class GameEngine implements GameCommandPort {
       render: this.onRender,
       publishUiSnapshot: this.publishHudSnapshot,
       onFrameMeasured: this.onFrameMeasured,
+    });
+    this.contextLoss.bind({
+      loop: this.loop,
+      input: this.input,
+      audio: this.audio,
+      ui: this.stores.ui,
+      markTexturesNeedUpdate: () => {
+        this.assetManager.markTexturesNeedUpdate();
+        this.pbrLibrary.markTexturesNeedUpdate();
+        this.surfaceDecals.markTexturesNeedUpdate();
+        this.battlefieldVfx.markTexturesNeedUpdate();
+        this.vfx.markTexturesNeedUpdate();
+      },
     });
     this.graphicsCoordinator = new GraphicsAdaptiveCoordinator({
       renderer: this.renderer,
