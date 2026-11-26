@@ -91,6 +91,7 @@ import { EngineFrameOrchestrator } from '@/src/engine/frame/EngineFrameOrchestra
 import type { PointerLockPausePolicy } from '@/src/engine/input/PointerLockPausePolicy';
 import { ContextLossCoordinator } from '@/src/engine/composition/ContextLossCoordinator';
 import { PlayerDownedCoordinator } from '@/src/engine/lifecycle/PlayerDownedCoordinator';
+import { dispatchMissionDefeat } from '@/src/engine/lifecycle/missionOutcomeWiring';
 import { GameEngineActionRouter } from '@/src/engine/input/GameEngineActionRouter';
 import { PerformanceMonitor } from '@/src/engine/telemetry/PerformanceMonitor';
 import { PbrMaterialLibrary } from '@/src/core/resources/PbrMaterialLibrary';
@@ -413,10 +414,8 @@ export class GameEngine implements GameCommandPort {
       releasePointerLock: () => this.releasePointerLockForDebug(),
       getModifierEffects: () => this.missionState.modifierEffects,
       getCheckpointSnapshot: () => this.activeCheckpointSnapshot,
-      onDefeated: () => {
-        this.missionDirector?.recordDefeat();
-        this.completeMission(false);
-      },
+      onDefeated: () =>
+        dispatchMissionDefeat(this.missionDirector, (victory) => this.completeMission(victory)),
     });
     this.actionRouter = inputRouting.actionRouter;
     this.downedCoordinator = inputRouting.downedCoordinator;
@@ -725,6 +724,9 @@ export class GameEngine implements GameCommandPort {
     if (!restoredCheckpoint && !this.missionState.modifierEffects.disableCheckpoints) {
       this.captureCheckpointSnapshot();
     }
+
+    // A new mission starts with no dispatched completion, whatever the previous one ended in.
+    this.frameOrchestrator.reset();
 
     // PERF-01 & AUD-02: Prewarm decal/destruction/vehicle/projectile shaders and register CSM during load
     if (!skipShaderPrewarm) {
