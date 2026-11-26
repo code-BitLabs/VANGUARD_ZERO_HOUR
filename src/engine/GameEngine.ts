@@ -727,6 +727,7 @@ export class GameEngine implements GameCommandPort {
 
     // A new mission starts with no dispatched completion, whatever the previous one ended in.
     this.frameOrchestrator.reset();
+    this.debriefCoordinator.resetCompletionState();
 
     // PERF-01 & AUD-02: Prewarm decal/destruction/vehicle/projectile shaders and register CSM during load
     if (!skipShaderPrewarm) {
