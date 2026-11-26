@@ -109,6 +109,9 @@ export class EnemyDamageResolver {
       unit.alive = false;
       unit.state = 'DEAD';
       unit.deathTimer = 0;
+      // A corpse is not carried by the deck anymore: leaving this set zeroes gravity and strands it
+      // at deck height once the lift departs.
+      unit.isRidingLift = false;
       this.deps.onUnitDeath(unit);
       this.deps.cancelLiftRequests(unit.id);
       this.deps.telemetry?.recordStateTransition(unit.id, unit.squadId, 'ground', prevBeforeDeath, 'DEAD');

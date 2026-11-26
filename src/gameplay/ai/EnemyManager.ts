@@ -423,6 +423,8 @@ export class EnemyManager implements IResettable {
         // Ring-buffer recycling only releases the rig and hides the corpse. The registry entry must
         // still age out on the normal timer, otherwise it leaks into every later tick forever.
         u.deathTimer += dt;
+        // Death does not ride a lift: a stale flag would cancel gravity for the corpse.
+        u.isRidingLift = false;
         if (!u.rigRecycled) {
           // Let airborne dying units finish settling cleanly onto ground/stairs instead of freezing mid-air
           if (!u.grounded && u.deathTimer < 1.2) {
