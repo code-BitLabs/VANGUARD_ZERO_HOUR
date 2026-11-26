@@ -65,21 +65,4 @@ export function getOrCreateSharedCharredMaterial(): THREE.MeshStandardMaterial {
   return sharedCharredMaterial;
 }
 
-export function disposeSharedCharredMaterial(): void {
-  if (sharedCharredMaterial) {
-    sharedCharredMaterial.dispose();
-    sharedCharredMaterial = null;
-  }
-}
 
-/**
- * Creates a disposable 1x1x1 test probe mesh for GPU pipeline prewarming.
- */
-export function createMaterialPrewarmProbe(mat: THREE.Material): THREE.Mesh {
-  const geom = new THREE.BoxGeometry(0.1, 0.1, 0.1);
-  const mesh = new THREE.Mesh(geom, mat);
-  mesh.name = `prewarm_probe_${mat.name || 'unnamed'}`;
-  mesh.frustumCulled = false;
-  mesh.position.set(0, -9999, 0);
-  return mesh;
-}

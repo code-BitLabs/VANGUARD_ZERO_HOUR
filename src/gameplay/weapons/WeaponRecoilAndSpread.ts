@@ -8,15 +8,6 @@ export interface RecoilKickState {
   recoilRollSign?: number;
 }
 
-export function createInitialRecoilKickState(): RecoilKickState {
-  return {
-    recoilKickZ: 0,
-    recoilKickPitch: 0,
-    recoilKickRoll: 0,
-    recoilRollSign: 1,
-  };
-}
-
 /**
  * Computes stance, movement, and ADS-aware weapon spread radius in radians.
  */
@@ -30,29 +21,6 @@ export function computeWeaponSpreadRad(
   const movementFactor = currentSpeed > 4.0 ? 1.35 : 1.0;
   const baseSpread = isAds ? cfg.spreadAdsRad : cfg.spreadHipRad;
   return baseSpread * movementFactor * stanceSpreadFactor;
-}
-
-/**
- * Applies procedural viewmodel recoil kick impulses upon firing a shot.
- */
-export function applyWeaponRecoilKick(
-  state: RecoilKickState,
-  cfg: WeaponConfig,
-  isAds: boolean
-): void {
-  const adsDamp = isAds ? 0.58 : 1.0;
-  const sign = state.recoilRollSign ?? 1;
-  state.recoilKickZ = Math.min(0.12, state.recoilKickZ + 0.04 * adsDamp);
-  state.recoilKickPitch = Math.min(
-    0.28,
-    state.recoilKickPitch + cfg.recoilPitch * (Math.PI / 180) * 0.42 * adsDamp
-  );
-  state.recoilKickRoll = THREE.MathUtils.clamp(
-    state.recoilKickRoll + 0.016 * sign * adsDamp,
-    -0.08,
-    0.08
-  );
-  state.recoilRollSign = -sign;
 }
 
 /**

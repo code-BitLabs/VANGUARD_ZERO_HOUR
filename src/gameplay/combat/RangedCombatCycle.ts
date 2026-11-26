@@ -104,23 +104,3 @@ export function stepRangedCombatantCycle(params: RangedBurstParams): boolean {
 
   return true;
 }
-
-/**
- * Calculates stochastic spread cone offset with seed-deterministic RNG.
- */
-export function computeDispersionAngles(
-  spreadRad: number,
-  rngNext: () => number
-): { pitchOffset: number; yawOffset: number } {
-  if (spreadRad <= 1e-5) {
-    return { pitchOffset: 0, yawOffset: 0 };
-  }
-  const u1 = Math.max(1e-6, rngNext());
-  const u2 = rngNext();
-  const r = spreadRad * Math.sqrt(-2.0 * Math.log(u1));
-  const theta = 2.0 * Math.PI * u2;
-  return {
-    yawOffset: r * Math.cos(theta),
-    pitchOffset: r * Math.sin(theta),
-  };
-}

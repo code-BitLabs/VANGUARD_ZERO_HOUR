@@ -19,10 +19,6 @@ export function EngineHostProvider({
   );
 }
 
-export function useEngineHost(): GameCommandPort | null {
-  return useContext(EngineHostContext);
-}
-
 export function useMusicHost(): MusicCommandPort | null {
   const host = useContext(EngineHostContext);
   return host?.music ?? null;

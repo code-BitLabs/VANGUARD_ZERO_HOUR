@@ -1,7 +1,5 @@
 import { AUTHORITATIVE_COMBAT_CONFIG } from '@/src/schemas/combat.schema';
 import type { EnemyAwarenessState } from '@/src/schemas/combat.schema';
-import type { PlayerController } from '@/src/gameplay/player/PlayerController';
-import type { EnemyUnit } from './EnemyTypes';
 
 /**
  * Normalizes an angle into [-PI, PI].
@@ -48,41 +46,4 @@ export function isWithinVisionCone(
   return yawDiff <= halfFovRad;
 }
 
-export interface AcousticPerceptionParams {
-  unit: EnemyUnit;
-  player: PlayerController;
-  dist: number;
-  nowSec: number;
-}
 
-export interface AcousticPerceptionResult {
-  heard: boolean;
-  closeProximitySense: boolean;
-}
-
-/**
- * Evaluates acoustic hearing radius and close-proximity spatial awareness.
- */
-export function evaluateEnemyAcousticPerception(
-  params: AcousticPerceptionParams
-): AcousticPerceptionResult {
-  const { unit, player, dist, nowSec } = params;
-
-  if (!player.alive) {
-    return { heard: false, closeProximitySense: false };
-  }
-
-  const acousticRadius = player.getActiveAcousticRadius(nowSec);
-  const playerMoveSpeedSq =
-    player.velocity.x * player.velocity.x + player.velocity.z * player.velocity.z;
-
-  const closeProximitySense =
-    dist <= 5.5 &&
-    Math.abs(player.position.y - unit.position.y) < 3.2 &&
-    (dist <= 3.0 || playerMoveSpeedSq > 0.36 || !player.grounded);
-
-  const heard =
-    (acousticRadius > 0 && dist <= acousticRadius) || closeProximitySense;
-
-  return { heard, closeProximitySense };
-}
