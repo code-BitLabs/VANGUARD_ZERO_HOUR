@@ -208,7 +208,6 @@ export type GraphicsSettings = z.infer<typeof GraphicsSettingsSchema>;
 
 export const DisplaySettingsSchema = z.object({
   uiScale: z.number().min(0.85).max(1.25).default(1.0),
-  hudSafeMarginPct: z.number().min(0).max(8).default(2),
   showFpsCounter: z.boolean().default(false),
   showPerformanceTelemetry: z.boolean().default(false),
   menuParallaxEnabled: z.boolean().default(true),
