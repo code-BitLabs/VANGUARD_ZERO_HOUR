@@ -99,8 +99,6 @@ function makeOrchestrator(overrides: Record<string, unknown> = {}) {
       tickDamageArcDecay: f.tickDamageArcDecay,
     },
     perfProbe: { record: vi.fn() },
-    worldScenePresenter: { drainPresentationVfx: vi.fn() },
-    audioPresenter: { drainPresentationAudio: vi.fn() },
     downedCoordinator: { step: () => 'alive' },
     playtestTracker: { recordExtractionAttempt: f.recordExtractionAttempt },
     squadDialogue: { getActiveTransmission: () => null },

@@ -12,16 +12,6 @@ import { AGENT_TRAVERSAL_PROFILES } from '@/src/navigation/AgentTraversalProfile
 import { CollisionWorld, LadderVolume } from '@/src/physics/CollisionWorld';
 import type { PlayerMovementTelemetry } from '@/src/core/contracts/telemetry';
 
-export type PlayerLocomotionState =
-  | 'standing'
-  | 'sprinting'
-  | 'crouching'
-  | 'sliding'
-  | 'vaulting'
-  | 'climbing_ladder'
-  | 'in_vehicle'
-  | 'dead';
-
 export class PlayerMotor {
   public readonly position = new THREE.Vector3(0, 0, 58);
   public readonly prevPosition = new THREE.Vector3(0, 0, 58);
@@ -175,17 +165,6 @@ export class PlayerMotor {
     this.vaultRollOffset = 0;
     this.accelState = 'IDLE';
     this.lastMoveResult = null;
-  }
-
-  getLocomotionState(isAlive: boolean, inVehicle: boolean): PlayerLocomotionState {
-    if (!isAlive) return 'dead';
-    if (inVehicle) return 'in_vehicle';
-    if (this.isVaulting) return 'vaulting';
-    if (this.isClimbingLadder) return 'climbing_ladder';
-    if (this.isSliding) return 'sliding';
-    if (this.isCrouching) return 'crouching';
-    if (this.isSprinting) return 'sprinting';
-    return 'standing';
   }
 
   getActiveCapsuleDimensions(): { radius: number; height: number } {
