@@ -4,8 +4,18 @@ import {
   getAgentProfileCode,
   PortalKind,
 } from '@/src/navigation/AgentTraversalProfile';
-import { SpatialAABB, SpatialHash, COLLISION_LAYER } from '@/src/physics/SpatialHash';
+import {
+  SpatialAABB,
+  COLLISION_LAYER,
+  type SpatialBroadphasePort,
+} from '@/src/physics/SpatialHash';
 import { WorkerJobRequestSchema, WorkerJobResponseSchema } from '@/src/schemas/worker.schema';
+import {
+  decodeResultFloats,
+  decodeResultInts,
+  isAlignedCellUpdateBuffer,
+  readResultCount,
+} from './bridge/NavigationPayloadCodec';
 import {
   ElevatedNavSurfaceInput,
   NAV_GRID_DEFAULTS,
@@ -82,7 +92,7 @@ const NAV_OBSTACLE_MASK =
   COLLISION_LAYER.DESTRUCTIBLE;
 
 function isNavCellBlockedAtElevation(
-  spatialHash: SpatialHash,
+  spatialHash: SpatialBroadphasePort,
   wx: number,
   wz: number,
   elevationY: number,
@@ -315,7 +325,7 @@ export class WorkerBridge {
   }
 
   uploadCollisionGrid(
-    spatialHash: SpatialHash,
+    spatialHash: SpatialBroadphasePort,
     getGroundHeightAt?: (x: number, z: number) => number
   ): void {
     this.groundHeightFn = getGroundHeightAt;
@@ -366,7 +376,7 @@ export class WorkerBridge {
    * to the navigation worker for Hierarchical Hybrid Multi-Elevation A*.
    */
   uploadNavigationSurfaces(
-    spatialHash: SpatialHash,
+    spatialHash: SpatialBroadphasePort,
     elevatedDescriptors: ElevatedNavSurfaceDescriptor[],
     portals: NavPortalInput[],
     getGroundHeightAt?: (x: number, z: number) => number
@@ -612,7 +622,7 @@ export class WorkerBridge {
     return this.pendingRegionDirty;
   }
 
-  flushCollisionRegionUpdates(spatialHash: SpatialHash): boolean {
+  flushCollisionRegionUpdates(spatialHash: SpatialBroadphasePort): boolean {
     if (!this.pendingRegionDirty) return false;
     const minX = this.pendingMinX;
     const minZ = this.pendingMinZ;
@@ -632,7 +642,7 @@ export class WorkerBridge {
    * and pushes compact [cellIndex, blockedFlag] pairs to the worker.
    */
   updateCollisionRegion(
-    spatialHash: SpatialHash,
+    spatialHash: SpatialBroadphasePort,
     minX: number,
     minZ: number,
     maxX: number,
@@ -682,7 +692,7 @@ export class WorkerBridge {
       }
 
       if (this.worker && this.healthy) {
-        if (!WorkerBridge.isAlignedCellUpdateBuffer(updates.buffer)) {
+        if (!isAlignedCellUpdateBuffer(updates.buffer)) {
           this.bridgeDiagnostics.rejectedPayloads++;
         } else {
           const header = WorkerJobRequestSchema.parse({
@@ -739,7 +749,7 @@ export class WorkerBridge {
         }
 
         if (this.worker && this.healthy) {
-          if (!WorkerBridge.isAlignedCellUpdateBuffer(sUpdates.buffer)) {
+          if (!isAlignedCellUpdateBuffer(sUpdates.buffer)) {
             this.bridgeDiagnostics.rejectedPayloads++;
           } else {
             const sHeader = WorkerJobRequestSchema.parse({
@@ -965,9 +975,6 @@ export class WorkerBridge {
     return typeof jobId === 'number' && Number.isInteger(jobId) && jobId >= 0;
   }
 
-  private static isAlignedCellUpdateBuffer(buffer: ArrayBuffer): boolean {
-    return buffer.byteLength > 0 && buffer.byteLength % (2 * Uint16Array.BYTES_PER_ELEMENT) === 0;
-  }
 
   private postJobMessage(message: unknown, transfer: Transferable[] = []): boolean {
     const worker = this.worker;
@@ -987,32 +994,6 @@ export class WorkerBridge {
     }
   }
 
-  /** Slices a worker result buffer only when its byte length matches the declared element stride. */
-  private decodeResultFloats(
-    buffer: unknown,
-    strideFloats: number,
-    count: number
-  ): Float32Array | null {
-    if (!(buffer instanceof ArrayBuffer)) return null;
-    const bytesPerElement = Float32Array.BYTES_PER_ELEMENT;
-    if (buffer.byteLength === 0 || buffer.byteLength % bytesPerElement !== 0) return null;
-    if (buffer.byteLength < count * strideFloats * bytesPerElement) return null;
-    return new Float32Array(buffer, 0, count * strideFloats);
-  }
-
-  private decodeResultInts(buffer: unknown, strideInts: number, count: number): Int32Array | null {
-    if (!(buffer instanceof ArrayBuffer)) return null;
-    const bytesPerElement = Int32Array.BYTES_PER_ELEMENT;
-    if (buffer.byteLength === 0 || buffer.byteLength % bytesPerElement !== 0) return null;
-    if (buffer.byteLength < count * strideInts * bytesPerElement) return null;
-    return new Int32Array(buffer, 0, count * strideInts);
-  }
-
-  private readResultCount(raw: WorkerResponseWire): number | null {
-    const count = raw.resultCount;
-    if (typeof count !== 'number' || !Number.isInteger(count) || count < 0) return null;
-    return count;
-  }
 
   private handleMessage = (ev: MessageEvent): void => {
     const raw = ev.data as WorkerResponseWire | null;
@@ -1050,9 +1031,9 @@ export class WorkerBridge {
     }
 
     if (pending.mode === '3d' && response.type === 'paths_result') {
-      const count = this.readResultCount(raw);
-      const coords = count === null ? null : this.decodeResultFloats(raw.resultCoordsBuffer, 3, count);
-      const meta = count === null ? null : this.decodeResultInts(raw.resultMetaBuffer, 4, count);
+      const count = readResultCount(raw);
+      const coords = count === null ? null : decodeResultFloats(raw.resultCoordsBuffer, 3, count);
+      const meta = count === null ? null : decodeResultInts(raw.resultMetaBuffer, 4, count);
       if (count === null || !coords || !meta) {
         this.bridgeDiagnostics.rejectedPayloads++;
         this.rejectPending(pending);
@@ -1080,8 +1061,8 @@ export class WorkerBridge {
     }
 
     if (pending.mode === '2d' && response.type === 'paths_result') {
-      const count = this.readResultCount(raw);
-      const arr = count === null ? null : this.decodeResultFloats(raw.resultBuffer, 2, count);
+      const count = readResultCount(raw);
+      const arr = count === null ? null : decodeResultFloats(raw.resultBuffer, 2, count);
       if (count === null || !arr) {
         this.bridgeDiagnostics.rejectedPayloads++;
         this.rejectPending(pending);
