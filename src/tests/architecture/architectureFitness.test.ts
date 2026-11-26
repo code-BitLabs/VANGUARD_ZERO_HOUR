@@ -496,22 +496,29 @@ describe('Architecture Fitness Gates (Rules A, A2, B, C, E, F)', () => {
     expect(offenders).toEqual([]);
   });
 
-  it('Rule J: forbids upward edges from rendering into gameplay internals and from core into effects', () => {
+  it('Rule J: forbids upward edges from rendering into gameplay internals and from core into physics/effects', () => {
     // Rendering may only reach gameplay through src/gameplay/contracts/**. Core is a shared layer and
-    // must not depend on effects. Rule A only bans the reverse direction for these pairs, which is why
-    // the edges below were invisible to the gate.
+    // must not depend on physics or effects. The core clauses carry different policies:
+    //   core->effects : zero tolerance
+    //   core->physics : one deferred edge, pinned below; any second edge fails
+    // Rule A only bans the reverse direction for these pairs, which is why the edges were invisible.
     //
-    // Not covered yet, deliberately (blocked on a scope decision, not allowlisted): core->physics
-    // (src/core/contracts/telemetry.ts re-uses the physics-owned PhysicsWorldDiagnosticsSnapshot, which
-    // drags eight nested physics types) and workers->physics/navigation (src/workers/ holds the whole
-    // navigation solver plus a runtime COLLISION_LAYER import, so those need a module relocation rather
-    // than a one-line type move). See the phase-0 task 0.2 report.
+    // workers->physics/navigation is deliberately NOT checked here (ruling R8): src/workers/ holds the
+    // navigation solver implementation itself, so those imports are intra-subsystem, not upward
+    // dependencies. Forbidding them would ban the module layout rather than a real violation. This is a
+    // scoping decision, not an oversight - do not "restore" a worker clause.
     const RENDERING_TO_GAMEPLAY_ALLOWLIST = new Set<string>([
       // Pre-existing edges. The set may only shrink; each entry should move behind a gameplay contract.
       'src/rendering/WorldScenePresenter.ts -> src/gameplay/interactables/CargoLiftManager.ts', // presenter polls cargo-lift state directly
       'src/rendering/WorldScenePresenter.ts -> src/gameplay/simulation/PresentationCueBuffer.ts', // consumes typed presentation cues
       'src/rendering/viewmodels/WeaponViewModels.ts -> src/gameplay/player/FirstPersonAnimationGraph.ts', // per-weapon optic config table
       'src/rendering/viewmodels/WeaponViewModels.ts -> src/gameplay/weapons/WeaponAnimProfiles.ts', // weapon animation profile table
+    ]);
+
+    const CORE_TO_PHYSICS_ALLOWLIST = new Set<string>([
+      // deferred (Phase 6): move PhysicsWorldDiagnosticsSnapshot into src/schemas so core stops
+      // importing physics. Any SECOND core->physics edge must fail this rule.
+      'src/core/contracts/telemetry.ts -> src/physics/contracts/PhysicsTypes.ts',
     ]);
 
     const violations: string[] = [];
@@ -527,6 +534,10 @@ describe('Architecture Fitness Gates (Rules A, A2, B, C, E, F)', () => {
         }
         if (fromRel.startsWith('src/core/') && /^src\/effects\//.test(toRelPath)) {
           violations.push(`${fromRel} -> ${toRelPath}`);
+        }
+        if (fromRel.startsWith('src/core/') && /^src\/physics\//.test(toRelPath)) {
+          const edge = `${fromRel} -> ${toRelPath}`;
+          if (!CORE_TO_PHYSICS_ALLOWLIST.has(edge)) violations.push(edge);
         }
       }
     }
