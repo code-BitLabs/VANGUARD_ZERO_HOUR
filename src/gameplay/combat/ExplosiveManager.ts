@@ -657,7 +657,25 @@ export class ExplosiveManager implements IResettable {
     }
 
     this.updatePreview(camera, collision, inVehicle, this.c4Priming);
+    this.updateDeployedCharges(dt, player);
+    this.detonatePendingCharges(
+      dt,
+      player,
+      collision,
+      enemies,
+      vehicles,
+      airCombat,
+      destruction,
+      reducedMotion,
+      callbacks
+    );
+    this.updateStrikeMarkers(dt);
+    this.updateNukeCountdown(dt);
+    this.applyFalloutHazards(dt, player, enemies, callbacks);
+  }
 
+  /** Deployed C4: vehicle attachment, world transform and LED beep. */
+  private updateDeployedCharges(dt: number, player: PlayerController): void {
     // Update deployed C4 charges (attachment to vehicles + LED beep)
     for (const c of this.deployedC4) {
       if (c.detonated) continue;
@@ -685,6 +703,20 @@ export class ExplosiveManager implements IResettable {
       }
     }
 
+  }
+
+  /** Staggered C4 detonations, each resolving as a player-owned charge. */
+  private detonatePendingCharges(
+    dt: number,
+    player: PlayerController,
+    collision: CollisionWorld,
+    enemies: EnemyManager,
+    vehicles: VehicleManager,
+    airCombat: AirCombatManager,
+    destruction: DestructionSystem,
+    reducedMotion: boolean,
+    callbacks: ExplosiveCallbacks
+  ): void {
     // Staggered C4 detonations
     for (let i = this.pendingC4Detonations.length - 1; i >= 0; i--) {
       const pend = this.pendingC4Detonations[i];
@@ -735,6 +767,10 @@ export class ExplosiveManager implements IResettable {
       }
     }
 
+  }
+
+  /** Ground-target ring pulse and expiry. */
+  private updateStrikeMarkers(dt: number): void {
     // Update ground target rings
     for (let i = this.strikeMarkers.length - 1; i >= 0; i--) {
       const m = this.strikeMarkers[i];
@@ -751,6 +787,10 @@ export class ExplosiveManager implements IResettable {
       }
     }
 
+  }
+
+  /** Strategic nuclear countdown and launch. */
+  private updateNukeCountdown(dt: number): void {
     // Strategic Nuclear Countdown -> Launch Delivery Projectile
     if (this.nukeCountdownSec > 0) {
       this.nukeCountdownSec = Math.max(0, this.nukeCountdownSec - dt);
@@ -765,6 +805,15 @@ export class ExplosiveManager implements IResettable {
       }
     }
 
+  }
+
+  /** Fallout zone decay and per-tick radiation damage. */
+  private applyFalloutHazards(
+    dt: number,
+    player: PlayerController,
+    enemies: EnemyManager,
+    callbacks: ExplosiveCallbacks
+  ): void {
     // Tactical Fallout Hazard Zone environmental decay (4.5 HP/s)
     for (let i = this.activeFalloutZones.length - 1; i >= 0; i--) {
       const zone = this.activeFalloutZones[i];
@@ -817,8 +866,7 @@ export class ExplosiveManager implements IResettable {
       if (zone.remainingSec <= 0) {
         this.activeFalloutZones.splice(i, 1);
       }
-    }
-  }
+    }  }
 
   /**
    * Centralized explosion resolver with per-(explosionId, entityId) deduplication guard,
