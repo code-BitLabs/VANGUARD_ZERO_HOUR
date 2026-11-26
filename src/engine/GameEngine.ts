@@ -4,11 +4,6 @@ import { isDeveloperModeActiveForSetting, isEnvDevModeAllowed } from '@/src/data
 import { AssetManager } from '@/src/core/AssetManager';
 import { ResourceManager, ResourceScope } from '@/src/core/ResourceManager';
 import { getMissionById } from '@/src/data/missions';
-import {
-  CombinedModifierEffects,
-  computeCombinedModifierEffects,
-  ReplayModifierId,
-} from '@/src/data/challenges';
 import { WEAPON_BY_ID } from '@/src/data/weapons';
 import { VFXPool } from '@/src/effects/VFXPool';
 import { AirCombatManager } from '@/src/gameplay/vehicles/AirCombatManager';
@@ -28,11 +23,8 @@ import { EnemyManager } from '@/src/gameplay/ai/EnemyManager';
 import { ExplosiveManager } from '@/src/gameplay/combat/ExplosiveManager';
 import { HealthPickupManager } from '@/src/gameplay/interactables/HealthPickupManager';
 import {
-  CheckpointHazardPoint,
-  clampCheckpointVitals,
   MissionAttemptContext,
   MissionCheckpointSnapshot,
-  validateSafeCheckpointSpawn,
 } from '@/src/gameplay/missions/MissionCheckpoint';
 import { MissionDirector } from '@/src/gameplay/missions/MissionDirector';
 import { PlayerController } from '@/src/gameplay/player/PlayerController';
@@ -44,11 +36,6 @@ import { GameEngineSustainmentService } from '@/src/engine/sustainment/GameEngin
 import { GameContextualInteractionService } from '@/src/engine/interaction/GameContextualInteractionService';
 import { GameEngineDebriefCoordinator } from '@/src/engine/adapters/GameEngineDebriefCoordinator';
 import { GameEngineSettingsCoordinator } from '@/src/engine/adapters/GameEngineSettingsCoordinator';
-import { TACTICAL_EQUIPMENT_CATALOG } from '@/src/data/attachments';
-import {
-  MissionConsequenceModifiers,
-  resolveMissionConsequences,
-} from '@/src/campaign/CampaignEventLedger';
 import { DeploymentMode } from '@/src/schemas/campaign.schema';
 import {
   FriendlySquadManager,
@@ -64,13 +51,11 @@ import {
 } from '@/src/gameplay/squad/SquadDialogueDirector';
 import { WeaponSystem } from '@/src/gameplay/weapons/WeaponSystem';
 import { CollisionWorld, RayHit } from '@/src/physics/CollisionWorld';
-import { DIFFICULTY_COMBAT_PROFILES } from '@/src/schemas/combat.schema';
 import { Difficulty } from '@/src/schemas/common.schema';
 import { MissionConfig } from '@/src/schemas/mission.schema';
 import { WeaponId } from '@/src/schemas/weapon.schema';
 import type { MissionResultPayload } from '@/src/schemas/campaign.schema';
 import { EngineStoreBridge } from '@/src/engine/adapters/EngineStoreBridge';
-import { WorkerBridge } from '@/src/workers/WorkerBridge';
 import { DestructionSystem } from '@/src/world/DestructionSystem';
 import type { SceneLights } from '@/src/world/LightingRig';
 import type { BuiltWorldData, MapPopulator } from '@/src/world/MapBuilderAsync';
@@ -90,13 +75,14 @@ import { WorldScenePresenter } from '@/src/rendering/WorldScenePresenter';
 import { HudSnapshotPublisher } from '@/src/engine/adapters/HudSnapshotPublisher';
 import { InputManager } from '@/src/engine/input/InputManager';
 import { MissionLifecycleLoader } from '@/src/engine/lifecycle/MissionLifecycleLoader';
-import { planMissionDeployment } from '@/src/engine/lifecycle/MissionDeploymentPlanner';
 import { MissionLoadCoordinator } from '@/src/engine/lifecycle/MissionLoadCoordinator';
 import { PerformanceGovernor } from '@/src/engine/telemetry/PerformanceGovernor';
 import { EnginePerfProbe } from '@/src/engine/telemetry/EnginePerfProbe';
 import { computeTouchAimFrictionScale } from '@/src/engine/input/touchAimFriction';
 import { ImpactPresentationService } from '@/src/engine/composition/ImpactPresentationService';
 import { MissionOptionalObjectiveReporter } from '@/src/engine/missions/MissionOptionalObjectiveReporter';
+import { MissionRuntimeState } from '@/src/engine/missions/MissionRuntimeState';
+import { MissionDeploymentBuilder } from '@/src/engine/missions/MissionDeploymentBuilder';
 import { createRenderingStack } from '@/src/engine/composition/createRenderingStack';
 import { createInputAudioStack } from '@/src/engine/composition/createInputAudioStack';
 import { createSimulationStack } from '@/src/engine/composition/createSimulationStack';
@@ -145,7 +131,6 @@ export class GameEngine implements GameCommandPort {
   private activeOperationRunId = '';
   private operationRunCounter = 0;
   private _musicPort?: MusicCommandPort;
-  private activeCampaignConsequences: MissionConsequenceModifiers | null = null;
 
   get latestSquadHudSummary(): SquadHudSummary | undefined {
     return this.world.latestSquadHudSummary;
@@ -185,9 +170,7 @@ export class GameEngine implements GameCommandPort {
     reducedMotion: false,
     screenShakeReduction: false,
   };
-  private weaponKillsMap: Record<string, number> = {};
-  private activeModifiers: ReplayModifierId[] = [];
-  private activeModifierEffects: CombinedModifierEffects = computeCombinedModifierEffects([]);
+  private readonly missionState = new MissionRuntimeState();
 
   private readonly pbrLibrary: PbrMaterialLibrary;
   private readonly spatialAcoustics: SpatialAcousticEngine;
@@ -229,7 +212,6 @@ export class GameEngine implements GameCommandPort {
 
   private readonly world: SimulationWorld;
 
-  private workerBridge: WorkerBridge | null = null;
   private lights: SceneLights | null = null;
   private worldData: BuiltWorldData | null = null;
   private missionDirector: MissionDirector | null = null;
@@ -243,6 +225,7 @@ export class GameEngine implements GameCommandPort {
   private readonly downedCoordinator: PlayerDownedCoordinator;
   private readonly actionRouter: GameEngineActionRouter;
   private readonly frameOrchestrator: EngineFrameOrchestrator;
+  private readonly deployment: MissionDeploymentBuilder;
   private readonly _aimAssistForward = new THREE.Vector3();
 
 
@@ -343,7 +326,7 @@ export class GameEngine implements GameCommandPort {
       impactPresentation: this.impactPresentation,
       optionalObjectives: this.optionalObjectives,
       occlusionHit: this._audioOcclusionRayHit,
-      scheduleCollisionRegionUpdate: (box) => this.workerBridge?.scheduleCollisionRegionUpdate(
+      scheduleCollisionRegionUpdate: (box) => this.missionState.workerBridge?.scheduleCollisionRegionUpdate(
         box.minX,
         box.minZ,
         box.maxX,
@@ -360,7 +343,7 @@ export class GameEngine implements GameCommandPort {
         this.stores.session.pushKillFeed(entry);
       },
       onWeaponKill: (weaponId) => {
-        this.weaponKillsMap[weaponId] = (this.weaponKillsMap[weaponId] ?? 0) + 1;
+        this.missionState.weaponKills[weaponId] = (this.missionState.weaponKills[weaponId] ?? 0) + 1;
       },
     });
     this.audioAdapter = combatWiring.audioAdapter;
@@ -396,7 +379,7 @@ export class GameEngine implements GameCommandPort {
     );
 
     this.cargoLiftManager.onPortalStateChange((u) => {
-      this.workerBridge?.updatePortalState(
+      this.missionState.workerBridge?.updatePortalState(
         u.portalId,
         u.enabled,
         u.dynamicWaitCostSec,
@@ -434,7 +417,7 @@ export class GameEngine implements GameCommandPort {
       getHitscanTargets: () => this.combatDamage.collectFrameTargets().hitscanTargets,
       onWeaponDestructibleHit: this.combatDamage.onWeaponApplyDestructionDamage,
       releasePointerLock: () => this.releasePointerLockForDebug(),
-      getModifierEffects: () => this.activeModifierEffects,
+      getModifierEffects: () => this.missionState.modifierEffects,
       getCheckpointSnapshot: () => this.activeCheckpointSnapshot,
       onDefeated: () => this.completeMission(false),
     });
@@ -469,14 +452,14 @@ export class GameEngine implements GameCommandPort {
       getSettings: () => this.stores.settings,
       getMissionDirector: () => this.missionDirector,
       getActiveMission: () => this.activeMission,
-      getActiveModifiers: () => this.activeModifiers,
+      getActiveModifiers: () => this.missionState.modifiers,
       getDeploymentMode: () => this.activeDeploymentMode,
       getLights: () => this.lights,
       getWorldData: () => this.worldData,
       getMissionEnhancement: () => this.missionEnhancement,
       sampleInput: () => this.actionRouter.routeSampleInput(),
       getActiveScope: () => this.activeEntityScope ?? this.activeScope,
-      getWorkerBridge: () => this.workerBridge,
+      getWorkerBridge: () => this.missionState.workerBridge,
       pushKillFeed: (entry) => this.stores.session.pushKillFeed(entry),
       buildSustainmentContext: () => this.buildSustainmentContext(),
       isPlayerNearSupplySwapStation: () => this.isPlayerNearSupplySwapStation(),
@@ -551,10 +534,10 @@ export class GameEngine implements GameCommandPort {
       getWorldData: () => this.worldData,
       getDeploymentMode: () => this.activeDeploymentMode,
       getDifficulty: () => this.stores.mission.difficulty,
-      getActiveModifierEffects: () => this.activeModifierEffects,
-      getActiveModifiers: () => this.activeModifiers,
+      getActiveModifierEffects: () => this.missionState.modifierEffects,
+      getActiveModifiers: () => this.missionState.modifiers,
       getActiveOperationRunId: () => this.activeOperationRunId,
-      getWeaponKillsMap: () => this.weaponKillsMap,
+      getWeaponKillsMap: () => this.missionState.weaponKills,
       getAttemptContext: () => this.attemptContext,
       getActiveCheckpointSnapshot: () => this.activeCheckpointSnapshot,
       isDownedActive: () => this.downedCoordinator.isDowned,
@@ -585,6 +568,36 @@ export class GameEngine implements GameCommandPort {
     this.interactionService = missionRuntime.interactionService;
     this.debriefCoordinator = missionRuntime.debriefCoordinator;
     this.settingsCoordinator = missionRuntime.settingsCoordinator;
+    this.deployment = new MissionDeploymentBuilder({
+      systems: this.world,
+      state: this.missionState,
+      rng: this.rng,
+      renderer: this.renderer,
+      resources: this.resourceManager,
+      missionLoader: this.missionLoader,
+      monitor: this.monitor,
+      rulesEngine: this.rulesEngine,
+      downedCoordinator: this.downedCoordinator,
+      hudPublisher: this.hudPublisher,
+      playtestTracker: this.playtestTracker,
+      squadDialogue: this.squadDialogue,
+      soloDirector: this.soloDirector,
+      encounterDirector: this.encounterDirector,
+      resetActionRouter: () => this.actionRouter.reset(),
+      resetFrameState: () => this.frameOrchestrator.reset(),
+      emitSquadDialogue: (input) => this.emitSquadDialogue(input),
+      clearSquadHudSummary: () => {
+        this.latestSquadHudSummary = undefined;
+      },
+      clearSuppressorFlag: () => {
+        this.friendlySuppressorActiveThisTick = false;
+      },
+      getWorldData: () => this.worldData,
+      getActiveScope: () => this.activeScope,
+      getDeploymentMode: () => this.activeDeploymentMode,
+      getProgressionSave: () => this.stores.progression.save,
+      getReplayMode: () => this.stores.mission.replayMode,
+    });
 
     this.lifecycle.start();
     this.lifecycle.send({ type: 'READY' });
@@ -743,12 +756,12 @@ export class GameEngine implements GameCommandPort {
       weapons: this.weapons,
       explosives: this.explosives,
       sustainment: this.sustainment,
-      disableCheckpoints: this.activeModifierEffects.disableCheckpoints,
+      disableCheckpoints: this.missionState.modifierEffects.disableCheckpoints,
       simClock: this.simClock,
       rng: this.rng,
     });
     if (snapshot) {
-      snapshot.weaponKillsAtCheckpoint = { ...this.weaponKillsMap };
+      snapshot.weaponKillsAtCheckpoint = { ...this.missionState.weaponKills };
     }
     this.activeCheckpointSnapshot = snapshot;
     return snapshot;
@@ -833,281 +846,13 @@ export class GameEngine implements GameCommandPort {
     preferredWeapon?: WeaponId,
     restoredCheckpoint?: MissionCheckpointSnapshot
   ): void {
-    if (!this.worldData) return;
-
-    const completedSet = new Set([
-      ...(restoredCheckpoint?.completedObjectiveIds ?? []),
-      ...(restoredCheckpoint?.bypassedObjectiveIds ?? []),
-    ]);
-    const destroyedTargetSet = new Set(restoredCheckpoint?.destroyedTargetIds ?? []);
-    if (restoredCheckpoint && (completedSet.size > 0 || destroyedTargetSet.size > 0)) {
-      this.missionLoader.reconstructCompletedDestructibles(
-        mission,
-        completedSet,
-        destroyedTargetSet
-      );
-    }
-
-    this.cargoLiftManager.clear();
-    for (const liftDef of this.worldData.cargoLifts) {
-      this.cargoLiftManager.registerLift(liftDef);
-    }
-
-    const worldScope = this.activeScope ?? scope;
-    if (!this.workerBridge || !this.workerBridge.isHealthy()) {
-      this.workerBridge?.dispose();
-      this.workerBridge = new WorkerBridge(this.resourceManager, worldScope);
-      this.workerBridge.uploadNavigationSurfaces(
-        this.collisionWorld.broadphase,
-        this.worldData.elevatedSurfaces,
-        this.worldData.navPortals,
-        this.collisionWorld.getGroundHeightAt
-      );
-    } else {
-      this.workerBridge.flushCollisionRegionUpdates(this.collisionWorld.broadphase);
-    }
-    if (restoredCheckpoint) {
-      this.cargoLiftManager.normalizeForCheckpoint();
-    }
-    this.enemies.setCargoLiftManager(this.cargoLiftManager);
-    this.enemies.setWorkerBridge(this.workerBridge);
-
-    // Stage 7 TRN-39: Resolve deterministic cross-mission campaign consequences for active replayMode
-    const saveSnapshot = this.stores.progression.save;
-    const replayMode = this.stores.mission.replayMode;
-    this.activeCampaignConsequences = resolveMissionConsequences(
-      mission.id,
-      saveSnapshot.campaignLedger,
-      replayMode
-    );
-    const bonusSupplyCharges = this.activeCampaignConsequences.bonusSupplyCharges;
-
-    const isSoloMode = this.activeDeploymentMode === 'solo';
-    this.soloDirector.reset(isSoloMode, mission.id, difficulty);
-
-    this.sustainment.clear();
-    for (const sc of this.worldData.supplyCrates) {
-      this.sustainment.registerStation({
-        id: sc.id,
-        kind: sc.kind ?? 'ammo_crate',
-        position: sc.position,
-        maxCharges: (sc.maxCharges ?? 2) + bonusSupplyCharges,
-        mesh: sc.mesh,
-        statusLightMesh: sc.statusLightMesh ?? null,
-      });
-    }
-    if (isSoloMode) {
-      for (const soloStation of this.soloDirector.getSoloBonusSupplyStations(mission.id)) {
-        const groundY = this.collisionWorld.getGroundHeightAt(
-          soloStation.position.x,
-          soloStation.position.z
-        );
-        this.sustainment.registerStation({
-          id: soloStation.id,
-          kind: soloStation.kind,
-          position: new THREE.Vector3(
-            soloStation.position.x,
-            Number.isFinite(groundY) ? groundY : soloStation.position.y,
-            soloStation.position.z
-          ),
-          maxCharges: soloStation.maxCharges,
-          label: soloStation.label,
-        });
-      }
-    }
-    if (restoredCheckpoint?.sustainmentSnapshot) {
-      this.sustainment.restoreSnapshot(restoredCheckpoint.sustainmentSnapshot);
-    }
-
-    this.telemetry.reset();
-    this.telemetry.setMissionId(mission.id);
-    this.encounterDirector.reset(
-      mission.id,
-      this.activeCampaignConsequences,
-      this.activeDeploymentMode
-    );
-    if (!restoredCheckpoint) {
-      this.playtestTracker.reset();
-      this.weaponKillsMap = {};
-    } else {
-      this.weaponKillsMap = { ...(restoredCheckpoint.weaponKillsAtCheckpoint ?? {}) };
-    }
-    this.frameOrchestrator.reset();
-
-    this.activeModifiers = [...(this.stores.progression.save.activeModifiers ?? [])];
-    this.activeModifierEffects = computeCombinedModifierEffects(this.activeModifiers);
-
-    this.monitor.reset();
-    this.rulesEngine.reset();
-    this.explosives.reset();
-    this.actionRouter.reset();
-    this.coordinator.reset();
-    this.coordinator.setDifficulty(difficulty);
-    this.coordinator.setSoloConstraints(this.soloDirector.getEngagementConstraints());
-    this.enemies.setDifficulty(difficulty);
-    this.vehicles.setDifficulty(difficulty);
-    this.vehicles.setMapId(mission.mapId);
-    this.airCombat.setDifficulty(difficulty);
-    this.player.setDifficultyProfile(DIFFICULTY_COMBAT_PROFILES[difficulty]);
-    this.player.setIncomingDamageScale(this.activeModifierEffects.enemyDamageMultiplier);
-    this.weapons.setDamageModifiers(this.activeModifierEffects.headshotDamageMultiplier, 1.0);
-    this.downedCoordinator.reset();
-    this.hudPublisher.publishDownedState(null, 0, true);
-
-    const incompleteObjectives = mission.objectives.filter((o) => !completedSet.has(o.id));
-
-    const deploymentPlan = planMissionDeployment({
+    this.deployment.deployEntitiesAndPlayer(
       mission,
-      completedObjectiveIds: completedSet,
-      rollAirJitter: () => this.rng.next(),
-    });
-
-    for (const wave of deploymentPlan.groundWaves) {
-      this.enemies.spawnWave(
-        wave.archetype,
-        wave.count,
-        wave.spawnArea,
-        wave.radius,
-        this.collisionWorld,
-        scope
-      );
-    }
-
-    for (const vehicle of deploymentPlan.vehicles) {
-      this.vehicles.spawnVehicle(
-        vehicle.type,
-        vehicle.position,
-        vehicle.yaw,
-        vehicle.hostile,
-        vehicle.isConvoyTarget,
-        this.collisionWorld,
-        scope
-      );
-    }
-
-    for (const airUnit of deploymentPlan.airUnits) {
-      this.airCombat.spawnUnit(airUnit.type, airUnit.altitude, airUnit.orbitRadius, airUnit.angle, scope);
-    }
-
-    this.healthPickups.spawnMapMedStations(mission.mapId, this.collisionWorld, scope, difficulty);
-
-    const activeLoadout = saveSnapshot.activeMissionLoadout;
-    const equipSpec = TACTICAL_EQUIPMENT_CATALOG[activeLoadout.tacticalEquipment];
-    const carriedSlots: WeaponId[] = [
-      activeLoadout.primaryWeapon,
-      activeLoadout.secondaryWeapon,
-      activeLoadout.heavyWeapon,
-    ];
-    const startWeapon = preferredWeapon ?? activeLoadout.primaryWeapon;
-
-    if (restoredCheckpoint) {
-      const hazards: CheckpointHazardPoint[] = [];
-      for (const u of this.enemies.getUnits()) {
-        if (u.alive) hazards.push({ x: u.position.x, z: u.position.z });
-      }
-      for (const veh of this.vehicles.getVehicles()) {
-        if (veh.alive && veh.hostile) hazards.push({ x: veh.position.x, z: veh.position.z });
-      }
-      for (const ent of this.destruction.getAll()) {
-        if (ent.state !== 'DESTROYED' && ent.blastRadius > 0) {
-          hazards.push({ x: ent.position.x, z: ent.position.z });
-        }
-      }
-
-      const safeSpawn = validateSafeCheckpointSpawn(
-        restoredCheckpoint.playerSpawn,
-        { ...mission.playerSpawn, yaw: mission.playerYaw },
-        this.collisionWorld,
-        hazards
-      );
-      this.player.spawn(safeSpawn.x, safeSpawn.y, safeSpawn.z, safeSpawn.yaw, this.collisionWorld);
-      const vitals = clampCheckpointVitals(
-        restoredCheckpoint.healthAtCheckpoint,
-        restoredCheckpoint.armorAtCheckpoint,
-        this.player.maxHealth,
-        this.player.maxArmor
-      );
-      this.player.applyCheckpointVitals(vitals.health, vitals.armor);
-      if (typeof restoredCheckpoint.grenadesAtCheckpoint === 'number') {
-        this.player.grenades = Math.max(1, Math.min(4, restoredCheckpoint.grenadesAtCheckpoint));
-      }
-      if (typeof restoredCheckpoint.c4AtCheckpoint === 'number') {
-        this.explosives.setC4Inventory(restoredCheckpoint.c4AtCheckpoint);
-      }
-
-      this.weapons.resetLoadout(startWeapon, carriedSlots);
-      this.weapons.restoreCheckpointLoadout(
-        restoredCheckpoint,
-        mission,
-        incompleteObjectives.map((o) => ({ type: o.type, actionMeta: o.actionMeta }))
-      );
-    } else {
-      this.player.spawn(
-        mission.playerSpawn.x,
-        mission.playerSpawn.y,
-        mission.playerSpawn.z,
-        mission.playerYaw,
-        this.collisionWorld
-      );
-      this.weapons.resetLoadout(startWeapon, carriedSlots);
-      if (equipSpec.bonusGrenades > 0) {
-        this.player.resupplyGrenades(equipSpec.bonusGrenades, 6);
-      }
-      const extraC4 = equipSpec.bonusC4 + (this.activeCampaignConsequences?.bonusStartingC4 ?? 0);
-      if (extraC4 > 0) {
-        this.explosives.resupplyC4(extraC4, 5);
-      }
-    }
-
-    // Stage 7 TRN-37 & Redesign: Respect Solo vs. Fireteam deployment mode strictly
-    this.latestSquadHudSummary = undefined;
-    this.friendlySuppressorActiveThisTick = false;
-    this.squadDialogue.reset();
-
-    if (this.activeDeploymentMode === 'solo') {
-      this.friendlySquad.dispose(this.renderer.scene);
-    } else {
-      this.friendlySquad.initializeForMission({
-        scene: this.renderer.scene,
-        resourceManager: this.resourceManager,
-        scope,
-        roster: saveSnapshot.squadRoster,
-        preferredSquadIds: activeLoadout.squadIds,
-        spawnOrigin: {
-          x: this.player.position.x,
-          y: this.player.position.y,
-          z: this.player.position.z,
-        },
-        difficulty,
-        bonusMedCharges: equipSpec.bonusSquadMedCharges,
-        initialFormation: activeLoadout.initialFormation ?? 'WEDGE',
-      });
-
-      const deployedOps = this.friendlySquad.getOperators();
-      const leadOp = deployedOps[0];
-      if (leadOp) {
-        this.emitSquadDialogue({
-          event: 'mission_deploy',
-          nowSec: 0,
-          operatorId: leadOp.id,
-          callsign: leadOp.record.callsign,
-          role: leadOp.role,
-          missionId: mission.id,
-        });
-      }
-      const firstConsequence = this.activeCampaignConsequences?.activeSummaries[0];
-      if (firstConsequence && deployedOps[1]) {
-        this.emitSquadDialogue({
-          event: 'campaign_consequence_ack',
-          nowSec: 4.5,
-          operatorId: deployedOps[1].id,
-          callsign: deployedOps[1].record.callsign,
-          role: deployedOps[1].role,
-          missionId: mission.id,
-          consequenceEventId: firstConsequence.eventId,
-        });
-      }
-    }
+      difficulty,
+      scope,
+      preferredWeapon,
+      restoredCheckpoint
+    );
   }
 
   private finalizeMissionLoadStep(
@@ -1133,13 +878,13 @@ export class GameEngine implements GameCommandPort {
       this.attemptContext!,
       restoredCheckpoint,
       () => {
-        if (!this.activeModifierEffects.disableCheckpoints) {
+        if (!this.missionState.modifierEffects.disableCheckpoints) {
           this.captureCheckpointSnapshot();
           this.missionDirector?.showAlert('CHECKPOINT SAVED', 2.4);
         }
       }
     );
-    if (!restoredCheckpoint && !this.activeModifierEffects.disableCheckpoints) {
+    if (!restoredCheckpoint && !this.missionState.modifierEffects.disableCheckpoints) {
       this.captureCheckpointSnapshot();
     }
 
@@ -1331,8 +1076,8 @@ export class GameEngine implements GameCommandPort {
       );
     } else {
       // Fallback full rebuild when static world is not resident
-      this.workerBridge?.dispose();
-      this.workerBridge = null;
+      this.missionState.workerBridge?.dispose();
+      this.missionState.workerBridge = null;
       this.clearWorldState();
 
       this.attemptContext = preservedAttempt;
@@ -1427,8 +1172,8 @@ export class GameEngine implements GameCommandPort {
 
   private unloadCurrentWorld(): void {
     this.audio.stopMissionLoops();
-    this.workerBridge?.dispose();
-    this.workerBridge = null;
+    this.missionState.workerBridge?.dispose();
+    this.missionState.workerBridge = null;
     this.clearWorldState();
     this.resourceManager.recordPostUnloadAudit();
   }
