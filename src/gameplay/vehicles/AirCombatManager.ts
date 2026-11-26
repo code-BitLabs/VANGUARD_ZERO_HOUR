@@ -82,6 +82,18 @@ export class AirCombatManager implements IResettable {
     return this.units;
   }
 
+  /**
+   * First live unit of any of the given types. Linear scan: air counts are single digits and the
+   * marker tracker calls this every fixed tick, so it deliberately allocates nothing.
+   */
+  findLiveUnitByType(types: readonly AirUnitType[]): AirUnit | null {
+    for (let i = 0; i < this.units.length; i++) {
+      const unit = this.units[i];
+      if (unit.alive && types.includes(unit.type)) return unit;
+    }
+    return null;
+  }
+
   spawnUnit(
     type: AirUnitType,
     altitude: number,

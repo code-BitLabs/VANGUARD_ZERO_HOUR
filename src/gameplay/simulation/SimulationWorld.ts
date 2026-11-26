@@ -32,7 +32,7 @@ import {
   type ReinforcementWaveSpec,
 } from '@/src/gameplay/missions/EncounterDirector';
 import { SoloEncounterDirector } from '@/src/gameplay/missions/SoloEncounterDirector';
-import type { MissionConfig } from '@/src/schemas/mission.schema';
+import type { AirUnitType, MissionConfig } from '@/src/schemas/mission.schema';
 import { VFXPool } from '@/src/effects/VFXPool';
 import { PresentationCueBuffer } from './PresentationCueBuffer';
 import { SimulationClock } from './SimulationClock';
@@ -240,6 +240,25 @@ export class SimulationWorld implements IResettable {
       const v = this.vehicles.getVehicleById(id);
       return v && v.alive ? { x: v.position.x, y: v.position.y, z: v.position.z } : null;
     },
+  };
+
+  /**
+   * Re-anchors one objective's marker to its live air target. Static mission data is correct for
+   * fixed objectives; air targets move, so the marker would otherwise point at the spawn position.
+   * Stored as a field so the fixed tick allocates nothing per tick.
+   */
+  private readonly trackAirObjectiveMarker = (
+    objectiveId: string,
+    targetAirUnitTypes: readonly AirUnitType[]
+  ): void => {
+    const unit = this.airCombat.findLiveUnitByType(targetAirUnitTypes);
+    if (!unit) return;
+    this.missionDirector?.updateObjectiveMarkerPositionById(
+      objectiveId,
+      unit.position.x,
+      unit.position.y,
+      unit.position.z
+    );
   };
 
   constructor(
@@ -904,6 +923,9 @@ export class SimulationWorld implements IResettable {
       // toward victory after a trauma revive. Cues stay gated on `alive` so downed ticks do not
       // keep re-arming an alert that the director is trying to expire.
       this.missionDirector.update(safeDt, this.player.health, this.player.armor);
+      // A marker must follow its target. Static mission data is correct for fixed objectives; air
+      // targets move, and the type-keyed setter would drag same-type siblings onto one point.
+      this.missionDirector.forEachAirTrackedObjective(this.trackAirObjectiveMarker);
       if (this.player.alive) {
         if (this.missionDirector.subtitleText) {
           this.cueBuffer.pushUiSubtitle(this.missionDirector.subtitleText, 3.0);

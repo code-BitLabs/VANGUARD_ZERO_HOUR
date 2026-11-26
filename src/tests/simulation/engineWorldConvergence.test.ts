@@ -74,6 +74,7 @@ describe('SimulationWorld single-authority wiring', () => {
       getExtractionStatus: () => 'locked',
       getActiveObjectiveIndex: () => 0,
       update: () => ({ finished: false }),
+      forEachAirTrackedObjective: () => undefined,
       showAlert: () => undefined,
       showSubtitle: () => undefined,
       onEnemyKilled: () => undefined,
