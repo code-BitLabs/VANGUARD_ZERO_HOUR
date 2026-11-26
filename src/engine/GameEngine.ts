@@ -273,6 +273,9 @@ export class GameEngine implements GameCommandPort {
     this.audio = inputAudio.audio;
     this.input = inputAudio.input;
     this.pointerLockPolicy = inputAudio.pointerLockPolicy;
+    // The two stacks are built independently, so the composition root is the only place that owns
+    // both instances: attaching here gives the radio-ducking setting its single production owner.
+    this.audio.attachSpatialAcoustics(this.spatialAcoustics);
 
     this.world = createSimulationStack({
       resources: this.resourceManager,

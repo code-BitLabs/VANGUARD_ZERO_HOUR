@@ -265,6 +265,11 @@ export class SpatialAcousticEngine {
     this.applySpaceParameters();
   }
 
+  /** Read-only probe: whether radio traffic is currently ducking the spatial/impact mix. */
+  public isRadioDuckingActive(): boolean {
+    return this.radioDuckingActive;
+  }
+
   public getEffectiveDynamicRangeRatio(): number {
     if (this.dynamicRange === 'night_mode') return 0.65;
     if (this.dynamicRange === 'cinema') return 1.15;
