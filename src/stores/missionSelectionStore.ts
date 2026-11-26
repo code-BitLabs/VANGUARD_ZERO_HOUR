@@ -8,8 +8,11 @@ import {
 } from '@/src/schemas/campaign.schema';
 import { Difficulty, DifficultySchema } from '@/src/schemas/common.schema';
 import { safeGetItem, safeSetItem } from '@/src/storage/safeStorage';
+import { settingsStore } from '@/src/stores/settingsStore';
 
 const CAMPAIGN_PREF_KEY = 'vanguard_zero_hour_campaign_pref_v1';
+
+const DEFAULT_DEPLOYMENT_MODE: DeploymentMode = 'fireteam';
 
 interface PersistedCampaignPref {
   selectedMissionId: number;
@@ -28,7 +31,7 @@ const DEFAULT_PERSISTED_PREF: PersistedCampaignPref = {
   selectedMissionId: 1,
   difficulty: 'normal',
   replayMode: 'canonical',
-  deploymentMode: 'fireteam',
+  deploymentMode: DEFAULT_DEPLOYMENT_MODE,
   missionDeploymentModes: {},
   hasConfirmedDeploymentMode: false,
   hasSeenCampaignBriefing: false,
@@ -37,16 +40,32 @@ const DEFAULT_PERSISTED_PREF: PersistedCampaignPref = {
   dismissedHintIds: {},
 };
 
+/**
+ * The gameplay setting only seeds a profile that has never chosen a deployment mode; an explicit
+ * campaign choice is persisted by this store and always wins. The settings store is read at
+ * resolution time rather than captured at module init, so import order cannot freeze a stale value.
+ */
+function resolveDefaultDeploymentMode(): DeploymentMode {
+  const stored: unknown = settingsStore.getState().gameplay.defaultDeploymentMode;
+  const parsed = DeploymentModeSchema.safeParse(stored);
+  return parsed.success ? parsed.data : DEFAULT_DEPLOYMENT_MODE;
+}
+
+function createDefaultPref(): PersistedCampaignPref {
+  return {
+    ...DEFAULT_PERSISTED_PREF,
+    deploymentMode: resolveDefaultDeploymentMode(),
+    missionDeploymentModes: {},
+    seenMissionBriefings: {},
+    dismissedHintIds: {},
+  };
+}
+
 function loadPersistedPref(): PersistedCampaignPref {
   try {
     const raw = safeGetItem(CAMPAIGN_PREF_KEY);
     if (!raw) {
-      return {
-        ...DEFAULT_PERSISTED_PREF,
-        missionDeploymentModes: {},
-        seenMissionBriefings: {},
-        dismissedHintIds: {},
-      };
+      return createDefaultPref();
     }
     const parsed = JSON.parse(raw) as Partial<PersistedCampaignPref>;
     const missionId =
@@ -90,7 +109,7 @@ function loadPersistedPref(): PersistedCampaignPref {
       selectedMissionId: missionId,
       difficulty: diffRes.success ? diffRes.data : 'normal',
       replayMode: replayRes.success ? replayRes.data : 'canonical',
-      deploymentMode: modeRes.success ? modeRes.data : 'fireteam',
+      deploymentMode: modeRes.success ? modeRes.data : resolveDefaultDeploymentMode(),
       missionDeploymentModes: modeMap,
       hasConfirmedDeploymentMode: Boolean(parsed.hasConfirmedDeploymentMode),
       hasSeenCampaignBriefing: Boolean(parsed.hasSeenCampaignBriefing),
@@ -99,12 +118,7 @@ function loadPersistedPref(): PersistedCampaignPref {
       dismissedHintIds: dismissedMap,
     };
   } catch {
-    return {
-      ...DEFAULT_PERSISTED_PREF,
-      missionDeploymentModes: {},
-      seenMissionBriefings: {},
-      dismissedHintIds: {},
-    };
+    return createDefaultPref();
   }
 }
 
