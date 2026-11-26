@@ -19,7 +19,7 @@ import type { WeaponRecoilSignature } from '@/src/gameplay/combat/CombatFeedback
 import type { PlayerMovementTelemetry } from '@/src/core/contracts/telemetry';
 import { SimulationRng } from '@/src/gameplay/simulation/SimulationRng';
 import { PlayerCameraRig, RecoilStateSnapshot } from './PlayerCameraRig';
-import { PlayerMotor, PlayerLocomotionState } from './PlayerMotor';
+import { PlayerMotor } from './PlayerMotor';
 
 export interface PlayerHitboxVolumes {
   stance: 'standing' | 'crouching' | 'sliding';
@@ -39,8 +39,6 @@ export interface PlayerVisibilitySamplePoints {
   leftShoulder: THREE.Vector3;
   rightShoulder: THREE.Vector3;
 }
-
-export type { PlayerLocomotionState };
 
 export class PlayerController implements IResettable {
   public readonly motor = new PlayerMotor();
