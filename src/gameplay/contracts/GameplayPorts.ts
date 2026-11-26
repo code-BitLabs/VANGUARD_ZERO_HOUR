@@ -84,6 +84,26 @@ export const DEFAULT_MOTION_SCALE_SETTINGS: MotionScaleSettings = Object.freeze(
 });
 
 /**
+ * Hold-vs-toggle and empty-magazine policy.
+ * Decouples PlayerMotor and WeaponSystem from settingsStore.
+ */
+export interface GameplayPreferences {
+  readonly holdToAds: boolean;
+  readonly holdToSprint: boolean;
+  readonly holdToCrouch: boolean;
+  readonly autoReloadOnEmpty: boolean;
+  readonly autoSwitchOnEmpty: boolean;
+}
+
+export const DEFAULT_GAMEPLAY_PREFERENCES: GameplayPreferences = Object.freeze({
+  holdToAds: true,
+  holdToSprint: false,
+  holdToCrouch: false,
+  autoReloadOnEmpty: true,
+  autoSwitchOnEmpty: false,
+});
+
+/**
  * Tactical hint dismissal state query boundary.
  * Decouples TacticalGuidanceSystem from missionSelectionStore.
  */

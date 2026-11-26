@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { AudioManager } from '@/src/audio/AudioManager';
 import type { IResettable } from '@/src/core/contracts/IResettable';
 import type { InputQueryPort } from '@/src/gameplay/contracts/GameplayPorts';
+import type { GameplayPreferences } from '@/src/gameplay/contracts/GameplayPorts';
 import {
   VAULT_CAPSULE_HEIGHT,
   VaultProbeResult,
@@ -248,6 +249,11 @@ export class PlayerController implements IResettable {
     return this.motor.lastMoveResult;
   }
 
+  /** Applies hold/toggle preferences to the motor. The engine owns the controller, not the store. */
+  setPreferences(preferences: GameplayPreferences): void {
+    this.motor.setPreferences(preferences);
+  }
+
   getActiveCapsuleDimensions(): { radius: number; height: number } {
     return this.motor.getActiveCapsuleDimensions();
   }
@@ -462,6 +468,8 @@ export class PlayerController implements IResettable {
       this.isRegenerating = false;
       this.motor.cancelVault(null);
       this.motor.dismountLadder(false);
+      // A latched sprint/crouch captured before death must not resume on respawn.
+      this.motor.clearInputLatches();
     }
   }
 

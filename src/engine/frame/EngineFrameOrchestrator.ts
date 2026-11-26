@@ -26,6 +26,7 @@ import type { ReplayModifierId } from '@/src/data/challenges';
 import type { DeploymentMode } from '@/src/schemas/campaign.schema';
 import type { MissionConfig } from '@/src/schemas/mission.schema';
 import type { MotionScaleSettings } from '@/src/gameplay/combat/CombatFeedbackDirector';
+import type { GameplayPreferences } from '@/src/gameplay/contracts/GameplayPorts';
 import type { SquadHudSummary } from '@/src/gameplay/squad/FriendlySquadManager';
 import type { SettingsBundle } from '@/src/schemas/settings.schema';
 import type { KillFeedItem } from '@/src/schemas/events.schema';
@@ -74,6 +75,7 @@ export interface FrameOrchestratorDeps extends PresentationResources {
   buildSustainmentContext(): SustainmentContext;
   isPlayerNearSupplySwapStation(): boolean;
   getMotionScaleSettings(): MotionScaleSettings;
+  getGameplayPreferences(): GameplayPreferences;
   getLatestSquadHudSummary(): SquadHudSummary | undefined;
   getTouchAimFrictionScale(): number;
   completeMission(victory: boolean): void;
@@ -169,6 +171,10 @@ export class EngineFrameOrchestrator {
       settings.accessibility.reducedMotion
     );
     systems.weapons.setMotionSettings(deps.getMotionScaleSettings());
+    // Hold/toggle and empty-magazine policy, applied per fixed step like the motion settings.
+    const preferences = deps.getGameplayPreferences();
+    systems.weapons.setPreferences(preferences);
+    systems.player.setPreferences(preferences);
 
     deps.world.activeMissionConfig = activeMission;
     deps.world.missionDirector = missionDirector;

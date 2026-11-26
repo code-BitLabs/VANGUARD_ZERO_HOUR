@@ -15,12 +15,14 @@ function makeOrchestrator(overrides: Record<string, unknown> = {}) {
     suppressionLevel: 0,
     touchAimFrictionScale: 1,
     setMotionSettings: vi.fn(),
+    setPreferences: vi.fn(),
     syncCamera: vi.fn(),
   };
   const weapons = {
     getActiveState: () => ({ config: { shortName: 'RIFLE', adsFov: 60 } }),
     isAds: false,
     setMotionSettings: vi.fn(),
+    setPreferences: vi.fn(),
     getCarriedMissionSlots: () => [],
   };
   const missionDirector = {
@@ -132,6 +134,13 @@ function makeOrchestrator(overrides: Record<string, unknown> = {}) {
       reducedMotion: false,
       screenShakeReduction: false,
     }),
+    getGameplayPreferences: () => ({
+      holdToAds: true,
+      holdToSprint: false,
+      holdToCrouch: false,
+      autoReloadOnEmpty: true,
+      autoSwitchOnEmpty: false,
+    }),
     getLatestSquadHudSummary: () => undefined,
     getTouchAimFrictionScale: () => 1,
     completeMission: f.completeMission,
@@ -146,6 +155,8 @@ function makeOrchestrator(overrides: Record<string, unknown> = {}) {
     deps,
     cueBuffer,
     missionDirector,
+    player,
+    weapons,
   };
 }
 
@@ -161,6 +172,24 @@ describe('EngineFrameOrchestrator', () => {
     const { orchestrator, f } = makeOrchestrator({ getActiveMission: () => null });
     orchestrator.fixedStep(1 / 60);
     expect(f.stepAndPublish).not.toHaveBeenCalled();
+  });
+
+  it('pushes the gameplay preferences to weapons and player on every fixed step', () => {
+    const preferences = {
+      holdToAds: false,
+      holdToSprint: true,
+      holdToCrouch: true,
+      autoReloadOnEmpty: false,
+      autoSwitchOnEmpty: true,
+    };
+    const { orchestrator, player, weapons } = makeOrchestrator({
+      getGameplayPreferences: () => preferences,
+    });
+
+    orchestrator.fixedStep(1 / 60);
+
+    expect(weapons.setPreferences).toHaveBeenCalledWith(preferences);
+    expect(player.setPreferences).toHaveBeenCalledWith(preferences);
   });
 
   it('drains hit-feedback and kill-feed cues into their owners', () => {
