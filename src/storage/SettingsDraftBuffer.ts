@@ -13,7 +13,6 @@ import { SettingsManager } from './SettingsManager';
  */
 export class SettingsDraftBuffer {
   private timer: ReturnType<typeof setTimeout> | null = null;
-  private pendingBundle: SettingsBundle | null = null;
   private pendingPatches: Partial<Omit<SettingsBundle, 'version'>> | null = null;
   private readonly debounceDelayMs: number;
 
@@ -22,17 +21,7 @@ export class SettingsDraftBuffer {
   }
 
   public hasPendingDraft(): boolean {
-    return this.pendingBundle !== null || this.pendingPatches !== null || this.timer !== null;
-  }
-
-  public scheduleSave(bundle: SettingsBundle): void {
-    this.pendingBundle = bundle;
-    if (this.timer !== null) {
-      clearTimeout(this.timer);
-    }
-    this.timer = setTimeout(() => {
-      this.flushNow();
-    }, this.debounceDelayMs);
+    return this.pendingPatches !== null || this.timer !== null;
   }
 
   public schedulePatch(patch: Partial<Omit<SettingsBundle, 'version'>>): void {
@@ -67,19 +56,6 @@ export class SettingsDraftBuffer {
     let changed = false;
     let nextBundle: SettingsBundle = { ...latest };
 
-    if (this.pendingBundle) {
-      const bundle = this.pendingBundle;
-      this.pendingBundle = null;
-      // Preserve live audio settings if they were modified independently
-      nextBundle = {
-        ...nextBundle,
-        ...bundle,
-        audio: latest.audio,
-        version: 2,
-      };
-      changed = true;
-    }
-
     if (this.pendingPatches) {
       const patches = this.pendingPatches;
       this.pendingPatches = null;
@@ -102,7 +78,6 @@ export class SettingsDraftBuffer {
       clearTimeout(this.timer);
       this.timer = null;
     }
-    this.pendingBundle = null;
     this.pendingPatches = null;
   }
 }

@@ -213,10 +213,6 @@ export class WeaponSystem implements IResettable {
     this.viewPresenter.init(ALL_WEAPON_SLOTS);
   }
 
-  public getViewPresenter(): IWeaponViewPresenter | undefined {
-    return this.viewPresenter;
-  }
-
   public get rigs(): ReadonlyMap<WeaponId, unknown> | undefined {
     return this.viewPresenter?.rigs;
   }

@@ -42,16 +42,4 @@ export class SimulationClock implements SimulationClockPort, IResettable {
     this._sequenceCounter++;
     return `${prefix}_${this._tickIndex}_${this._sequenceCounter}`;
   }
-
-  public captureState(): { tickIndex: number; sequenceCounter: number } {
-    return {
-      tickIndex: this._tickIndex,
-      sequenceCounter: this._sequenceCounter,
-    };
-  }
-
-  public restoreState(state: { tickIndex: number; sequenceCounter: number }): void {
-    this._tickIndex = Math.max(0, Math.floor(state.tickIndex));
-    this._sequenceCounter = Math.max(0, Math.floor(state.sequenceCounter));
-  }
 }

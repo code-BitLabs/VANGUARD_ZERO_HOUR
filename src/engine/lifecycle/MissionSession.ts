@@ -29,7 +29,6 @@ import { HudSnapshotPublisher } from '@/src/engine/adapters/HudSnapshotPublisher
 import { SimulationClock } from '@/src/gameplay/simulation/SimulationClock';
 import { SimulationRng } from '@/src/gameplay/simulation/SimulationRng';
 import { SimulationWorld } from '@/src/gameplay/simulation/SimulationWorld';
-import type { WorkerBridge } from '@/src/workers/WorkerBridge';
 import type { PresentationResources } from '@/src/engine/contracts/PresentationResources';
 
 export interface CheckpointCaptureContext {
@@ -84,12 +83,6 @@ export interface InPlaceCheckpointResetContext extends Readonly<PresentationReso
  * `clearSession` look like it reset mission state when it did not.
  */
 export class MissionSession {
-  public invalidatePendingTasks(workerBridge: WorkerBridge | null): void {
-    if (workerBridge) {
-      workerBridge.invalidatePending?.();
-    }
-  }
-
   public captureSnapshot(ctx: CheckpointCaptureContext): MissionCheckpointSnapshot | null {
     if (ctx.disableCheckpoints) {
       return null;

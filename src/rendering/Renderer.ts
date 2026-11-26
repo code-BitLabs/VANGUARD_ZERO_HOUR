@@ -331,17 +331,6 @@ export class EngineRenderer {
     this.buildPostProcessing(this.computeDesiredAaConfig());
   }
 
-  public getAntiAliasingState(): ResolvedAntiAliasingConfig & {
-    maxSamples: number;
-    pendingTransition: boolean;
-  } {
-    return {
-      ...this.activeAaConfig,
-      maxSamples: this.maxMsaaSamples,
-      pendingTransition: this.pendingAaRebuild,
-    };
-  }
-
   private disposePostProcessing(): void {
     this.postProcessing.dispose();
   }
