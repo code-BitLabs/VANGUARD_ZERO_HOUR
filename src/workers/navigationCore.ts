@@ -4,6 +4,18 @@
 // Zero Three.js, DOM, or Web Worker globals so both navigation.worker.ts and Vitest unit/benchmark suites share one implementation.
 
 import { NavBinaryHeap, type NavHeapState } from './navigation/NavBinaryHeap';
+import { NavSurfaceRegistry } from './navigation/NavSurfaceRegistry';
+import { DIRS_COST, DIRS_DX, DIRS_DZ } from './navigation/NavGridGeometryConstants';
+import type {
+  ElevatedNavSurfaceInput,
+  NavigationMemoryStats,
+  NavSurfaceState,
+} from './navigation/NavSurfaceTypes';
+export type {
+  ElevatedNavSurfaceInput,
+  NavigationMemoryStats,
+  NavSurfaceState,
+} from './navigation/NavSurfaceTypes';
 import {
   canAgentUsePortal,
   getAgentProfileByCode,
@@ -36,31 +48,9 @@ export const TRAVERSAL_FLAGS = {
   PARTIAL_PATH: 1 << 4,
 } as const;
 
-export interface ElevatedNavSurfaceInput {
-  surfaceId: number;
-  name: string;
-  width: number;
-  height: number;
-  cellSize: number;
-  originX: number;
-  originZ: number;
-  elevationY: number;
-  minY: number;
-  maxY: number;
-  blocked: Uint8Array;
-}
-
 import { NavPortalInput } from '@/src/navigation/NavContracts';
 
 export type { NavPortalInput };
-
-export interface NavSurfaceState extends NavGridState {
-  surfaceId: number;
-  name: string;
-  elevationY: number;
-  minY: number;
-  maxY: number;
-}
 
 interface DirectedPortalEdge {
   edgeIdx: number;
@@ -89,39 +79,18 @@ interface DirectedPortalEdge {
   enabled: boolean;
 }
 
-export interface NavigationMemoryStats {
-  groundGridBytes: number;
-  elevatedSurfacesBytes: number;
-  elevatedSurfaceCount: number;
-  portalGraphBytes: number;
-  portalCount: number;
-  directedEdgeCount: number;
-  scratchBytes: number;
-  totalBytes: number;
-}
-
-const DIRS_DX = new Int8Array([1, -1, 0, 0, 1, -1, 1, -1]);
-const DIRS_DZ = new Int8Array([0, 0, 1, -1, 1, 1, -1, -1]);
-const DIRS_COST = new Float32Array([
-  1,
-  1,
-  1,
-  1,
-  Math.SQRT2,
-  Math.SQRT2,
-  Math.SQRT2,
-  Math.SQRT2,
-]);
-
-
 /**
  * Zero-allocation A* solver over single NavGridState + Hierarchical Hybrid Multi-Elevation
  * surface graph with precomputed intra-surface portal distance table and capability profiles.
  */
 export class NavigationSolver {
-  private grid: NavGridState | null = null;
-  private surfaces = new Map<number, NavSurfaceState>();
-  private elevatedSurfaceList: NavSurfaceState[] = [];
+  private readonly registry = new NavSurfaceRegistry();
+  private get grid(): NavGridState | null {
+    return this.registry.grid;
+  }
+  private get surfaces(): ReadonlyMap<number, NavSurfaceState> {
+    return this.registry.surfaces;
+  }
   private portalInputs: NavPortalInput[] = [];
   private directedEdges: DirectedPortalEdge[] = [];
   private edgesByPortalId = new Map<number, DirectedPortalEdge[]>();
@@ -170,7 +139,9 @@ export class NavigationSolver {
     bestClosestEdge: -1,
   };
   /** Cell updates naming a surface this solver never registered. */
-  public rejectedCellUpdates = 0;
+  public get rejectedCellUpdates(): number {
+    return this.registry.rejectedCellUpdates;
+  }
 
   public readonly outWaypoint = new Float32Array(2);
   public readonly outWaypoint3D = new Float32Array(3);
@@ -193,29 +164,13 @@ export class NavigationSolver {
     originZ: number,
     blocked: Uint8Array
   ): void {
-    const ground: NavSurfaceState = {
-      surfaceId: 0,
-      name: 'ground',
-      width,
-      height,
-      cellSize,
-      originX,
-      originZ,
-      elevationY: 0,
-      minY: -4,
-      maxY: 2.5,
-      blocked,
-    };
-    this.grid = ground;
-    this.surfaces.clear();
-    this.surfaces.set(0, ground);
-    this.elevatedSurfaceList = [];
+    const cells = this.registry.initGround(width, height, cellSize, originX, originZ, blocked);
     this.portalInputs = [];
     this.directedEdges = [];
     this.edgesByPortalId.clear();
     this.dirtySurfaces.clear();
     this.edgePairDist = new Float32Array(0);
-    this.ensureCellScratchCapacity(width * height);
+    this.ensureCellScratchCapacity(cells);
   }
 
   initMultiSurfaceNavigation(
@@ -230,47 +185,15 @@ export class NavigationSolver {
     elevatedSurfaces: ElevatedNavSurfaceInput[],
     portals: NavPortalInput[]
   ): void {
-    const ground: NavSurfaceState = {
-      surfaceId: 0,
-      name: 'ground',
-      width: groundGrid.width,
-      height: groundGrid.height,
-      cellSize: groundGrid.cellSize,
-      originX: groundGrid.originX,
-      originZ: groundGrid.originZ,
-      elevationY: 0,
-      minY: -4,
-      maxY: 2.5,
-      blocked: groundGrid.blocked,
-    };
-    this.grid = ground;
-    this.surfaces.clear();
-    this.surfaces.set(0, ground);
-    this.elevatedSurfaceList = [];
-
-    let maxCells = groundGrid.width * groundGrid.height;
-    for (let i = 0; i < elevatedSurfaces.length; i++) {
-      const s = elevatedSurfaces[i];
-      if (s.surfaceId <= 0) continue;
-      const surfaceState: NavSurfaceState = {
-        surfaceId: s.surfaceId,
-        name: s.name,
-        width: s.width,
-        height: s.height,
-        cellSize: s.cellSize,
-        originX: s.originX,
-        originZ: s.originZ,
-        elevationY: s.elevationY,
-        minY: s.minY,
-        maxY: s.maxY,
-        blocked: s.blocked,
-      };
-      this.surfaces.set(s.surfaceId, surfaceState);
-      this.elevatedSurfaceList.push(surfaceState);
-      const c = s.width * s.height;
-      if (c > maxCells) maxCells = c;
-    }
-
+    this.registry.initGround(
+      groundGrid.width,
+      groundGrid.height,
+      groundGrid.cellSize,
+      groundGrid.originX,
+      groundGrid.originZ,
+      groundGrid.blocked
+    );
+    const maxCells = this.registry.addElevatedSurfaces(elevatedSurfaces);
     this.ensureCellScratchCapacity(maxCells);
     this.rebuildPortalGraph(portals);
   }
@@ -429,19 +352,18 @@ export class NavigationSolver {
   }
 
   getGrid(): NavGridState | null {
-    return this.grid;
+    return this.registry.getGrid();
   }
 
   getSurface(surfaceId: number): NavSurfaceState | null {
-    return this.surfaces.get(surfaceId) ?? null;
+    return this.registry.getSurface(surfaceId);
   }
 
   getSurfaceCount(): number {
-    return this.surfaces.size;
+    return this.registry.getSurfaceCount();
   }
 
   getPortalPairDistanceForTest(fromEdgeIdx: number, toEdgeIdx: number): number {
-    this.flushDirtySurfaceDistances();
     const E = this.directedEdges.length;
     if (fromEdgeIdx < 0 || fromEdgeIdx >= E || toEdgeIdx < 0 || toEdgeIdx >= E) {
       return Infinity;
@@ -450,16 +372,7 @@ export class NavigationSolver {
   }
 
   applyCellUpdates(updates: Uint16Array, surfaceId = 0): number {
-    const surf = this.surfaces.get(surfaceId);
-    if (!surf) {
-      this.rejectedCellUpdates++;
-      return 0;
-    }
-    const applied = applyCellUpdates(updates, surf);
-    if (applied > 0 && this.directedEdges.length > 0) {
-      this.dirtySurfaces.add(surfaceId);
-    }
-    return applied;
+    return this.registry.applyCellUpdates(updates, surfaceId);
   }
 
   updatePortalState(
@@ -467,33 +380,53 @@ export class NavigationSolver {
     enabled?: boolean,
     dynamicWaitCost?: number,
     activeOccupants?: number
-  ): void {
+  ): boolean {
     const edges = this.edgesByPortalId.get(portalId);
-    if (!edges) return;
-    for (let i = 0; i < edges.length; i++) {
-      const e = edges[i];
-      if (enabled !== undefined) e.enabled = enabled;
-      if (dynamicWaitCost !== undefined) e.dynamicWaitCost = Math.max(0, dynamicWaitCost);
-      if (activeOccupants !== undefined) e.activeOccupants = Math.max(0, activeOccupants);
+    if (!edges || edges.length === 0) return false;
+    if (enabled !== undefined && typeof enabled !== 'boolean') return false;
+    if (dynamicWaitCost !== undefined && (!Number.isFinite(dynamicWaitCost) || dynamicWaitCost < 0)) {
+      return false;
     }
+    if (activeOccupants !== undefined && (!Number.isInteger(activeOccupants) || activeOccupants < 0)) {
+      return false;
+    }
+    for (let i = 0; i < edges.length; i++) {
+      const edge = edges[i];
+      if (enabled !== undefined) edge.enabled = enabled;
+      if (dynamicWaitCost !== undefined) edge.dynamicWaitCost = dynamicWaitCost;
+      if (activeOccupants !== undefined) edge.activeOccupants = activeOccupants;
+    }
+    if (enabled !== undefined) {
+      for (let i = 0; i < this.portalInputs.length; i++) {
+        if (this.portalInputs[i].portalId === portalId) {
+          this.portalInputs[i].enabled = enabled;
+        }
+      }
+    }
+    return true;
   }
 
   getNavigationMemoryStats(): NavigationMemoryStats {
-    const groundGridBytes = this.grid ? this.grid.blocked.byteLength : 0;
+    const groundGridBytes = this.registry.grid ? this.registry.grid.blocked.byteLength : 0;
     let elevatedSurfacesBytes = 0;
-    for (let i = 0; i < this.elevatedSurfaceList.length; i++) {
-      elevatedSurfacesBytes += this.elevatedSurfaceList[i].blocked.byteLength + 64;
+    const elevated = this.registry.elevatedSurfaceList;
+    for (let i = 0; i < elevated.length; i++) {
+      elevatedSurfacesBytes += elevated[i].blocked.byteLength + 64;
     }
-    const E = this.directedEdges.length;
     const portalGraphBytes =
       this.edgePairDist.byteLength +
-      this.edgeCompatible.byteLength +
       this.edgeStartDist.byteLength +
       this.edgeGoalDist.byteLength +
+      this.edgeCompatible.byteLength +
       this.edgeBestCost.byteLength +
       this.edgePrev.byteLength +
       this.edgeClosed.byteLength +
-      E * 128;
+      this.edgeStartCandIdx.byteLength +
+      this.edgeStartCandDistSq.byteLength +
+      this.edgeGoalCandIdx.byteLength +
+      this.edgeGoalCandDistSq.byteLength +
+      this.edgeStartEvaluated.byteLength +
+      this.edgeGoalEvaluated.byteLength;
     const scratchBytes =
       this.gScore.byteLength +
       this.fScore.byteLength +
@@ -503,70 +436,26 @@ export class NavigationSolver {
       this.heapState.nodes.byteLength +
       this.heapState.pos.byteLength +
       this.heapState.gen.byteLength +
-      this.pathChainScratch.byteLength;
+      this.pathChainScratch.byteLength +
+      this.outWaypoint.byteLength +
+      this.outWaypoint3D.byteLength +
+      this.outMeta3D.byteLength;
     return {
       groundGridBytes,
       elevatedSurfacesBytes,
-      elevatedSurfaceCount: this.elevatedSurfaceList.length,
+      elevatedSurfaceCount: elevated.length,
       portalGraphBytes,
       portalCount: this.portalInputs.length,
-      directedEdgeCount: E,
+      directedEdgeCount: this.directedEdges.length,
       scratchBytes,
       totalBytes: groundGridBytes + elevatedSurfacesBytes + portalGraphBytes + scratchBytes,
     };
   }
 
-  /**
-   * Resolves which surface contains `(wx, wy, wz)`, matching elevated surfaces by exact
-   * horizontal footprint and vertical elevation proximity before falling back to ground (`0`).
-   */
   resolveSurfaceId(wx: number, wy: number, wz: number): number {
-    if (!Number.isFinite(wx) || !Number.isFinite(wy) || !Number.isFinite(wz)) return 0;
-    let bestId = 0;
-    let bestDiff = Math.abs(wy);
-
-    for (let i = 0; i < this.elevatedSurfaceList.length; i++) {
-      const s = this.elevatedSurfaceList[i];
-      if (wy < s.minY - 0.65 || wy > s.maxY + 2.4) continue;
-      if (
-        wx < s.originX ||
-        wx >= s.originX + s.width * s.cellSize ||
-        wz < s.originZ ||
-        wz >= s.originZ + s.height * s.cellSize
-      ) {
-        continue;
-      }
-      const idx = worldToCellIndex(wx, wz, s);
-      if (idx === -1) continue;
-      // Only lock onto elevated surface if cell or immediate neighbor is walkable on this elevated deck
-      if (s.blocked[idx] === 1 && !this.hasUnblockedNeighborCell(idx, s)) {
-        continue;
-      }
-      const diff = Math.abs(wy - s.elevationY);
-      if (diff < bestDiff) {
-        bestDiff = diff;
-        bestId = s.surfaceId;
-      }
-    }
-
-    return bestId;
+    return this.registry.resolveSurfaceId(wx, wy, wz);
   }
 
-  private hasUnblockedNeighborCell(cellIdx: number, g: NavGridState): boolean {
-    const cx = cellIdx % g.width;
-    const cz = (cellIdx / g.width) | 0;
-    for (let d = 0; d < 8; d++) {
-      const nx = cx + DIRS_DX[d];
-      const nz = cz + DIRS_DZ[d];
-      if (nx < 0 || nx >= g.width || nz < 0 || nz >= g.height) continue;
-      if (g.blocked[nz * g.width + nx] === 0) return true;
-    }
-    return false;
-  }
-
-  /**
-   * Finds the closest unblocked cell index when a start/portal endpoint happens to sit on a border wall cell.
-   */
   private findNearestWalkableCell(cellIdx: number, g: NavGridState): number {
     if (cellIdx !== -1 && g.blocked[cellIdx] === 0) return cellIdx;
     if (cellIdx === -1) return -1;
