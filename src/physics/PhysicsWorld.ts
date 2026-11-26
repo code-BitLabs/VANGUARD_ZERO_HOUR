@@ -79,6 +79,12 @@ export class PhysicsWorld implements IColliderRegistry {
   private slopeStampCounter = 0;
   private readonly _slopeQueryScratch: OrientedSlopeRegion[] = [];
   private readonly _raySlopeScratch: OrientedSlopeRegion[] = [];
+  /**
+   * Dedicated slope set for the vault probe. `getGroundHeightAt` refills `_slopeQueryScratch`
+   * while resolving the landing point, so the vault solver needs its own array or the swept
+   * casts would test the landing point's slopes instead of the vault arc's.
+   */
+  private readonly _vaultSlopeScratch: OrientedSlopeRegion[] = [];
   private ladders: LadderVolume[] = [];
   private traversalIntegrityFlags: TraversalIntegrityFlag[] = [];
   private terrainHeightFn: (x: number, z: number) => number = () => 0;
@@ -513,7 +519,7 @@ export class PhysicsWorld implements IColliderRegistry {
       pos.z - maxReach - 1.5,
       pos.x + maxReach + 1.5,
       pos.z + maxReach + 1.5,
-      this._slopeQueryScratch
+      this._vaultSlopeScratch
     );
     return this.collisionSystem.probeVaultObstacle(
       this._spatialHash,
