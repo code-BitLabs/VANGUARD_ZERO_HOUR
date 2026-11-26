@@ -35,6 +35,7 @@ import { hardwareReadinessHarness } from '@/src/gameplay/diagnostics/HardwareRea
 import { SQUAD_ARCHETYPE_FLYWEIGHTS } from '@/src/data/squadRoster';
 import type { SimulationSystems } from '@/src/engine/composition/SimulationSystems';
 import type { PresentationResources } from '@/src/engine/contracts/PresentationResources';
+import { applyCameraPose } from './applyCameraPose';
 
 export interface FrameOrchestratorDeps extends PresentationResources {
   systems: SimulationSystems;
@@ -262,17 +263,12 @@ export class EngineFrameOrchestrator {
     const startedAt = performance.now();
     const inVehicle = systems.vehicles.getPlayerVehicle() !== null;
     const activeMission = deps.getActiveMission();
-    if (!inVehicle && activeMission && systems.player.alive) {
-      const settings = deps.getSettings();
-      const weaponCfg = systems.weapons.getActiveState().config;
-      systems.player.syncCamera(
-        deps.renderer.camera,
-        settings.graphics.fov,
-        weaponCfg.adsFov,
-        systems.weapons.isAds,
-        dt,
-        alpha
-      );
+    if (activeMission) {
+      // One authority: the fixed tick produced this pose, including when mounted. Rendering only
+      // smooths between the last two ticks. Calling player.syncCamera here was wrong twice over:
+      // it decayed eyeStepOffset a second time per frame, and it did not run at all in a vehicle,
+      // which froze the rendered view while driving.
+      applyCameraPose(deps.renderer.camera, systems.prevCameraPose, systems.cameraPose, alpha);
     }
     const lights = deps.getLights();
     if (activeMission && lights) {

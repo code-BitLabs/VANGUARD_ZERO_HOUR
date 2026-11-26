@@ -693,16 +693,9 @@ export class GameEngine implements GameCommandPort {
     restoredCheckpoint?: MissionCheckpointSnapshot,
     skipShaderPrewarm = false
   ): void {
-    const gSettings = this.stores.settings.graphics;
     this.player.snapInterpolation();
-    // Immediately align camera with spawned player eye position before Frame 0 render/projection
-    this.player.syncCamera(
-      this.renderer.camera,
-      gSettings.fov,
-      this.weapons.getActiveState().config.adsFov,
-      false,
-      0
-    );
+    // No camera sync here: the first fixed tick writes the authoritative pose and the first render
+    // consumes it. Calling the player rig on load decayed eyeStepOffset an extra time per mission.
 
     this.missionDirector = new MissionDirector(
       mission,
