@@ -18,7 +18,7 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: "1.4.5"   # keep in sync with the local toolchain
 
       - name: Install
         run: bun install --frozen-lockfile
