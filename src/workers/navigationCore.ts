@@ -155,6 +155,14 @@ export class NavigationSolver {
   private edgeStartEvaluated = new Uint8Array(0);
   private edgeGoalEvaluated = new Uint8Array(0);
   private readonly dirtySurfaces = new Set<number>();
+  private readonly _portalSearchResult = {
+    bestFinalCost: Infinity,
+    bestFinalEdge: -1,
+    bestClosestHeuristic: Infinity,
+    bestClosestEdge: -1,
+  };
+  /** Cell updates naming a surface this solver never registered. */
+  public rejectedCellUpdates = 0;
 
   public readonly outWaypoint = new Float32Array(2);
   public readonly outWaypoint3D = new Float32Array(3);
@@ -430,8 +438,11 @@ export class NavigationSolver {
   }
 
   applyCellUpdates(updates: Uint16Array, surfaceId = 0): number {
-    const surf = this.surfaces.get(surfaceId) ?? this.grid;
-    if (!surf) return 0;
+    const surf = this.surfaces.get(surfaceId);
+    if (!surf) {
+      this.rejectedCellUpdates++;
+      return 0;
+    }
     const applied = applyCellUpdates(updates, surf);
     if (applied > 0 && this.directedEdges.length > 0) {
       this.dirtySurfaces.add(surfaceId);
@@ -500,7 +511,7 @@ export class NavigationSolver {
   resolveSurfaceId(wx: number, wy: number, wz: number): number {
     if (!Number.isFinite(wx) || !Number.isFinite(wy) || !Number.isFinite(wz)) return 0;
     let bestId = 0;
-    let bestDiff = Infinity;
+    let bestDiff = Math.abs(wy);
 
     for (let i = 0; i < this.elevatedSurfaceList.length; i++) {
       const s = this.elevatedSurfaceList[i];
@@ -781,6 +792,10 @@ export class NavigationSolver {
     }
 
     // 2. Hierarchical Portal Graph Search (handles cross-elevation AND disconnected same-surface detours)
+    const savedGoalReached = this.lastGoalReached;
+    const savedIterations = this.lastIterations;
+    const savedPathDistance = this.lastPathDistanceMeters;
+    const savedChainLength = this.lastChainLength;
     this.lastPortalAStarCalls = 0;
     const E = this.directedEdges.length;
     if (E > 0) {
@@ -814,197 +829,45 @@ export class NavigationSolver {
       }
 
       const K_NEAREST_PORTALS = 4;
-      const selectKNearest = (
-        indices: Int32Array,
-        distSq: Float32Array,
-        count: number,
-        k: number
-      ): number => {
-        const limit = Math.min(count, k);
-        for (let a = 0; a < limit; a++) {
-          let best = a;
-          let bestD = distSq[a];
-          for (let b = a + 1; b < count; b++) {
-            if (distSq[b] < bestD) {
-              bestD = distSq[b];
-              best = b;
-            }
-          }
-          if (best !== a) {
-            const tmpIdx = indices[a];
-            indices[a] = indices[best];
-            indices[best] = tmpIdx;
-            const tmpD = distSq[a];
-            distSq[a] = distSq[best];
-            distSq[best] = tmpD;
-          }
-        }
-        return limit;
-      };
-
       const localBudget = Math.min(maxIter, 1600);
-      const evalStartRange = (fromIdx: number, toIdx: number): void => {
-        for (let c = fromIdx; c < toIdx; c++) {
-          const i = this.edgeStartCandIdx[c];
-          if (this.edgeStartEvaluated[i] === 1) continue;
-          this.edgeStartEvaluated[i] = 1;
-          const edge = this.directedEdges[i];
-          this.lastPortalAStarCalls++;
-          const ok = this.runLocalAStar(
-            startSurf,
-            sx,
-            sz,
-            edge.entryX,
-            edge.entryZ,
-            localBudget,
-            true
-          );
-          if (ok && this.lastGoalReached) {
-            this.edgeStartDist[i] = this.lastPathDistanceMeters;
-          }
-        }
-      };
-
-      const evalGoalRange = (fromIdx: number, toIdx: number): void => {
-        for (let c = fromIdx; c < toIdx; c++) {
-          const i = this.edgeGoalCandIdx[c];
-          if (this.edgeGoalEvaluated[i] === 1) continue;
-          this.edgeGoalEvaluated[i] = 1;
-          const edge = this.directedEdges[i];
-          this.lastPortalAStarCalls++;
-          const ok = this.runLocalAStar(
-            goalSurf,
-            edge.exitX,
-            edge.exitZ,
-            tx,
-            tz,
-            localBudget,
-            true
-          );
-          if (ok && this.lastGoalReached) {
-            this.edgeGoalDist[i] = this.lastPathDistanceMeters;
-          }
-        }
-      };
-
-      const startInitialK = selectKNearest(
+      const startInitialK = this.selectKNearestPortals(
         this.edgeStartCandIdx,
         this.edgeStartCandDistSq,
         startCandCount,
         K_NEAREST_PORTALS
       );
-      const goalInitialK = selectKNearest(
+      const goalInitialK = this.selectKNearestPortals(
         this.edgeGoalCandIdx,
         this.edgeGoalCandDistSq,
         goalCandCount,
         K_NEAREST_PORTALS
       );
 
-      evalStartRange(0, startInitialK);
-      evalGoalRange(0, goalInitialK);
+      this.evaluateStartPortalRange(startSurf, sx, sz, 0, startInitialK, localBudget);
+      this.evaluateGoalPortalRange(goalSurf, tx, tz, 0, goalInitialK, localBudget);
 
-      let bestFinalCost = Infinity;
-      let bestFinalEdge = -1;
-      let bestClosestHeuristic = Infinity;
-      let bestClosestEdge = -1;
-
-      const relaxPortalGraph = (): void => {
-        bestFinalCost = Infinity;
-        bestFinalEdge = -1;
-        bestClosestHeuristic = Infinity;
-        bestClosestEdge = -1;
-
-        for (let i = 0; i < E; i++) {
-          this.edgeBestCost[i] = Infinity;
-          this.edgePrev[i] = -1;
-          this.edgeClosed[i] = 0;
-          if (this.edgeCompatible[i] === 0 || this.edgeStartDist[i] === Infinity) continue;
-          const edge = this.directedEdges[i];
-          const occPenalty =
-            edge.maxConcurrentOccupants > 0 && edge.activeOccupants >= edge.maxConcurrentOccupants
-              ? 14
-              : 0;
-          this.edgeBestCost[i] =
-            this.edgeStartDist[i] + edge.baseCost + edge.dynamicWaitCost + occPenalty;
-        }
-
-        // Exact A*/Dijkstra over E directed portal edges
-        for (let step = 0; step < E; step++) {
-          let pick = -1;
-          let pickF = Infinity;
-          for (let i = 0; i < E; i++) {
-            if (this.edgeClosed[i] === 1 || this.edgeBestCost[i] === Infinity) continue;
-            const edge = this.directedEdges[i];
-            const h = Math.hypot(tx - edge.exitX, ty - edge.exitY, tz - edge.exitZ);
-            const f = this.edgeBestCost[i] + h;
-            if (f < pickF) {
-              pickF = f;
-              pick = i;
-            }
-          }
-          if (pick === -1) break;
-          if (pickF >= bestFinalCost) break;
-
-          this.edgeClosed[pick] = 1;
-          const pickedEdge = this.directedEdges[pick];
-          const exitH = Math.hypot(
-            tx - pickedEdge.exitX,
-            ty - pickedEdge.exitY,
-            tz - pickedEdge.exitZ
-          );
-          if (exitH < bestClosestHeuristic) {
-            bestClosestHeuristic = exitH;
-            bestClosestEdge = pick;
-          }
-
-          if (this.edgeGoalDist[pick] < Infinity) {
-            const candidateTotal = this.edgeBestCost[pick] + this.edgeGoalDist[pick];
-            if (candidateTotal < bestFinalCost) {
-              bestFinalCost = candidateTotal;
-              bestFinalEdge = pick;
-            }
-          }
-
-          for (let nxt = 0; nxt < E; nxt++) {
-            if (this.edgeCompatible[nxt] === 0 || this.edgeClosed[nxt] === 1) continue;
-            const pairDist = this.edgePairDist[pick * E + nxt];
-            if (!Number.isFinite(pairDist)) continue;
-            const nxtEdge = this.directedEdges[nxt];
-            const occPenalty =
-              nxtEdge.maxConcurrentOccupants > 0 &&
-              nxtEdge.activeOccupants >= nxtEdge.maxConcurrentOccupants
-                ? 14
-                : 0;
-            const cand =
-              this.edgeBestCost[pick] +
-              pairDist +
-              nxtEdge.baseCost +
-              nxtEdge.dynamicWaitCost +
-              occPenalty;
-            if (cand < this.edgeBestCost[nxt]) {
-              this.edgeBestCost[nxt] = cand;
-              this.edgePrev[nxt] = pick;
-            }
-          }
-        }
-      };
-
-      relaxPortalGraph();
+      this.relaxPortalGraph(E, tx, ty, tz);
+      let portalResult = this._portalSearchResult;
 
       // Automatic fallback expansion when K-nearest portals are blocked or yield a severe detour (>2.5x direct 3D distance)
       const direct3D = Math.hypot(tx - sx, ty - sy, tz - sz);
       const hasRemainingPortals = startCandCount > startInitialK || goalCandCount > goalInitialK;
       if (
         hasRemainingPortals &&
-        (bestFinalEdge === -1 || bestFinalCost > Math.max(12, direct3D * 2.5))
+        (portalResult.bestFinalEdge === -1 ||
+          portalResult.bestFinalCost > Math.max(12, direct3D * 2.5))
       ) {
-        evalStartRange(startInitialK, startCandCount);
-        evalGoalRange(goalInitialK, goalCandCount);
-        relaxPortalGraph();
+        this.evaluateStartPortalRange(startSurf, sx, sz, startInitialK, startCandCount, localBudget);
+        this.evaluateGoalPortalRange(goalSurf, tx, tz, goalInitialK, goalCandCount, localBudget);
+        this.relaxPortalGraph(E, tx, ty, tz);
+        portalResult = this._portalSearchResult;
       }
 
-      const chosenTerminalEdge = bestFinalEdge !== -1 ? bestFinalEdge : bestClosestEdge;
-      const isComplete = bestFinalEdge !== -1;
+      const chosenTerminalEdge =
+        portalResult.bestFinalEdge !== -1
+          ? portalResult.bestFinalEdge
+          : portalResult.bestClosestEdge;
+      const isComplete = portalResult.bestFinalEdge !== -1;
 
       if (chosenTerminalEdge !== -1) {
         let firstEdgeIdx = chosenTerminalEdge;
@@ -1016,8 +879,21 @@ export class NavigationSolver {
         const distToEntryY = Math.abs(firstEdge.entryY - sy);
         const partialMask = isComplete ? 0 : TRAVERSAL_FLAGS.PARTIAL_PATH;
 
+        const entryCellIdx = worldToCellIndex(firstEdge.entryX, firstEdge.entryZ, startSurf);
+        const startCellIdx = worldToCellIndex(sx, sz, startSurf);
+        const portalLosClear =
+          entryCellIdx === -1 ||
+          startCellIdx === -1 ||
+          hasGridLineOfSight(
+            startCellIdx % startSurf.width,
+            (startCellIdx / startSurf.width) | 0,
+            entryCellIdx % startSurf.width,
+            (entryCellIdx / startSurf.width) | 0,
+            startSurf
+          );
+
         // If at portal entry (within 1.5m), emit portal traversal or lift boarding instruction
-        if (distToEntryXZ <= 1.55 && distToEntryY <= 1.3) {
+        if (portalLosClear && distToEntryXZ <= 1.55 && distToEntryY <= 1.3) {
           outCoords[0] = firstEdge.exitX;
           outCoords[1] = firstEdge.exitY;
           outCoords[2] = firstEdge.exitZ;
@@ -1046,6 +922,10 @@ export class NavigationSolver {
 
     // 3. Partial fallback on start surface
     if (savedSameSurfacePartial) {
+      this.lastGoalReached = savedGoalReached;
+      this.lastIterations = savedIterations;
+      this.lastPathDistanceMeters = savedPathDistance;
+      this.lastChainLength = savedChainLength;
       outCoords[0] = savedSameSurfaceWx;
       outCoords[1] = startSurfY;
       outCoords[2] = savedSameSurfaceWz;
@@ -1067,6 +947,152 @@ export class NavigationSolver {
     return this.lastGoalReached;
   }
 
+  private selectKNearestPortals(
+    indices: Int32Array,
+    distSq: Float32Array,
+    count: number,
+    k: number
+  ): number {
+    const limit = Math.min(count, k);
+    for (let a = 0; a < limit; a++) {
+      let best = a;
+      let bestD = distSq[a];
+      for (let b = a + 1; b < count; b++) {
+        if (distSq[b] < bestD) {
+          bestD = distSq[b];
+          best = b;
+        }
+      }
+      if (best !== a) {
+        const tmpIdx = indices[a];
+        indices[a] = indices[best];
+        indices[best] = tmpIdx;
+        const tmpD = distSq[a];
+        distSq[a] = distSq[best];
+        distSq[best] = tmpD;
+      }
+    }
+    return limit;
+  }
+
+  private evaluateStartPortalRange(
+    startSurf: NavGridState,
+    sx: number,
+    sz: number,
+    fromIdx: number,
+    toIdx: number,
+    budget: number
+  ): void {
+    for (let c = fromIdx; c < toIdx; c++) {
+      const i = this.edgeStartCandIdx[c];
+      if (this.edgeStartEvaluated[i] === 1) continue;
+      this.edgeStartEvaluated[i] = 1;
+      const edge = this.directedEdges[i];
+      this.lastPortalAStarCalls++;
+      const ok = this.runLocalAStar(startSurf, sx, sz, edge.entryX, edge.entryZ, budget, true);
+      if (ok && this.lastGoalReached) {
+        this.edgeStartDist[i] = this.lastPathDistanceMeters;
+      }
+    }
+  }
+
+  private evaluateGoalPortalRange(
+    goalSurf: NavGridState,
+    tx: number,
+    tz: number,
+    fromIdx: number,
+    toIdx: number,
+    budget: number
+  ): void {
+    for (let c = fromIdx; c < toIdx; c++) {
+      const i = this.edgeGoalCandIdx[c];
+      if (this.edgeGoalEvaluated[i] === 1) continue;
+      this.edgeGoalEvaluated[i] = 1;
+      const edge = this.directedEdges[i];
+      this.lastPortalAStarCalls++;
+      const ok = this.runLocalAStar(goalSurf, edge.exitX, edge.exitZ, tx, tz, budget, true);
+      if (ok && this.lastGoalReached) {
+        this.edgeGoalDist[i] = this.lastPathDistanceMeters;
+      }
+    }
+  }
+
+  private relaxPortalGraph(E: number, tx: number, ty: number, tz: number): void {
+    const result = this._portalSearchResult;
+    result.bestFinalCost = Infinity;
+    result.bestFinalEdge = -1;
+    result.bestClosestHeuristic = Infinity;
+    result.bestClosestEdge = -1;
+
+    for (let i = 0; i < E; i++) {
+      this.edgeBestCost[i] = Infinity;
+      this.edgePrev[i] = -1;
+      this.edgeClosed[i] = 0;
+      if (this.edgeCompatible[i] === 0 || this.edgeStartDist[i] === Infinity) continue;
+      const edge = this.directedEdges[i];
+      const occPenalty =
+        edge.maxConcurrentOccupants > 0 && edge.activeOccupants >= edge.maxConcurrentOccupants
+          ? 14
+          : 0;
+      this.edgeBestCost[i] = this.edgeStartDist[i] + edge.baseCost + edge.dynamicWaitCost + occPenalty;
+    }
+
+    for (let step = 0; step < E; step++) {
+      let pick = -1;
+      let pickF = Infinity;
+      for (let i = 0; i < E; i++) {
+        if (this.edgeClosed[i] === 1 || this.edgeBestCost[i] === Infinity) continue;
+        const edge = this.directedEdges[i];
+        const h = Math.hypot(tx - edge.exitX, tz - edge.exitZ);
+        const f = this.edgeBestCost[i] + h;
+        if (f < pickF) {
+          pickF = f;
+          pick = i;
+        }
+      }
+      if (pick === -1) break;
+      if (pickF >= result.bestFinalCost) break;
+
+      this.edgeClosed[pick] = 1;
+      const pickedEdge = this.directedEdges[pick];
+      const exitH = Math.hypot(tx - pickedEdge.exitX, ty - pickedEdge.exitY, tz - pickedEdge.exitZ);
+      if (exitH < result.bestClosestHeuristic) {
+        result.bestClosestHeuristic = exitH;
+        result.bestClosestEdge = pick;
+      }
+
+      if (this.edgeGoalDist[pick] < Infinity) {
+        const candidateTotal = this.edgeBestCost[pick] + this.edgeGoalDist[pick];
+        if (candidateTotal < result.bestFinalCost) {
+          result.bestFinalCost = candidateTotal;
+          result.bestFinalEdge = pick;
+        }
+      }
+
+      for (let nxt = 0; nxt < E; nxt++) {
+        if (this.edgeCompatible[nxt] === 0 || this.edgeClosed[nxt] === 1) continue;
+        const pairDist = this.edgePairDist[pick * E + nxt];
+        if (!Number.isFinite(pairDist)) continue;
+        const nxtEdge = this.directedEdges[nxt];
+        const occPenalty =
+          nxtEdge.maxConcurrentOccupants > 0 &&
+          nxtEdge.activeOccupants >= nxtEdge.maxConcurrentOccupants
+            ? 14
+            : 0;
+        const cand =
+          this.edgeBestCost[pick] +
+          pairDist +
+          nxtEdge.baseCost +
+          nxtEdge.dynamicWaitCost +
+          occPenalty;
+        if (cand < this.edgeBestCost[nxt]) {
+          this.edgeBestCost[nxt] = cand;
+          this.edgePrev[nxt] = pick;
+        }
+      }
+    }
+  }
+
   private runLocalAStar(
     g: NavGridState,
     sx: number,
@@ -1078,6 +1104,7 @@ export class NavigationSolver {
   ): boolean {
     let startIdx = worldToCellIndex(sx, sz, g);
     let goalIdx = worldToCellIndex(tx, tz, g);
+    const requestedGoalIdx = goalIdx;
     if (startIdx === -1 || goalIdx === -1) {
       this.oobQueryCount++;
       this.outWaypoint[0] = tx;
@@ -1101,9 +1128,15 @@ export class NavigationSolver {
       }
     }
 
-    if (startIdx === goalIdx) {
+    const goalWasSnapped = goalIdx !== requestedGoalIdx;
+    if (goalWasSnapped) {
+      cellIndexToWorld(goalIdx, g, this.outWaypoint);
+    } else {
       this.outWaypoint[0] = tx;
       this.outWaypoint[1] = tz;
+    }
+
+    if (startIdx === goalIdx) {
       this.lastIterations = 0;
       this.lastExhaustedBudget = false;
       this.lastGoalReached = g.blocked[goalIdx] === 0;
@@ -1240,7 +1273,7 @@ export class NavigationSolver {
       }
     }
 
-    if (goalReached && chosenIdx === goalIdx) {
+    if (goalReached && chosenIdx === goalIdx && !goalWasSnapped) {
       this.outWaypoint[0] = tx;
       this.outWaypoint[1] = tz;
     } else {

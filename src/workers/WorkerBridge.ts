@@ -175,6 +175,26 @@ export class WorkerBridge {
   private static readonly RECOVERY_MAX_DELAY_MS = 30_000;
   private static readonly RECOVERY_MAX_DOUBLINGS = 8;
   private static readonly MAX_PENDING_JOBS = 64;
+  private retainedGrid: {
+    width: number;
+    height: number;
+    cellSize: number;
+    originX: number;
+    originZ: number;
+    blocked: Uint8Array;
+  } | null = null;
+  private retainedNav: {
+    ground: {
+      width: number;
+      height: number;
+      cellSize: number;
+      originX: number;
+      originZ: number;
+      blocked: Uint8Array;
+    };
+    elevated: ElevatedNavSurfaceInput[];
+    portals: NavPortalInput[];
+  } | null = null;
   private pendingRegionDirty = false;
   private pendingMinX = Infinity;
   private pendingMinZ = Infinity;
@@ -276,6 +296,7 @@ export class WorkerBridge {
         this.workerRecoveryAttempts = 0;
         this.consecutiveTimeouts = 0;
         this.bridgeDiagnostics.recoveries++;
+        this.replayRetainedTopology();
         return;
       }
       this.scheduleRecoveryAttempt();
@@ -288,6 +309,72 @@ export class WorkerBridge {
     this.recoveryTimerId = null;
   }
 
+  /**
+   * Re-sends the retained grid/surface/portal topology to a freshly started worker so a
+   * recovered process never answers path queries from an empty solver.
+   */
+  private replayRetainedTopology(): void {
+    if (!this.worker || !this.healthy) return;
+
+    const grid = this.retainedGrid;
+    if (grid) {
+      const blockedCopy = grid.blocked.slice();
+      const header = WorkerJobRequestSchema.parse({
+        jobId: this.nextJobId++,
+        jobVersion: this.currentVersion,
+        type: 'init_grid',
+        gridWidth: grid.width,
+        gridHeight: grid.height,
+        cellSize: grid.cellSize,
+        originX: grid.originX,
+        originZ: grid.originZ,
+      });
+      this.postJobMessage({ ...header, blockedBuffer: blockedCopy.buffer }, [blockedCopy.buffer]);
+    }
+
+    const nav = this.retainedNav;
+    if (!nav) return;
+
+    const groundCopy = nav.ground.blocked.slice();
+    const transferables: Transferable[] = [groundCopy.buffer];
+    const elevated = nav.elevated.map((surf) => {
+      const blockedCopy = surf.blocked.slice();
+      transferables.push(blockedCopy.buffer);
+      return {
+        surfaceId: surf.surfaceId,
+        name: surf.name,
+        width: surf.width,
+        height: surf.height,
+        cellSize: surf.cellSize,
+        originX: surf.originX,
+        originZ: surf.originZ,
+        elevationY: surf.elevationY,
+        minY: surf.minY,
+        maxY: surf.maxY,
+        blockedBuffer: blockedCopy.buffer,
+      };
+    });
+    const header = WorkerJobRequestSchema.parse({
+      jobId: this.nextJobId++,
+      jobVersion: this.currentVersion,
+      type: 'init_navigation_surfaces',
+      gridWidth: nav.ground.width,
+      gridHeight: nav.ground.height,
+      cellSize: nav.ground.cellSize,
+      originX: nav.ground.originX,
+      originZ: nav.ground.originZ,
+    });
+    this.postJobMessage(
+      {
+        ...header,
+        blockedBuffer: groundCopy.buffer,
+        elevatedSurfaces: elevated,
+        portals: nav.portals,
+      },
+      transferables
+    );
+  }
+
   public tryRecoverWorker(): boolean {
     if (this.worker && this.healthy) return true;
     if (this.disposed || typeof Worker === 'undefined') return false;
@@ -296,6 +383,7 @@ export class WorkerBridge {
       this.workerRecoveryAttempts = 0;
       this.consecutiveTimeouts = 0;
       this.bridgeDiagnostics.recoveries++;
+      this.replayRetainedTopology();
       return true;
     }
     this.scheduleRecoveryAttempt();
@@ -350,12 +438,22 @@ export class WorkerBridge {
       }
     }
 
+    this.retainedGrid = {
+      width: gridWidth,
+      height: gridHeight,
+      cellSize,
+      originX,
+      originZ,
+      blocked: blocked.slice(),
+    };
+
     if (this.synchronousMode) {
       if (!this.syncSolver) this.syncSolver = new NavigationSolver();
       this.syncSolver.initGrid(gridWidth, gridHeight, cellSize, originX, originZ, blocked);
     }
 
     if (!this.worker || !this.healthy) return;
+    const wireBlocked = this.synchronousMode ? blocked.slice() : blocked;
 
     const header = WorkerJobRequestSchema.parse({
       jobId: this.nextJobId++,
@@ -368,7 +466,7 @@ export class WorkerBridge {
       originZ,
     });
 
-    this.postJobMessage({ ...header, blockedBuffer: blocked.buffer }, [blocked.buffer]);
+    this.postJobMessage({ ...header, blockedBuffer: wireBlocked.buffer }, [wireBlocked.buffer]);
   }
 
   /**
@@ -440,7 +538,7 @@ export class WorkerBridge {
       }
     }
 
-    const transferables: Transferable[] = [blocked.buffer];
+    const transferables: Transferable[] = [];
     const wireSurfaces: Array<Omit<ElevatedNavSurfaceInput, 'blocked'> & { blockedBuffer: ArrayBuffer }> = [];
     const syncSurfaces: ElevatedNavSurfaceInput[] = [];
 
@@ -490,7 +588,6 @@ export class WorkerBridge {
         }
       }
 
-      transferables.push(sBlocked.buffer);
       wireSurfaces.push({
         surfaceId: d.surfaceId,
         name: d.name,
@@ -505,8 +602,7 @@ export class WorkerBridge {
         blockedBuffer: sBlocked.buffer,
       });
 
-      if (this.synchronousMode) {
-        syncSurfaces.push({
+      syncSurfaces.push({
           surfaceId: d.surfaceId,
           name: d.name,
           width: sWidth,
@@ -517,10 +613,22 @@ export class WorkerBridge {
           elevationY: d.elevationY,
           minY: d.elevationY - 0.6,
           maxY: d.elevationY + 2.0,
-          blocked: sBlocked,
-        });
-      }
+        blocked: sBlocked,
+      });
     }
+
+    this.retainedNav = {
+      ground: {
+        width: gridWidth,
+        height: gridHeight,
+        cellSize,
+        originX,
+        originZ,
+        blocked: blocked.slice(),
+      },
+      elevated: syncSurfaces.map((surf) => ({ ...surf, blocked: surf.blocked.slice() })),
+      portals: portals.map((portal) => ({ ...portal })),
+    };
 
     if (this.synchronousMode) {
       if (!this.syncSolver) this.syncSolver = new NavigationSolver();
@@ -540,6 +648,19 @@ export class WorkerBridge {
 
     if (!this.worker || !this.healthy) return;
 
+    const wireBlocked = this.synchronousMode ? blocked.slice() : blocked;
+    const wireElevated = wireSurfaces.map((surf) => {
+      if (!this.synchronousMode) {
+        transferables.push(surf.blockedBuffer);
+        return surf;
+      }
+      const copy = new Uint8Array(surf.blockedBuffer.byteLength);
+      copy.set(new Uint8Array(surf.blockedBuffer));
+      transferables.push(copy.buffer);
+      return { ...surf, blockedBuffer: copy.buffer };
+    });
+    transferables.push(wireBlocked.buffer);
+
     const header = WorkerJobRequestSchema.parse({
       jobId: this.nextJobId++,
       jobVersion: this.currentVersion,
@@ -554,8 +675,8 @@ export class WorkerBridge {
     this.postJobMessage(
       {
         ...header,
-        blockedBuffer: blocked.buffer,
-        elevatedSurfaces: wireSurfaces,
+        blockedBuffer: wireBlocked.buffer,
+        elevatedSurfaces: wireElevated,
         portals,
       },
       transferables
@@ -574,6 +695,24 @@ export class WorkerBridge {
         : this.portalIdByKey.get(portalKeyOrId);
     if (portalId === undefined) return;
 
+    if (enabled !== undefined && typeof enabled !== 'boolean') return;
+    if (dynamicWaitCost !== undefined && (!Number.isFinite(dynamicWaitCost) || dynamicWaitCost < 0)) {
+      return;
+    }
+    if (activeOccupants !== undefined && (!Number.isInteger(activeOccupants) || activeOccupants < 0)) {
+      return;
+    }
+
+    const header = WorkerJobRequestSchema.parse({
+      jobId: this.nextJobId++,
+      jobVersion: this.currentVersion,
+      type: 'update_portal_state',
+      portalId,
+      portalEnabled: enabled,
+      dynamicWaitCost,
+      activeOccupants,
+    });
+
     const meta = this.portalMetaById.get(portalId);
     if (meta) {
       if (enabled !== undefined) meta.enabled = enabled;
@@ -586,15 +725,6 @@ export class WorkerBridge {
     }
 
     if (!this.worker || !this.healthy) return;
-    const header = WorkerJobRequestSchema.parse({
-      jobId: this.nextJobId++,
-      jobVersion: this.currentVersion,
-      type: 'update_portal_state',
-      portalId,
-      portalEnabled: enabled,
-      dynamicWaitCost,
-      activeOccupants,
-    });
     this.postJobMessage(header);
   }
 
@@ -692,7 +822,8 @@ export class WorkerBridge {
       }
 
       if (this.worker && this.healthy) {
-        if (!isAlignedCellUpdateBuffer(updates.buffer)) {
+        const wireUpdates = this.synchronousMode ? updates.slice() : updates;
+        if (!isAlignedCellUpdateBuffer(wireUpdates.buffer)) {
           this.bridgeDiagnostics.rejectedPayloads++;
         } else {
           const header = WorkerJobRequestSchema.parse({
@@ -701,7 +832,9 @@ export class WorkerBridge {
             type: 'update_cells',
           });
 
-          this.postJobMessage({ ...header, cellUpdatesBuffer: updates.buffer }, [updates.buffer]);
+          this.postJobMessage({ ...header, cellUpdatesBuffer: wireUpdates.buffer }, [
+            wireUpdates.buffer,
+          ]);
         }
       }
     }
@@ -749,7 +882,8 @@ export class WorkerBridge {
         }
 
         if (this.worker && this.healthy) {
-          if (!isAlignedCellUpdateBuffer(sUpdates.buffer)) {
+          const wireSurfaceUpdates = this.synchronousMode ? sUpdates.slice() : sUpdates;
+          if (!isAlignedCellUpdateBuffer(wireSurfaceUpdates.buffer)) {
             this.bridgeDiagnostics.rejectedPayloads++;
           } else {
             const sHeader = WorkerJobRequestSchema.parse({
@@ -759,7 +893,10 @@ export class WorkerBridge {
               surfaceId: d.surfaceId,
             });
 
-            this.postJobMessage({ ...sHeader, cellUpdatesBuffer: sUpdates.buffer }, [sUpdates.buffer]);
+            this.postJobMessage(
+              { ...sHeader, cellUpdatesBuffer: wireSurfaceUpdates.buffer },
+              [wireSurfaceUpdates.buffer]
+            );
           }
         }
       }
@@ -785,6 +922,7 @@ export class WorkerBridge {
       return Promise.resolve(null);
     }
     if (this.pendingResolvers.size >= WorkerBridge.MAX_PENDING_JOBS) {
+      this.currentVersion++;
       this.flushPendingWithFallback();
     }
 
@@ -946,7 +1084,7 @@ export class WorkerBridge {
   }
 
   isHealthy(): boolean {
-    return this.healthy;
+    return this.healthy || (this.synchronousMode && !this.disposed);
   }
 
   dispose(): void {
@@ -957,6 +1095,8 @@ export class WorkerBridge {
     this.flushPendingWithFallback();
     this.pendingRegionDirty = false;
     this.groundHeightFn = undefined;
+    this.retainedGrid = null;
+    this.retainedNav = null;
     this.portalMetaById.clear();
     this.portalIdByKey.clear();
     this.elevatedDescriptors = [];
@@ -1009,23 +1149,41 @@ export class WorkerBridge {
     }
     const response = parsed.data;
 
+    const pending = this.pendingResolvers.get(response.jobId);
+
+    if (response.type === 'worker_error') {
+      if (pending) {
+        clearTimeout(pending.timerId);
+        this.pendingResolvers.delete(response.jobId);
+        this.rejectPending(pending);
+      }
+      this.bridgeDiagnostics.staleResponses++;
+      return;
+    }
+
+    if (response.jobVersion < this.currentVersion) {
+      this.bridgeDiagnostics.staleResponses++;
+      if (pending) {
+        clearTimeout(pending.timerId);
+        this.pendingResolvers.delete(response.jobId);
+        this.rejectPending(pending);
+      }
+      return;
+    }
+
     this.consecutiveTimeouts = 0;
     this.workerRecoveryAttempts = 0;
     if (this.worker) this.healthy = true;
 
-    const pending = this.pendingResolvers.get(response.jobId);
     if (!pending) {
-      this.bridgeDiagnostics.staleResponses++;
       return;
     }
 
     clearTimeout(pending.timerId);
     this.pendingResolvers.delete(response.jobId);
 
-    const isStaleVersion =
-      response.jobVersion < this.currentVersion || response.jobVersion !== pending.version;
-    if (isStaleVersion || response.type === 'worker_error') {
-      if (isStaleVersion) this.bridgeDiagnostics.staleResponses++;
+    if (response.jobVersion !== pending.version) {
+      this.bridgeDiagnostics.staleResponses++;
       this.rejectPending(pending);
       return;
     }
