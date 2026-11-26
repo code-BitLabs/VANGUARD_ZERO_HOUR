@@ -89,6 +89,25 @@ describe('SimulationWorld.configureMission', () => {
     expect(world.getMissionWiringSnapshot().workerBridge).toBe(first);
   });
 
+  it('clears the worker bridge on reset so a disposed bridge cannot be reintroduced', () => {
+    const world = new SimulationWorld({ fixedDt: 1 / 60 });
+    world.configureMission({
+      deploymentMode: 'fireteam',
+      difficulty: 'normal',
+      baseFov: 75,
+      coverNodes: [],
+      roadWaypoints: [],
+      workerBridge: makeBridgeStub(),
+      onSpawnDrone: null,
+      sustainmentContext: null,
+    });
+    expect(world.getMissionWiringSnapshot().workerBridge).not.toBeNull();
+
+    world.reset();
+
+    expect(world.getMissionWiringSnapshot().workerBridge).toBeNull();
+  });
+
   it('records that a sustainment context provider was supplied', () => {
     const world = new SimulationWorld({ fixedDt: 1 / 60 });
     world.configureMission({

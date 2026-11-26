@@ -950,6 +950,10 @@ export class SimulationWorld implements IResettable {
     this.latestSquadHudSummary = undefined;
     this.friendlySuppressorActiveThisTick = false;
     this.inputRouter.reset();
+    // The bridge is mission-scoped and must not survive teardown. Clearing it here covers every
+    // teardown route (unload, dispose, in-place restart) because they all funnel through reset().
+    this.workerBridge = null;
+    this.enemies.setWorkerBridge(null);
     this.cueBuffer.clear();
   }
 
