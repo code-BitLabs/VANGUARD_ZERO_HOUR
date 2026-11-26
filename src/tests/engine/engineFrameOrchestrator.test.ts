@@ -211,6 +211,30 @@ describe('EngineFrameOrchestrator', () => {
     expect(systems.player.syncCamera).not.toHaveBeenCalled();
   });
 
+  it('leaves the render camera to the downed coordinator while the player is not alive', () => {
+    const { orchestrator, deps } = makeOrchestrator();
+    const systems = deps.systems as {
+      player: { alive: boolean };
+      prevCameraPose: { position: THREE.Vector3 };
+      cameraPose: { position: THREE.Vector3 };
+    };
+    systems.player.alive = false;
+    systems.prevCameraPose.position.set(12, 3, -8);
+    systems.cameraPose.position.set(12, 3, -8);
+
+    // What PlayerDownedCoordinator.step wrote from `fixedStep`: the sinking, rolling death camera.
+    const camera = (deps.renderer as { camera: THREE.PerspectiveCamera }).camera;
+    camera.position.set(0, 1.2, 0);
+    camera.rotation.z = 0.2;
+
+    orchestrator.render(1 / 60, 1);
+
+    expect(camera.position.x).toBeCloseTo(0, 5);
+    expect(camera.position.y).toBeCloseTo(1.2, 5);
+    expect(camera.position.z).toBeCloseTo(0, 5);
+    expect(camera.rotation.z).toBeCloseTo(0.2, 5);
+  });
+
   it('skips rendering when the context is lost or the screen is not playing', () => {
     const lost = makeOrchestrator({
       renderer: {

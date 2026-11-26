@@ -19,6 +19,12 @@ export interface SettingsCoordinatorDeps {
   releasePointerLockForDebug: () => void;
   requestPointerLock: () => void;
   pauseMission: () => void;
+  /**
+   * Port to the camera authority. Settings are presentation input; the engine host forwards this to
+   * `SimulationWorld.setBaseFov` so the next fixed tick recaptures the pose. Passing a callback keeps
+   * the world out of this adapter.
+   */
+  onFovChanged: (fov: number) => void;
 }
 
 export class GameEngineSettingsCoordinator {
@@ -37,8 +43,14 @@ export class GameEngineSettingsCoordinator {
           this.deps.input.updateSettings(state.input);
         }
         if (state.graphics !== prevGraphics) {
+          const previousFov = prevGraphics.fov;
           prevGraphics = state.graphics;
           this.deps.graphicsCoordinator.applyGraphicsSettings(state.graphics, true);
+          // The simulation owns the camera FOV, so a live slider move has to reach it explicitly;
+          // otherwise it only takes effect on the next mission load.
+          if (state.graphics.fov !== previousFov) {
+            this.deps.onFovChanged(state.graphics.fov);
+          }
         }
       }),
       audioSettingsStore.subscribe((state) => {

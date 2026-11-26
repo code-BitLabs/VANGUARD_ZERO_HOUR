@@ -263,11 +263,15 @@ export class EngineFrameOrchestrator {
     const startedAt = performance.now();
     const inVehicle = systems.vehicles.getPlayerVehicle() !== null;
     const activeMission = deps.getActiveMission();
-    if (activeMission) {
+    if (activeMission && systems.player.alive) {
       // One authority: the fixed tick produced this pose, including when mounted. Rendering only
       // smooths between the last two ticks. Calling player.syncCamera here was wrong twice over:
       // it decayed eyeStepOffset a second time per frame, and it did not run at all in a vehicle,
       // which froze the rendered view while driving.
+      //
+      // The pose is skipped while the player is not alive: `PlayerDownedCoordinator.step` writes the
+      // sink and death roll onto this same camera from `fixedStep`, and the simulation pose has no
+      // downed offset, so applying it here erased the effect before it could be seen.
       applyCameraPose(deps.renderer.camera, systems.prevCameraPose, systems.cameraPose, alpha);
     }
     const lights = deps.getLights();

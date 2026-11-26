@@ -694,8 +694,18 @@ export class GameEngine implements GameCommandPort {
     skipShaderPrewarm = false
   ): void {
     this.player.snapInterpolation();
-    // No camera sync here: the first fixed tick writes the authoritative pose and the first render
-    // consumes it. Calling the player rig on load decayed eyeStepOffset an extra time per mission.
+    // Align the camera with the spawned player before Frame 0. dt = 0 so no rig state decays here.
+    // Without this the first render draws `prevCameraPose`, which is the origin on a fresh mission
+    // and the previous mission's final pose after a restart.
+    const weaponCfg = this.weapons.getActiveState().config;
+    this.player.syncCamera(
+      this.world.camera,
+      this.world.baseFov,
+      weaponCfg.adsFov,
+      this.weapons.isAds,
+      0
+    );
+    this.world.seedCameraPose();
 
     this.missionDirector = new MissionDirector(
       mission,
@@ -1208,6 +1218,9 @@ export class GameEngine implements GameCommandPort {
       },
       pauseMission: () => {
         this.pauseMission();
+      },
+      setBaseFov: (fov) => {
+        this.world.setBaseFov(fov);
       },
     });
     const sustainmentService = missionRuntime.sustainmentService;

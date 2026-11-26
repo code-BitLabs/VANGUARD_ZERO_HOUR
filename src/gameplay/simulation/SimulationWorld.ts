@@ -406,6 +406,15 @@ export class SimulationWorld implements IResettable {
     this.sustainmentContextProvider = config.sustainmentContext;
   }
 
+  /**
+   * Settings-driven base FOV. The next fixed tick recaptures the pose with the new value, so moving
+   * the slider mid-mission applies immediately instead of waiting for the next deployment.
+   */
+  public setBaseFov(fov: number): void {
+    if (!Number.isFinite(fov) || fov <= 0) return;
+    this.baseFov = fov;
+  }
+
   public getMissionWiringSnapshot(): MissionWiringSnapshot {
     return {
       deploymentMode: this.config.deploymentMode,
@@ -417,6 +426,20 @@ export class SimulationWorld implements IResettable {
       onSpawnDrone: this.onSpawnDroneCallback,
       hasSustainmentContext: this.sustainmentContextProvider !== null,
     };
+  }
+
+  /**
+   * Aligns the render pose with the current simulation camera before the first frame. Without this the
+   * first rendered frame uses `prevCameraPose`, which is zero on a fresh mission and the previous
+   * mission's final pose after a restart.
+   */
+  public seedCameraPose(): void {
+    this.cameraPose.position.copy(this.camera.position);
+    this.cameraPose.quaternion.copy(this.camera.quaternion);
+    this.cameraPose.fov = this.camera.fov;
+    this.prevCameraPose.position.copy(this.camera.position);
+    this.prevCameraPose.quaternion.copy(this.camera.quaternion);
+    this.prevCameraPose.fov = this.camera.fov;
   }
 
   /**
@@ -1030,6 +1053,14 @@ export class SimulationWorld implements IResettable {
     this.latestSquadHudSummary = undefined;
     this.friendlySuppressorActiveThisTick = false;
     this.inputRouter.reset();
+    // Mission-scoped camera state must not survive teardown: a restart renders Frame 0 from
+    // `prevCameraPose`, so a stale pose here would flash the previous mission's final view.
+    this.cameraPose.position.set(0, 0, 0);
+    this.cameraPose.quaternion.identity();
+    this.cameraPose.fov = this.baseFov;
+    this.prevCameraPose.position.set(0, 0, 0);
+    this.prevCameraPose.quaternion.identity();
+    this.prevCameraPose.fov = this.baseFov;
     // The bridge is mission-scoped and must not survive teardown. Clearing it here covers every
     // teardown route (unload, dispose, in-place restart) because they all funnel through reset().
     this.workerBridge = null;
