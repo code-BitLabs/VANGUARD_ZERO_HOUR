@@ -12,6 +12,9 @@ export type EnemyBarkKind = 'enemy_bark_flank' | 'enemy_bark_frag';
 /** Minimum spacing between audible squad barks so simultaneous units do not stack the cue. */
 const TACTICAL_BARK_COOLDOWN_MS = 2400;
 
+/** Throttle baseline restored on mission clear so a checkpoint restart can bark immediately. */
+const TACTICAL_BARK_INITIAL_MS = -4000;
+
 /** Host services the alerting layer needs; supplied once by the EnemyManager orchestrator. */
 export interface EnemyAlertingDeps {
   readonly projectiles: ProjectileManager;
@@ -32,9 +35,17 @@ export interface EnemyAlertingDeps {
  * per-tick copy or back-reference is needed.
  */
 export class EnemyAlertingService {
-  private lastTacticalBarkMs = -4000;
+  private lastTacticalBarkMs = TACTICAL_BARK_INITIAL_MS;
 
   constructor(private readonly deps: EnemyAlertingDeps) {}
+
+  /**
+   * Restores the pre-mission throttle baseline. Telemetry elapsed is zeroed on a checkpoint
+   * restart, so a stale bark timestamp would keep the next attempt muted for a whole run.
+   */
+  public reset(): void {
+    this.lastTacticalBarkMs = TACTICAL_BARK_INITIAL_MS;
+  }
 
   /**
    * Alerts unaware/suspicious enemies near a world event (e.g. sweeping searchlight spotting the player).

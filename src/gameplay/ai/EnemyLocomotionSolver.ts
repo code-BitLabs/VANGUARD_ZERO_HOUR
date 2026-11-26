@@ -145,7 +145,7 @@ export interface EnemyLocomotionStepResult {
  * - Enforces 3D elevation-gated separation so ground units never push elevated/stair units off ledges.
  * - Measures true horizontal & vertical displacement speed so animation never slides or runs in place.
  */
-export function stepEnemyLocomotion(
+function stepEnemyLocomotionOnce(
   u: EnemyLocomotionUnit,
   desiredMoveX: number,
   desiredMoveZ: number,
@@ -421,4 +421,70 @@ export function stepEnemyLocomotion(
     actualVertSpeed: u.actualVertSpeed,
     stuckTriggered,
   };
+}
+
+/** Largest capsule integration step the collision resolver should absorb in one call. */
+const MAX_LOCOMOTION_SUBSTEP_SEC = 0.05;
+
+/** Hard bound on catch-up steps so a stalled frame cannot cascade into unbounded physics work. */
+const MAX_LOCOMOTION_SUBSTEPS = 8;
+
+/**
+ * Integrates one AI locomotion window at a collision-safe sub-step size.
+ *
+ * The AI throttle may hand this function up to ~0.35 s per step for distant units. Clamping that
+ * window to 0.05 s made far patrols move at ~14% of their configured speed, so instead the window is
+ * split into bounded sub-steps. Rotation and AI cadence stay with the caller and are unchanged.
+ */
+export function stepEnemyLocomotion(
+  u: EnemyLocomotionUnit,
+  desiredMoveX: number,
+  desiredMoveZ: number,
+  desiredSpeed: number,
+  shouldMove: boolean,
+  dt: number,
+  collision: CollisionWorld,
+  allEnemies: readonly EnemyLocomotionUnit[],
+  whiskerRayHit: RayHit,
+  moveResultScratch: CharacterMoveResult,
+  separationGrid?: EnemySeparationGrid
+): EnemyLocomotionStepResult {
+  const totalDt = Math.max(1e-4, dt);
+  const substepCount = Math.min(
+    MAX_LOCOMOTION_SUBSTEPS,
+    Math.max(1, Math.ceil(totalDt / MAX_LOCOMOTION_SUBSTEP_SEC))
+  );
+  // If the window exceeds the sub-step budget, integrate only the budgeted portion rather than
+  // feeding an oversized step into the capsule resolver.
+  const substepDt = Math.min(MAX_LOCOMOTION_SUBSTEP_SEC, totalDt / substepCount);
+
+  let result = stepEnemyLocomotionOnce(
+    u,
+    desiredMoveX,
+    desiredMoveZ,
+    desiredSpeed,
+    shouldMove,
+    substepDt,
+    collision,
+    allEnemies,
+    whiskerRayHit,
+    moveResultScratch,
+    separationGrid
+  );
+  for (let step = 1; step < substepCount; step++) {
+    result = stepEnemyLocomotionOnce(
+      u,
+      desiredMoveX,
+      desiredMoveZ,
+      desiredSpeed,
+      shouldMove,
+      substepDt,
+      collision,
+      allEnemies,
+      whiskerRayHit,
+      moveResultScratch,
+      separationGrid
+    );
+  }
+  return result;
 }

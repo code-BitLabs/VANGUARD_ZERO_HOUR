@@ -420,36 +420,46 @@ export class EnemyManager implements IResettable {
     for (let i = 0; i < this.enemies.length; i++) {
       const u = this.enemies[i];
       if (!u.alive) {
-        if (u.rigRecycled) continue;
+        // Ring-buffer recycling only releases the rig and hides the corpse. The registry entry must
+        // still age out on the normal timer, otherwise it leaks into every later tick forever.
         u.deathTimer += dt;
-        // Let airborne dying units finish settling cleanly onto ground/stairs instead of freezing mid-air
-        if (!u.grounded && u.deathTimer < 1.2) {
-          stepEnemyLocomotion(
-            u,
-            0,
-            0,
-            0,
-            false,
-            dt,
-            collision,
-            this.enemies,
-            this._whiskerRayHit,
-            this._moveResultScratch,
-            this.separationGrid
-          );
-        }
-        // Skip per-frame bone writes once corpse collapse has settled on the ground
-        if (u.deathTimer <= 0.65 || !u.grounded) {
-          stepEnemyDeathAnimation(u);
+        // Death does not ride a lift: a stale flag would cancel gravity for the corpse.
+        u.isRidingLift = false;
+        if (!u.rigRecycled) {
+          // Let airborne dying units finish settling cleanly onto ground/stairs instead of freezing mid-air
+          if (!u.grounded && u.deathTimer < 1.2) {
+            stepEnemyLocomotion(
+              u,
+              0,
+              0,
+              0,
+              false,
+              dt,
+              collision,
+              this.enemies,
+              this._whiskerRayHit,
+              this._moveResultScratch,
+              this.separationGrid
+            );
+          }
+          // Skip per-frame bone writes once corpse collapse has settled on the ground
+          if (u.deathTimer <= 0.65 || !u.grounded) {
+            stepEnemyDeathAnimation(u);
+          }
         }
         if (u.deathTimer > 6) {
+          const rigAlreadyReleased = u.rigRecycled === true;
           u.rigRecycled = true;
           const idx = this.activeCorpseQueue.indexOf(u);
           if (idx !== -1) this.activeCorpseQueue.splice(idx, 1);
-          if (u.rigRef) {
-            this.rigPool.release(u.archetype, u.rigAccentHex ?? '', u.rigRef);
-          } else {
-            u.meshRoot.visible = false;
+          // The ring buffer already returned this rig to the pool; releasing again would hand the
+          // same rig to two units.
+          if (!rigAlreadyReleased) {
+            if (u.rigRef) {
+              this.rigPool.release(u.archetype, u.rigAccentHex ?? '', u.rigRef);
+            } else {
+              u.meshRoot.visible = false;
+            }
           }
           this.enemyById.delete(u.id);
           this.enemies[i] = this.enemies[this.enemies.length - 1];
@@ -805,6 +815,7 @@ export class EnemyManager implements IResettable {
   clear(): void {
     this.navPaths.reset();
     this.squadSync.reset();
+    this.alerting.reset();
     for (let i = 0; i < this.enemies.length; i++) {
       this.cargoLiftManager?.cancelRequestsForEntity(this.enemies[i].id);
     }
