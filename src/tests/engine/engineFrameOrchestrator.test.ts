@@ -43,6 +43,7 @@ function makeOrchestrator(overrides: Record<string, unknown> = {}) {
     hudPublish: vi.fn(),
     queueHitFeedback: vi.fn(),
     queueDamageArc: vi.fn(),
+    queueDamageNumber: vi.fn(),
     flushHitFeedback: vi.fn(),
     tickDamageArcDecay: vi.fn(),
     stepAndPublish: vi.fn(),
@@ -76,7 +77,13 @@ function makeOrchestrator(overrides: Record<string, unknown> = {}) {
       cameraPose: { position: new THREE.Vector3(), quaternion: new THREE.Quaternion(), fov: 75 },
       prevCameraPose: { position: new THREE.Vector3(), quaternion: new THREE.Quaternion(), fov: 75 },
     },
-    world: { cueBuffer, stepFixedTick: vi.fn(), activeMissionConfig: null, missionDirector: null },
+    world: {
+      cueBuffer,
+      setDamageNumbersEnabled: vi.fn(),
+      stepFixedTick: vi.fn(),
+      activeMissionConfig: null,
+      missionDirector: null,
+    },
     renderer: {
       camera: new THREE.PerspectiveCamera(),
       isContextLost: () => false,
@@ -101,6 +108,7 @@ function makeOrchestrator(overrides: Record<string, unknown> = {}) {
       publish: f.hudPublish,
       queueHitFeedback: f.queueHitFeedback,
       queueDamageArc: f.queueDamageArc,
+      queueDamageNumber: f.queueDamageNumber,
       flushHitFeedback: f.flushHitFeedback,
       tickDamageArcDecay: f.tickDamageArcDecay,
     },
@@ -144,6 +152,7 @@ function makeOrchestrator(overrides: Record<string, unknown> = {}) {
       holdToCrouch: false,
       autoReloadOnEmpty: true,
       autoSwitchOnEmpty: false,
+      showDamageNumbers: false,
     }),
     getLatestSquadHudSummary: () => undefined,
     getTouchAimFrictionScale: () => 1,
@@ -185,6 +194,7 @@ describe('EngineFrameOrchestrator', () => {
       holdToCrouch: true,
       autoReloadOnEmpty: false,
       autoSwitchOnEmpty: true,
+      showDamageNumbers: true,
     };
     const { orchestrator, player, weapons } = makeOrchestrator({
       getGameplayPreferences: () => preferences,
@@ -217,6 +227,25 @@ describe('EngineFrameOrchestrator', () => {
     deps.orchestrator.fixedStep(1 / 60);
 
     expect(deps.f.queueDamageArc).toHaveBeenCalledWith(Math.PI / 2, 0.8);
+  });
+
+  it('routes a drained damage-number cue through the publisher with the render camera', () => {
+    const deps = makeOrchestrator();
+    deps.cueBuffer.cues.push({
+      kind: 'damage_number',
+      wx: 1,
+      wy: 2,
+      wz: -6,
+      damage: 31,
+      isHeadshot: true,
+    });
+
+    deps.orchestrator.fixedStep(1 / 60);
+
+    expect(deps.f.queueDamageNumber).toHaveBeenCalledTimes(1);
+    const args = deps.f.queueDamageNumber.mock.calls[0];
+    expect(args.slice(0, 5)).toEqual([1, 2, -6, 31, true]);
+    expect(args[5]).toBeInstanceOf(THREE.PerspectiveCamera);
   });
 
   it('surfaces a drained damage-arc cue in the session store', () => {

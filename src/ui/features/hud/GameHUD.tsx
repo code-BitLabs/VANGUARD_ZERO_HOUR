@@ -12,6 +12,7 @@ import { useViewportMode } from '@/src/ui/app/useViewportMode';
 import { getMissionVisualProfile } from '@/src/world/VisualBible';
 import {
   HudBottomPromptsAndRadio,
+  HudDamageNumbers,
   HudDesktopVitalsPanel,
   HudDesktopWeaponAndOrdnancePanel,
   HudDownedOverlaySlot,
@@ -148,6 +149,8 @@ export const GameHUD = React.memo(function GameHUD({
       <HudLowHealthVignette />
 
       <HudWorldObjectiveMarker downedActive={downedActive} />
+
+      <HudDamageNumbers />
 
       <HudReticleAndCombatOverlays downedActive={downedActive} threatColor={threatColor} />
 

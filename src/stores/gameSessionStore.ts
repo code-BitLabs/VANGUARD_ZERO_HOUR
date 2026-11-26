@@ -55,11 +55,24 @@ export interface DownedState {
   canUseSoloTraumaRevive?: boolean;
 }
 
+/** One live floating damage readout, already projected to normalised viewport coordinates. */
+export interface DamageNumber {
+  id: number;
+  xPct: number;
+  yPct: number;
+  damage: number;
+  isHeadshot: boolean;
+}
+
+/** Hard DOM bound: a long burst cannot grow the damage-number layer without limit. */
+export const MAX_LIVE_DAMAGE_NUMBERS = 12;
+
 export interface GameSessionState {
   hud: HudSnapshot;
   killFeed: KillFeedItem[];
   hitFeedback: HitFeedback | null;
   damageArcs: DamageArc[];
+  damageNumbers: DamageNumber[];
   loadProgress: AssetLoadProgress;
   debrief: DebriefSummary | null;
   downedState: DownedState | null;
@@ -70,6 +83,8 @@ export interface GameSessionState {
   triggerHit: (isHeadshot: boolean, isKill: boolean, damage: number, hitKind?: HitKind) => void;
   pushDamageArc: (angleRad: number, intensity: number) => void;
   decayDamageArcs: () => void;
+  pushDamageNumber: (entry: Omit<DamageNumber, 'id'>) => void;
+  removeDamageNumber: (id: number) => void;
   setLoadProgress: (progress: AssetLoadProgress) => void;
   setDebrief: (debrief: DebriefSummary | null) => void;
   setDownedState: (downedState: DownedState | null) => void;
@@ -174,6 +189,7 @@ const DEFAULT_DIAG: EngineDiagnosticsSnapshot = {
 
 let hitSeq = 0;
 let arcSeq = 0;
+let damageNumberSeq = 0;
 
 export const gameSessionStore = createStore<GameSessionState>()(
   subscribeWithSelector((set) => ({
@@ -181,6 +197,7 @@ export const gameSessionStore = createStore<GameSessionState>()(
     killFeed: [],
     hitFeedback: null,
     damageArcs: [],
+    damageNumbers: [],
     loadProgress: { loaded: 0, total: 1, currentAsset: 'Initializing', percent: 0, usedFallbackCount: 0 },
     debrief: null,
     downedState: null,
@@ -213,6 +230,14 @@ export const gameSessionStore = createStore<GameSessionState>()(
           .filter((a) => a.intensity > 0.05);
         return { damageArcs: next };
       }),
+    pushDamageNumber: (entry) =>
+      set((s) => ({
+        damageNumbers: [...s.damageNumbers, { id: ++damageNumberSeq, ...entry }].slice(
+          -MAX_LIVE_DAMAGE_NUMBERS
+        ),
+      })),
+    removeDamageNumber: (id) =>
+      set((s) => ({ damageNumbers: s.damageNumbers.filter((n) => n.id !== id) })),
     setLoadProgress: (loadProgress) => set({ loadProgress }),
     setDebrief: (debrief) => set({ debrief }),
     setDownedState: (downedState) => set({ downedState }),
@@ -224,6 +249,7 @@ export const gameSessionStore = createStore<GameSessionState>()(
         killFeed: [],
         hitFeedback: null,
         damageArcs: [],
+        damageNumbers: [],
         debrief: null,
         downedState: null,
         combatDebug: null,

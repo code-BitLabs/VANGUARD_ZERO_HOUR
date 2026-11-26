@@ -1,7 +1,7 @@
 import type { HitKind, KillFeedItem } from '@/src/schemas/events.schema';
 
 export interface UiFeedCue {
-  kind: 'kill_feed' | 'hit_feedback' | 'alert' | 'subtitle' | 'damage_arc';
+  kind: 'kill_feed' | 'hit_feedback' | 'alert' | 'subtitle' | 'damage_arc' | 'damage_number';
   text?: string;
   durationSec?: number;
   isHeadshot?: boolean;
@@ -13,6 +13,10 @@ export interface UiFeedCue {
   angleRad?: number;
   /** 0..1 severity of the incoming hit; only set for `damage_arc` cues. */
   intensity?: number;
+  /** World-space impact position; only set for `damage_number` cues. */
+  wx?: number;
+  wy?: number;
+  wz?: number;
 }
 
 /**
@@ -57,6 +61,9 @@ export class PresentationCueBuffer {
     slot.killFeedItem = undefined;
     slot.angleRad = undefined;
     slot.intensity = undefined;
+    slot.wx = undefined;
+    slot.wy = undefined;
+    slot.wz = undefined;
     return true;
   }
 
@@ -73,6 +80,9 @@ export class PresentationCueBuffer {
     slot.hitKind = undefined;
     slot.angleRad = undefined;
     slot.intensity = undefined;
+    slot.wx = undefined;
+    slot.wy = undefined;
+    slot.wz = undefined;
     return true;
   }
 
@@ -89,6 +99,9 @@ export class PresentationCueBuffer {
     slot.hitKind = undefined;
     slot.angleRad = undefined;
     slot.intensity = undefined;
+    slot.wx = undefined;
+    slot.wy = undefined;
+    slot.wz = undefined;
     return true;
   }
 
@@ -105,6 +118,9 @@ export class PresentationCueBuffer {
     slot.hitKind = undefined;
     slot.angleRad = undefined;
     slot.intensity = undefined;
+    slot.wx = undefined;
+    slot.wy = undefined;
+    slot.wz = undefined;
     return true;
   }
 
@@ -125,6 +141,38 @@ export class PresentationCueBuffer {
     slot.damage = undefined;
     slot.hitKind = undefined;
     slot.killFeedItem = undefined;
+    slot.wx = undefined;
+    slot.wy = undefined;
+    slot.wz = undefined;
+    return true;
+  }
+
+  /**
+   * Floating damage readout. The world projects this once at spawn on the presentation side; the
+   * cue carries only the impact position so simulation never touches the camera.
+   */
+  public pushUiDamageNumber(
+    wx: number,
+    wy: number,
+    wz: number,
+    damage: number,
+    isHeadshot: boolean
+  ): boolean {
+    if (this.uiCount >= this.uiCapacity) return false;
+    const slot = this.uiSlots[this.uiCount++];
+    slot.kind = 'damage_number';
+    slot.wx = wx;
+    slot.wy = wy;
+    slot.wz = wz;
+    slot.damage = damage;
+    slot.isHeadshot = isHeadshot;
+    slot.text = undefined;
+    slot.durationSec = undefined;
+    slot.isKill = undefined;
+    slot.hitKind = undefined;
+    slot.killFeedItem = undefined;
+    slot.angleRad = undefined;
+    slot.intensity = undefined;
     return true;
   }
 

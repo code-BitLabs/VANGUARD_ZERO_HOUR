@@ -93,6 +93,7 @@ export interface GameplayPreferences {
   readonly holdToCrouch: boolean;
   readonly autoReloadOnEmpty: boolean;
   readonly autoSwitchOnEmpty: boolean;
+  readonly showDamageNumbers: boolean;
 }
 
 export const DEFAULT_GAMEPLAY_PREFERENCES: GameplayPreferences = Object.freeze({
@@ -101,6 +102,7 @@ export const DEFAULT_GAMEPLAY_PREFERENCES: GameplayPreferences = Object.freeze({
   holdToCrouch: false,
   autoReloadOnEmpty: true,
   autoSwitchOnEmpty: false,
+  showDamageNumbers: false,
 });
 
 /**

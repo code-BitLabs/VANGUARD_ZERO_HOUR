@@ -175,6 +175,7 @@ export class EngineFrameOrchestrator {
     const preferences = deps.getGameplayPreferences();
     systems.weapons.setPreferences(preferences);
     systems.player.setPreferences(preferences);
+    deps.world.setDamageNumbersEnabled(preferences.showDamageNumbers);
 
     deps.world.activeMissionConfig = activeMission;
     deps.world.missionDirector = missionDirector;
@@ -196,6 +197,20 @@ export class EngineFrameOrchestrator {
         cue.intensity !== undefined
       ) {
         deps.hudPublisher.queueDamageArc(cue.angleRad, cue.intensity);
+      } else if (
+        cue.kind === 'damage_number' &&
+        cue.wx !== undefined &&
+        cue.wy !== undefined &&
+        cue.wz !== undefined
+      ) {
+        deps.hudPublisher.queueDamageNumber(
+          cue.wx,
+          cue.wy,
+          cue.wz,
+          cue.damage ?? 0,
+          cue.isHeadshot ?? false,
+          deps.renderer.camera
+        );
       } else if (cue.kind === 'alert' && cue.text) {
         missionDirector.showAlert(cue.text, cue.durationSec ?? 3.0);
       } else if (cue.kind === 'subtitle' && cue.text) {

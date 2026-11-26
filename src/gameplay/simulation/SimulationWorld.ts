@@ -171,6 +171,7 @@ export class SimulationWorld implements IResettable {
     fov: 75,
   };
   private workerBridge: WorkerBridge | null = null;
+  private damageNumbersEnabled = false;
   private coverNodes: THREE.Vector3[] = [];
   private roadWaypoints: THREE.Vector3[] = [];
   private onSpawnDroneCallback: ((x: number, y: number, z: number) => void) | null = null;
@@ -369,6 +370,12 @@ export class SimulationWorld implements IResettable {
       onKillFeed: (entry) => {
         this.cueBuffer.pushUiKillFeed(entry);
       },
+      // Gated at the emitter: the shared 32-slot UI ring also carries kill-feed and alert cues, so
+      // an always-on damage-number producer would starve them.
+      onDamageNumber: (x, y, z, damage, isHeadshot) => {
+        if (!this.damageNumbersEnabled) return;
+        this.cueBuffer.pushUiDamageNumber(x, y, z, damage, isHeadshot);
+      },
       // Radial blast damage to the fireteam. The combat layer must not import the squad, so both
       // the effect and the operator source are injected here, where both domains are owned.
       onFriendlyOperatorDamaged: (operatorId, damage, isExplosive) => {
@@ -407,6 +414,14 @@ export class SimulationWorld implements IResettable {
   public setWorkerBridge(bridge: WorkerBridge | null): void {
     this.workerBridge = bridge;
     this.enemies.setWorkerBridge(bridge);
+  }
+
+  /**
+   * Preference gate for the optional floating damage readout. Set once per fixed step from the
+   * frame orchestrator's allocation-free preference scratch; a plain boolean write, no allocation.
+   */
+  public setDamageNumbersEnabled(enabled: boolean): void {
+    this.damageNumbersEnabled = enabled;
   }
 
   /**
