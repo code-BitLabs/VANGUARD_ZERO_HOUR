@@ -3,6 +3,7 @@
 // and Hierarchical Hybrid Multi-Elevation Surface + Portal Graph A* search.
 // Zero Three.js, DOM, or Web Worker globals so both navigation.worker.ts and Vitest unit/benchmark suites share one implementation.
 
+import { NavBinaryHeap, type NavHeapState } from './navigation/NavBinaryHeap';
 import {
   canAgentUsePortal,
   getAgentProfileByCode,
@@ -135,10 +136,17 @@ export class NavigationSolver {
   private closedGen = new Uint32Array(0);
 
   // 1-indexed binary min-heap: valid positions [1 .. totalCells]
-  private heapNodes = new Int32Array(1);
-  private heapPos = new Int32Array(0);
-  private heapGen = new Uint32Array(0);
-  private heapSize = 0;
+  private readonly heapState: NavHeapState = {
+    nodes: new Int32Array(1),
+    pos: new Int32Array(0),
+    gen: new Uint32Array(0),
+    g: new Float32Array(0),
+    f: new Float32Array(0),
+    size: 0,
+    generation: 0,
+    capacity: 0,
+  };
+  private readonly heap = new NavBinaryHeap(this.heapState);
   private pathChainScratch = new Int32Array(0);
 
   // Persistent abstract portal-graph Dijkstra buffers (sized to directedEdges.length)
@@ -275,17 +283,21 @@ export class NavigationSolver {
       this.parent = new Int32Array(total);
       this.visitedGen = new Uint32Array(total);
       this.closedGen = new Uint32Array(total);
-      this.heapNodes = new Int32Array(total + 1);
-      this.heapPos = new Int32Array(total);
-      this.heapGen = new Uint32Array(total);
+      this.heapState.nodes = new Int32Array(total + 1);
+      this.heapState.pos = new Int32Array(total);
+      this.heapState.gen = new Uint32Array(total);
+      this.heapState.g = this.gScore;
+      this.heapState.f = this.fScore;
+      this.heapState.capacity = total;
       this.pathChainScratch = new Int32Array(total);
     } else {
       this.visitedGen.fill(0);
       this.closedGen.fill(0);
-      this.heapGen.fill(0);
+      this.heapState.gen.fill(0);
     }
     this.currentSearchId = 0;
-    this.heapSize = 0;
+    this.heapState.generation = 0;
+    this.heap.reset();
   }
 
   private rebuildPortalGraph(portals: NavPortalInput[]): void {
@@ -488,9 +500,9 @@ export class NavigationSolver {
       this.parent.byteLength +
       this.visitedGen.byteLength +
       this.closedGen.byteLength +
-      this.heapNodes.byteLength +
-      this.heapPos.byteLength +
-      this.heapGen.byteLength +
+      this.heapState.nodes.byteLength +
+      this.heapState.pos.byteLength +
+      this.heapState.gen.byteLength +
       this.pathChainScratch.byteLength;
     return {
       groundGridBytes,
@@ -585,10 +597,11 @@ export class NavigationSolver {
     if (this.currentSearchId === 0) {
       this.visitedGen.fill(0);
       this.closedGen.fill(0);
-      this.heapGen.fill(0);
+      this.heapState.gen.fill(0);
       this.currentSearchId = 1;
     }
-    this.heapSize = 0;
+    this.heap.reset();
+    this.heapState.generation = this.currentSearchId;
     return this.currentSearchId;
   }
 
@@ -600,106 +613,17 @@ export class NavigationSolver {
     return this.currentSearchId;
   }
 
-  private isInOpenHeap(nodeIdx: number): boolean {
-    return this.heapGen[nodeIdx] === this.currentSearchId && this.heapPos[nodeIdx] > 0;
-  }
-
-  private isHigherPriority(nodeA: number, nodeB: number): boolean {
-    const diffF = this.fScore[nodeA] - this.fScore[nodeB];
-    if (Math.abs(diffF) > 1e-5) return diffF < 0;
-    const diffG = this.gScore[nodeA] - this.gScore[nodeB];
-    if (Math.abs(diffG) > 1e-5) return diffG > 0;
-    return nodeA < nodeB;
-  }
-
-  private swapHeap(i: number, j: number): void {
-    const nodeI = this.heapNodes[i];
-    const nodeJ = this.heapNodes[j];
-    this.heapNodes[i] = nodeJ;
-    this.heapNodes[j] = nodeI;
-    this.heapPos[nodeJ] = i;
-    this.heapPos[nodeI] = j;
-  }
-
-  private siftUp(pos: number): void {
-    let idx = pos;
-    while (idx > 1) {
-      const parentPos = idx >>> 1;
-      if (this.isHigherPriority(this.heapNodes[idx], this.heapNodes[parentPos])) {
-        this.swapHeap(idx, parentPos);
-        idx = parentPos;
-      } else {
-        break;
-      }
-    }
-  }
-
-  private siftDown(pos: number): void {
-    let idx = pos;
-    const size = this.heapSize;
-    while (true) {
-      const left = idx << 1;
-      if (left > size) break;
-      const right = left + 1;
-      let bestChild = left;
-      if (right <= size && this.isHigherPriority(this.heapNodes[right], this.heapNodes[left])) {
-        bestChild = right;
-      }
-      if (this.isHigherPriority(this.heapNodes[bestChild], this.heapNodes[idx])) {
-        this.swapHeap(idx, bestChild);
-        idx = bestChild;
-      } else {
-        break;
-      }
-    }
-  }
-
-  private heapPush(nodeIdx: number): void {
-    if (this.heapSize >= this.totalCells) return;
-    const pos = ++this.heapSize;
-    this.heapNodes[pos] = nodeIdx;
-    this.heapGen[nodeIdx] = this.currentSearchId;
-    this.heapPos[nodeIdx] = pos;
-    this.siftUp(pos);
-  }
-
-  private heapPop(): number {
-    const top = this.heapNodes[1];
-    this.heapPos[top] = 0;
-    this.heapGen[top] = 0;
-    const last = this.heapNodes[this.heapSize--];
-    if (this.heapSize > 0) {
-      this.heapNodes[1] = last;
-      this.heapPos[last] = 1;
-      this.siftDown(1);
-    }
-    return top;
-  }
-
   inspectHeapForTest(): {
     size: number;
     nodes: number[];
     heapPosMatches: boolean;
     hasDuplicates: boolean;
   } {
-    const nodes: number[] = [];
-    const seen = new Set<number>();
-    let heapPosMatches = true;
-    let hasDuplicates = false;
-    for (let i = 1; i <= this.heapSize; i++) {
-      const n = this.heapNodes[i];
-      nodes.push(n);
-      if (seen.has(n)) hasDuplicates = true;
-      seen.add(n);
-      if (this.heapPos[n] !== i || this.heapGen[n] !== this.currentSearchId) {
-        heapPosMatches = false;
-      }
-    }
-    return { size: this.heapSize, nodes, heapPosMatches, hasDuplicates };
+    return this.heap.inspect();
   }
 
   isNodeOpenForTest(nodeIdx: number): boolean {
-    return this.isInOpenHeap(nodeIdx);
+    return this.heap.isOpen(nodeIdx);
   }
 
   /**
@@ -1161,7 +1085,7 @@ export class NavigationSolver {
     this.gScore[startIdx] = 0;
     this.fScore[startIdx] = startH;
     this.parent[startIdx] = -1;
-    this.heapPush(startIdx);
+    this.heap.push(startIdx);
 
     let bestHeuristicNode = startIdx;
     let bestH = startH;
@@ -1169,9 +1093,9 @@ export class NavigationSolver {
     let goalReached = false;
     let iterations = 0;
 
-    while (this.heapSize > 0 && iterations < maxIter) {
+    while (this.heap.size > 0 && iterations < maxIter) {
       iterations++;
-      const curr = this.heapPop();
+      const curr = this.heap.pop();
       if (curr === goalIdx) {
         bestHeuristicNode = curr;
         goalReached = true;
@@ -1213,15 +1137,15 @@ export class NavigationSolver {
           this.parent[nIdx] = curr;
           this.gScore[nIdx] = tentativeG;
           this.fScore[nIdx] = tentativeG + Math.hypot(tcx - nx, tcz - nz);
-          this.heapPush(nIdx);
+          this.heap.push(nIdx);
         } else if (tentativeG < this.gScore[nIdx]) {
           this.parent[nIdx] = curr;
           this.gScore[nIdx] = tentativeG;
           this.fScore[nIdx] = tentativeG + Math.hypot(tcx - nx, tcz - nz);
-          if (this.isInOpenHeap(nIdx)) {
-            this.siftUp(this.heapPos[nIdx]);
+          if (this.heap.isOpen(nIdx)) {
+            this.heap.update(nIdx);
           } else {
-            this.heapPush(nIdx);
+            this.heap.push(nIdx);
           }
         }
       }
