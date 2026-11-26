@@ -233,46 +233,12 @@ export class CollisionResponseSystem {
     res.activeSlopeId = null;
     res.penetrationCorrected = 0;
 
-    // 1. Enforce authoritative world boundaries first
-    if (pos.x < -worldBoundLimit) {
-      pos.x = -worldBoundLimit;
-      if (vel.x < 0) vel.x = 0;
-      res.clampedWorldBounds = true;
-    } else if (pos.x > worldBoundLimit) {
-      pos.x = worldBoundLimit;
-      if (vel.x > 0) vel.x = 0;
-      res.clampedWorldBounds = true;
-    }
-    if (pos.z < -worldBoundLimit) {
-      pos.z = -worldBoundLimit;
-      if (vel.z < 0) vel.z = 0;
-      res.clampedWorldBounds = true;
-    } else if (pos.z > worldBoundLimit) {
-      pos.z = worldBoundLimit;
-      if (vel.z > 0) vel.z = 0;
-      res.clampedWorldBounds = true;
-    }
-    if (res.clampedWorldBounds) {
-      this.debugSystem.recordWorldBoundaryClamp(entityId, pos.x, pos.y, pos.z);
-    }
+    this.clampToWorldBounds(entityId, pos, vel, worldBoundLimit, res);
 
     const startX = pos.x;
     const startZ = pos.z;
 
-    // 1.1 Broadphase pre-filter OrientedSlopeRegions ONCE into nearbySlopesScratch for all 7 passes below
-    const nearbySlopes = this.nearbySlopesScratch;
-    nearbySlopes.length = 0;
-    const slopeBroadPad = radius + 2.5;
-    for (let i = 0; i < slopes.length; i++) {
-      const s = slopes[i];
-      const reachSpan = s.halfLength + s.halfWidth + slopeBroadPad;
-      if (
-        Math.abs(s.centerX - pos.x) <= reachSpan &&
-        Math.abs(s.centerZ - pos.z) <= reachSpan
-      ) {
-        nearbySlopes.push(s);
-      }
-    }
+    const nearbySlopes = this.collectNearbySlopes(slopes, pos, radius);
 
     // 1.25 Slope-first pre-evaluation so ascending/descending agents cleanly hand off onto
     // stair landings and rooftop decks instead of snagging on landing AABB lips.
@@ -291,39 +257,17 @@ export class CollisionResponseSystem {
 
     const localTerrainYPre = getTerrainHeightAt(pos.x, pos.z);
 
-    // 1.5 Pre-pass: Generalized OrientedSlopeRegion underside ceiling clamp when jumping under a walkable span
-    // Runs BEFORE horizontal ejection so jumping straight up under a tall-enough ramp hits the ceiling cleanly
-    // (hitCeiling = true, vel.y = 0) instead of being pushed sideways out from beneath the ramp.
-    for (let i = 0; i < nearbySlopes.length; i++) {
-      const s = nearbySlopes[i];
-      if (!evaluateOrientedSlopeAt(s, pos.x, pos.y, pos.z, radius, height, stepHeight, this.slopeEvalScratch)) {
-        continue;
-      }
-      if (this.slopeEvalScratch.hitsUndersideCeiling) {
-        const ceilingY = this.slopeEvalScratch.bottomY;
-        const clampedY = ceilingY - height - 0.005;
-        if (clampedY >= localTerrainYPre - 0.02) {
-          const pen = pos.y + height - ceilingY;
-          pos.y = clampedY;
-          if (vel.y > 0) vel.y = 0;
-          res.hitCeiling = true;
-          res.lastBlockerId = s.id;
-          this.recordContact(
-            entityId,
-            s.id,
-            'stair_ramp',
-            pos.x,
-            ceilingY,
-            pos.z,
-            -this.slopeEvalScratch.normalX,
-            -this.slopeEvalScratch.normalY,
-            -this.slopeEvalScratch.normalZ,
-            Math.max(0.01, pen),
-            Math.abs(vel.y)
-          );
-        }
-      }
-    }
+    this.applySlopeCeilingPrePass(
+      entityId,
+      nearbySlopes,
+      pos,
+      vel,
+      res,
+      radius,
+      height,
+      stepHeight,
+      localTerrainYPre
+    );
 
     // 2. Iterative horizontal & vertical capsule resolution (4 iterations prevent corner seam pushing)
     const maxIterations = 4;
@@ -547,22 +491,7 @@ export class CollisionResponseSystem {
       if (!anyCorrectionThisPass) break;
     }
 
-    if (res.hitWall && res.lastBlockerId) {
-      this.recordBlockedMovement(
-        entityId,
-        startX,
-        pos.y,
-        startZ,
-        vel.x * (1 / 60),
-        vel.z * (1 / 60),
-        pos.x - startX,
-        pos.z - startZ,
-        res.lastBlockerId,
-        res.wallNormalX,
-        0,
-        res.wallNormalZ
-      );
-    }
+    this.recordWallBlock(entityId, startX, startZ, pos, vel, res);
 
     // 2.5 Generalized OrientedSlopeRegion underside ceiling clamping (only when tall enough to stand/jump underneath;
     // never clamps pos.y below local terrain!)
@@ -815,5 +744,105 @@ export class CollisionResponseSystem {
       getVehicleSupportHeightAt,
       slopes
     );
+  }
+
+  private clampToWorldBounds(entityId: string, pos: THREE.Vector3, vel: THREE.Vector3, worldBoundLimit: number, res: CharacterMoveResult): void {
+    if (pos.x < -worldBoundLimit) {
+      pos.x = -worldBoundLimit;
+      if (vel.x < 0) vel.x = 0;
+      res.clampedWorldBounds = true;
+    } else if (pos.x > worldBoundLimit) {
+      pos.x = worldBoundLimit;
+      if (vel.x > 0) vel.x = 0;
+      res.clampedWorldBounds = true;
+    }
+    if (pos.z < -worldBoundLimit) {
+      pos.z = -worldBoundLimit;
+      if (vel.z < 0) vel.z = 0;
+      res.clampedWorldBounds = true;
+    } else if (pos.z > worldBoundLimit) {
+      pos.z = worldBoundLimit;
+      if (vel.z > 0) vel.z = 0;
+      res.clampedWorldBounds = true;
+    }
+    if (res.clampedWorldBounds) {
+      this.debugSystem.recordWorldBoundaryClamp(entityId, pos.x, pos.y, pos.z);
+    }
+
+  }
+
+  private collectNearbySlopes(slopes: readonly OrientedSlopeRegion[], pos: THREE.Vector3, radius: number): OrientedSlopeRegion[] {
+    const nearbySlopes = this.nearbySlopesScratch;
+    nearbySlopes.length = 0;
+    const slopeBroadPad = radius + 2.5;
+    for (let i = 0; i < slopes.length; i++) {
+      const s = slopes[i];
+      const reachSpan = s.halfLength + s.halfWidth + slopeBroadPad;
+      if (
+        Math.abs(s.centerX - pos.x) <= reachSpan &&
+        Math.abs(s.centerZ - pos.z) <= reachSpan
+      ) {
+        nearbySlopes.push(s);
+      }
+    }
+
+    return nearbySlopes;
+  }
+
+  private applySlopeCeilingPrePass(entityId: string, nearbySlopes: readonly OrientedSlopeRegion[], pos: THREE.Vector3, vel: THREE.Vector3, res: CharacterMoveResult, radius: number, height: number, stepHeight: number, localTerrainYPre: number): void {
+    // 1.5 Pre-pass: Generalized OrientedSlopeRegion underside ceiling clamp when jumping under a walkable span
+    // Runs BEFORE horizontal ejection so jumping straight up under a tall-enough ramp hits the ceiling cleanly
+    // (hitCeiling = true, vel.y = 0) instead of being pushed sideways out from beneath the ramp.
+    for (let i = 0; i < nearbySlopes.length; i++) {
+      const s = nearbySlopes[i];
+      if (!evaluateOrientedSlopeAt(s, pos.x, pos.y, pos.z, radius, height, stepHeight, this.slopeEvalScratch)) {
+        continue;
+      }
+      if (this.slopeEvalScratch.hitsUndersideCeiling) {
+        const ceilingY = this.slopeEvalScratch.bottomY;
+        const clampedY = ceilingY - height - 0.005;
+        if (clampedY >= localTerrainYPre - 0.02) {
+          const pen = pos.y + height - ceilingY;
+          pos.y = clampedY;
+          if (vel.y > 0) vel.y = 0;
+          res.hitCeiling = true;
+          res.lastBlockerId = s.id;
+          this.recordContact(
+            entityId,
+            s.id,
+            'stair_ramp',
+            pos.x,
+            ceilingY,
+            pos.z,
+            -this.slopeEvalScratch.normalX,
+            -this.slopeEvalScratch.normalY,
+            -this.slopeEvalScratch.normalZ,
+            Math.max(0.01, pen),
+            Math.abs(vel.y)
+          );
+        }
+      }
+    }
+
+  }
+
+  private recordWallBlock(entityId: string, startX: number, startZ: number, pos: THREE.Vector3, vel: THREE.Vector3, res: CharacterMoveResult): void {
+    if (res.hitWall && res.lastBlockerId) {
+      this.recordBlockedMovement(
+        entityId,
+        startX,
+        pos.y,
+        startZ,
+        vel.x * (1 / 60),
+        vel.z * (1 / 60),
+        pos.x - startX,
+        pos.z - startZ,
+        res.lastBlockerId,
+        res.wallNormalX,
+        0,
+        res.wallNormalZ
+      );
+    }
+
   }
 }
