@@ -507,6 +507,8 @@ export class EncounterDirector {
       recommendedMood: mapAdaptiveMusicStateToMood(adaptiveMusicState),
       alertText,
       subtitleText,
+      // Diagnostic only: nothing in the simulation reads this yet. Set-piece behaviour reaches the
+      // world through the cue, hazard and reinforcementSpec fields above; do not treat the id as wired.
       triggeredSetPieceId,
       searchlightDetectedPlayer,
       environmentalHazardDamage,

@@ -12,6 +12,7 @@ function configureMissionAt(world: SimulationWorld, baseFov: number): void {
     roadWaypoints: [],
     workerBridge: null,
     onSpawnDrone: null,
+    reinforcementSpawner: null,
     sustainmentContext: null,
   });
 }

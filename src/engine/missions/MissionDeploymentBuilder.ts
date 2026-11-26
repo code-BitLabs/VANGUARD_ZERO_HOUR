@@ -156,6 +156,7 @@ export class MissionDeploymentBuilder {
       workerBridge: this.deps.state.workerBridge,
       scope,
       onSpawnDrone: null,
+      reinforcementSpawner: null,
       sustainmentContext: this.deps.getSustainmentContext,
     });
 

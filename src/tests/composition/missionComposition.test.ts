@@ -30,6 +30,7 @@ function deploy(c: ComposedWorld, mode: 'solo' | 'fireteam'): void {
     workerBridge: null,
     scope: probeScope,
     onSpawnDrone: null,
+    reinforcementSpawner: null,
     sustainmentContext: null,
   });
 
@@ -90,6 +91,25 @@ describe('mission composition (seams are live)', () => {
     composed.world.getMissionWiringSnapshot().onSpawnDrone?.(4, 2, 4);
 
     expect(spawn).toHaveBeenCalledWith(4, 2, 4, probeScope);
+    composed.dispose();
+  });
+
+  it('5. the default reinforcement spawner is installed and populates the enemy registry', () => {
+    deploy(composed, 'fireteam');
+    const spawner = composed.world.getMissionWiringSnapshot().reinforcementSpawner;
+    expect(spawner).not.toBeNull();
+    if (spawner === null) throw new Error('default reinforcement spawner must be installed');
+
+    const before = composed.world.enemies.getActiveCount();
+    spawner({
+      archetype: 'infantry',
+      count: 2,
+      spawnPos: { x: 6, y: 0, z: -4 },
+      radius: 2,
+      radioCallout: 'Reinforcements inbound.',
+    });
+
+    expect(composed.world.enemies.getActiveCount()).toBe(before + 2);
     composed.dispose();
   });
 });

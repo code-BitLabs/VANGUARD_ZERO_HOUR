@@ -19,6 +19,7 @@ describe('applyMissionDeployment', () => {
       workerBridge: null,
       scope: 'mission:1',
       onSpawnDrone: null,
+      reinforcementSpawner: null,
       sustainmentContext: null,
     });
 
@@ -41,6 +42,7 @@ describe('applyMissionDeployment', () => {
       workerBridge: null,
       scope: 'mission:7',
       onSpawnDrone: null,
+      reinforcementSpawner: null,
       sustainmentContext: null,
     });
 
@@ -63,6 +65,7 @@ describe('applyMissionDeployment', () => {
       workerBridge: null,
       scope: 'mission:7',
       onSpawnDrone: explicit,
+      reinforcementSpawner: null,
       sustainmentContext: null,
     });
 

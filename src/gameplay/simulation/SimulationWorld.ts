@@ -27,7 +27,10 @@ import { TacticalGuidanceSystem } from '@/src/gameplay/interactables/TacticalGui
 import { VehicleManager } from '@/src/gameplay/vehicles/VehicleManager';
 import { WeaponSystem } from '@/src/gameplay/weapons/WeaponSystem';
 import { MissionDirector } from '@/src/gameplay/missions/MissionDirector';
-import { EncounterDirector } from '@/src/gameplay/missions/EncounterDirector';
+import {
+  EncounterDirector,
+  type ReinforcementWaveSpec,
+} from '@/src/gameplay/missions/EncounterDirector';
 import { SoloEncounterDirector } from '@/src/gameplay/missions/SoloEncounterDirector';
 import type { MissionConfig } from '@/src/schemas/mission.schema';
 import { VFXPool } from '@/src/effects/VFXPool';
@@ -86,6 +89,11 @@ export interface MissionDeploymentConfig {
   /** Null keeps whatever bridge a previous deployment installed. */
   readonly workerBridge: WorkerBridge | null;
   readonly onSpawnDrone: ((x: number, y: number, z: number) => void) | null;
+  /**
+   * Mission-scoped spawner for scripted set-piece reinforcements. The world has no `ResourceScope`,
+   * so the deployment owns the enemy spawn and the world only decides *when*.
+   */
+  readonly reinforcementSpawner: ((spec: ReinforcementWaveSpec) => void) | null;
   /** Authoritative sustainment context builder; null falls back to a world-local builder. */
   readonly sustainmentContext: (() => SustainmentContext) | null;
 }
@@ -99,6 +107,7 @@ export interface MissionWiringSnapshot {
   readonly roadWaypoints: readonly THREE.Vector3[];
   readonly workerBridge: WorkerBridge | null;
   readonly onSpawnDrone: ((x: number, y: number, z: number) => void) | null;
+  readonly reinforcementSpawner: ((spec: ReinforcementWaveSpec) => void) | null;
   readonly hasSustainmentContext: boolean;
 }
 
@@ -180,6 +189,7 @@ export class SimulationWorld implements IResettable {
   private coverNodes: THREE.Vector3[] = [];
   private roadWaypoints: THREE.Vector3[] = [];
   private onSpawnDroneCallback: ((x: number, y: number, z: number) => void) | null = null;
+  private reinforcementSpawner: ((spec: ReinforcementWaveSpec) => void) | null = null;
   private sustainmentContextProvider: (() => SustainmentContext) | null = null;
 
   private readonly resettables: IResettable[] = [];
@@ -403,6 +413,7 @@ export class SimulationWorld implements IResettable {
     this.roadWaypoints = config.roadWaypoints;
     if (config.workerBridge) this.setWorkerBridge(config.workerBridge);
     this.onSpawnDroneCallback = config.onSpawnDrone;
+    this.reinforcementSpawner = config.reinforcementSpawner;
     this.sustainmentContextProvider = config.sustainmentContext;
   }
 
@@ -424,6 +435,7 @@ export class SimulationWorld implements IResettable {
       roadWaypoints: this.roadWaypoints,
       workerBridge: this.workerBridge,
       onSpawnDrone: this.onSpawnDroneCallback,
+      reinforcementSpawner: this.reinforcementSpawner,
       hasSustainmentContext: this.sustainmentContextProvider !== null,
     };
   }
@@ -848,6 +860,14 @@ export class SimulationWorld implements IResettable {
           this.cueBuffer.pushUiAlert(encounterOut.environmentalHazardLabel, 1.8);
         }
       }
+      if (encounterOut.reinforcementSpec) {
+        // The world owns *when* a scripted wave arrives; the deployment seam owns *how* it spawns,
+        // because only the deployment holds the mission `ResourceScope`.
+        this.reinforcementSpawner?.(encounterOut.reinforcementSpec);
+        if (encounterOut.reinforcementSpec.radioCallout) {
+          this.cueBuffer.pushUiAlert(encounterOut.reinforcementSpec.radioCallout, 3.0);
+        }
+      }
 
       if (this.config.deploymentMode === 'solo') {
         const activeWepSolo = this.weapons.getActiveState();
@@ -1063,6 +1083,10 @@ export class SimulationWorld implements IResettable {
     // teardown route (unload, dispose, in-place restart) because they all funnel through reset().
     this.workerBridge = null;
     this.enemies.setWorkerBridge(null);
+    // Deployment callbacks are mission-scoped too: they close over the world and the previous
+    // mission's ResourceScope. A tick landing in the unload->redeploy window must not fire them.
+    this.onSpawnDroneCallback = null;
+    this.reinforcementSpawner = null;
     this.cueBuffer.clear();
   }
 

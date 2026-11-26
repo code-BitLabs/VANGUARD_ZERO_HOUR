@@ -17,6 +17,7 @@ describe('vehicle camera reaches the render camera', () => {
       workerBridge: null,
       scope: 'mission:probe',
       onSpawnDrone: null,
+      reinforcementSpawner: null,
       sustainmentContext: null,
     });
 
