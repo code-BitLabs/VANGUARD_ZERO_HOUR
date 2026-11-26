@@ -592,6 +592,9 @@ export class WorkerBridge {
 
   flushCollisionRegionUpdates(spatialHash: SpatialBroadphasePort): boolean {
     if (!this.pendingRegionDirty) return false;
+    // Keep the region pending while the worker is unavailable: clearing it here would silently drop
+    // the destruction delta before a later flush can apply it.
+    if (!this.synchronousMode && (!this.worker || !this.healthy)) return false;
     const minX = this.pendingMinX;
     const minZ = this.pendingMinZ;
     const maxX = this.pendingMaxX;

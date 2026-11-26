@@ -195,4 +195,28 @@ describe('WorkerBridge retained collision topology', () => {
     expect(readBlockedByte(replayed, COVERED_CELL_INDEX)).toBe(0);
     bridge.dispose();
   });
+
+  it('keeps a pending collision region when the worker is unhealthy and applies it after recovery', async () => {
+    vi.stubGlobal('Worker', TransferDetachingWorker);
+    const port = new MutableBroadphase();
+    const bridge = new WorkerBridge(new ResourceManager(), 'mission:pending-region');
+    bridge.uploadCollisionGrid(port);
+
+    const first = TransferDetachingWorker.instances[0];
+    bridge.scheduleCollisionRegionUpdate(-4, -4, 4, 4);
+    expect(bridge.hasPendingCollisionRegionUpdate()).toBe(true);
+
+    first.onerror?.(new Event('error'));
+    expect(bridge.isHealthy()).toBe(false);
+    expect(bridge.flushCollisionRegionUpdates(port)).toBe(false);
+    expect(bridge.hasPendingCollisionRegionUpdate()).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(120);
+    expect(bridge.isHealthy()).toBe(true);
+    const recovered = TransferDetachingWorker.instances[1];
+    expect(bridge.flushCollisionRegionUpdates(port)).toBe(true);
+    expect(bridge.hasPendingCollisionRegionUpdate()).toBe(false);
+    expect(recovered.posted.some((m) => m.type === 'update_cells')).toBe(true);
+    bridge.dispose();
+  });
 });
