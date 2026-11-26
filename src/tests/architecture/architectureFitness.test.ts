@@ -466,4 +466,33 @@ describe('Architecture Fitness Gates (Rules A, A2, B, C, E, F)', () => {
 
     expect(orphanFiles).toEqual([]);
   });
+
+  it('Rule I: gameplay must not construct render objects (ratchet allowlist)', () => {
+    // These files still build meshes/materials/scenes inside gameplay. The count may only go
+    // down. Removing an entry requires moving that construction into a rendering-side presenter.
+    const RENDER_CONSTRUCTION_ALLOWLIST = new Set<string>([
+      'src/gameplay/ai/EnemyManager.ts', // perception laser Line + BufferGeometry
+      'src/gameplay/combat/ExplosiveManager.ts', // C4 preview/blast meshes + blast geometries + Group
+      'src/gameplay/combat/ProjectileManager.ts', // projectile meshes + cylinder geometries + Group
+      'src/gameplay/interactables/HealthPickupManager.ts', // pickup meshes + box/cone/ring geometries + Groups
+      'src/gameplay/simulation/SimulationWorld.ts', // world Scene + view-model Scene + PerspectiveCamera
+      'src/gameplay/squad/FriendlyOperatorRigBuilder.ts', // operator rig meshes + box/cylinder geometries + Groups
+      'src/gameplay/squad/FriendlySquadManager.ts', // squad root Group
+      'src/gameplay/vehicles/VehicleManager.ts', // vehicle/prewarm-probe Mesh + box geometry
+      'src/gameplay/weapons/WeaponSystem.ts', // view-model root Group
+    ]);
+    const RENDER_CONSTRUCTION_PATTERN =
+      /new\s+THREE\.(Mesh|Scene|PerspectiveCamera|OrthographicCamera|[A-Za-z]*Material|[A-Za-z]*Geometry|Group|Line|Points|Sprite|Texture)\b/;
+
+    const offenders: string[] = [];
+    for (const file of absFiles) {
+      const rel = toRel(file);
+      if (!rel.startsWith('src/gameplay/')) continue;
+      const content = fs.readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
+      if (RENDER_CONSTRUCTION_PATTERN.test(content) && !RENDER_CONSTRUCTION_ALLOWLIST.has(rel)) {
+        offenders.push(rel);
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
 });
