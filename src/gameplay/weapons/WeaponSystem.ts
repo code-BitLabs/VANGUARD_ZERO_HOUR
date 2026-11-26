@@ -27,12 +27,8 @@ import {
 } from '@/src/gameplay/missions/MissionCheckpoint';
 import { PlayerController } from '@/src/gameplay/player/PlayerController';
 import { HomingTarget, ProjectileManager } from '@/src/gameplay/combat/ProjectileManager';
-import {
-  WEAPON_ANIM_PROFILES,
-} from './WeaponAnimProfiles';
-import {
-  computeCurrentReloadStage,
-} from './WeaponActionFsm';
+import { WEAPON_ANIM_PROFILES } from './WeaponAnimProfiles';
+import { ReloadCycle } from './ReloadCycle';
 import {
   tickRecoilDecay,
 } from './WeaponRecoilAndSpread';
@@ -112,12 +108,7 @@ export class WeaponSystem implements IResettable {
   private viewModelContainer = new THREE.Group();
 
   private burstRemaining = 0;
-  private reloadTimer = 0;
-  private activeReloadTotalSec = 0;
-  private isTacticalReload = false;
-  private shotgunShellIntervalSec = 0;
-  private shotgunShellAccumSec = 0;
-  public isReloading = false;
+  private readonly reload = new ReloadCycle();
   private equipTimer = 0;
   private sprintToFireTimer = 0;
   private wasSprinting = false;
@@ -127,7 +118,6 @@ export class WeaponSystem implements IResettable {
   public recoilKickRoll = 0;
   public recoilRollSign = 1;
   private shotAnimAge = 99;
-  private lastReloadStage: 'READY' | 'MAG_OUT' | 'MAG_IN' | 'CHAMBER' = 'READY';
   private postShotCycleSoundPlayed = true;
 
   public isAds = false;
@@ -142,38 +132,16 @@ export class WeaponSystem implements IResettable {
   private headshotDamageScale = 1.0;
   private bodyDamageScale = 1.0;
 
+  public get isReloading(): boolean {
+    return this.reload.isReloading;
+  }
+
   public requestReload(): boolean {
     const state = this.getActiveState();
     const cfg = state.config;
-    if (
-      this.isReloading ||
-      this.equipTimer > 0 ||
-      state.ammoInMag >= state.magSize ||
-      state.reserveAmmo <= 0
-    ) {
+    if (!this.reload.begin(cfg, state.ammoInMag, state.magSize, state.reserveAmmo, this.equipTimer)) {
       return false;
     }
-    this.isReloading = true;
-    const isShotgunShellReload = cfg.id === 'shotgun';
-    const tactical = state.ammoInMag > 0 && cfg.category !== 'launcher' && !isShotgunShellReload;
-    this.isTacticalReload = tactical;
-    if (isShotgunShellReload) {
-      const needed = Math.max(1, state.magSize - state.ammoInMag);
-      const toLoad = Math.max(1, Math.min(needed, state.reserveAmmo));
-      const totalShotgunSec = Math.max(
-        0.55,
-        cfg.reloadTimeSec * (toLoad / Math.max(1, state.magSize))
-      );
-      this.activeReloadTotalSec = totalShotgunSec;
-      this.reloadTimer = totalShotgunSec;
-      this.shotgunShellIntervalSec = totalShotgunSec / toLoad;
-      this.shotgunShellAccumSec = 0;
-    } else {
-      const totalMagSec = tactical ? cfg.reloadTimeSec * 0.8 : cfg.reloadTimeSec * 1.05;
-      this.activeReloadTotalSec = totalMagSec;
-      this.reloadTimer = totalMagSec;
-    }
-    this.lastReloadStage = 'MAG_OUT';
     this.audio.playReloadStageFoley(cfg.id, 'MAG_OUT');
     return true;
   }
@@ -277,14 +245,8 @@ export class WeaponSystem implements IResettable {
         fireCooldownSec: 0,
       });
     }
-    this.isReloading = false;
-    this.reloadTimer = 0;
-    this.activeReloadTotalSec = 0;
+    this.reload.reset();
     this.accumulatedSimTime = 0;
-    this.isTacticalReload = false;
-    this.shotgunShellIntervalSec = 0;
-    this.shotgunShellAccumSec = 0;
-    this.lastReloadStage = 'READY';
     this.postShotCycleSoundPlayed = true;
     this.audio.cancelReloadFoley();
     this.burstRemaining = 0;
@@ -472,14 +434,8 @@ export class WeaponSystem implements IResettable {
     incompleteObjectives: ReadonlyArray<{ type: ObjectiveType; actionMeta?: ObjectiveActionMetadata }>,
     availableWeaponIds?: ReadonlySet<WeaponId>
   ): void {
-    this.isReloading = false;
-    this.reloadTimer = 0;
-    this.activeReloadTotalSec = 0;
+    this.reload.reset();
     this.accumulatedSimTime = 0;
-    this.isTacticalReload = false;
-    this.shotgunShellIntervalSec = 0;
-    this.shotgunShellAccumSec = 0;
-    this.lastReloadStage = 'READY';
     this.postShotCycleSoundPlayed = true;
     this.audio.cancelReloadFoley();
     this.burstRemaining = 0;
@@ -556,18 +512,15 @@ export class WeaponSystem implements IResettable {
       this.animator.curPosZ = hip[2];
     }
 
-    if (this.isReloading || this.lastReloadStage !== 'READY') {
+    if (this.reload.hasActiveReload) {
       this.audio?.cancelReloadFoley();
-      this.animator.animGraph.handleInterruption('weapon_switch_cancels_reload', this.lastReloadStage);
+      this.animator.animGraph.handleInterruption(
+        'weapon_switch_cancels_reload',
+        this.reload.interrupt()
+      );
     }
-    this.isReloading = false;
-    this.reloadTimer = 0;
-    this.activeReloadTotalSec = 0;
+    this.reload.reset();
     this.accumulatedSimTime = 0;
-    this.isTacticalReload = false;
-    this.shotgunShellIntervalSec = 0;
-    this.shotgunShellAccumSec = 0;
-    this.lastReloadStage = 'READY';
     this.postShotCycleSoundPlayed = true;
     this.animator.reloadBlend = 0;
     this.burstRemaining = 0;
@@ -609,30 +562,15 @@ export class WeaponSystem implements IResettable {
   }
 
   getReloadProgress(): number {
-    if (!this.isReloading) return 0;
-    const st = this.getActiveState();
-    const total = Math.max(0.05, this.activeReloadTotalSec || st.config.reloadTimeSec);
-    return Math.min(1, Math.max(0, 1 - this.reloadTimer / total));
+    return this.reload.progress(this.getActiveState().config.reloadTimeSec);
   }
 
   isTacticalReloadActive(): boolean {
-    return this.isReloading && this.isTacticalReload;
+    return this.reload.isTactical;
   }
 
   getReloadStage(): WeaponReloadStage {
-    if (!this.isReloading) return 'READY';
-    return computeCurrentReloadStage({
-      isReloading: this.isReloading,
-      reloadTimer: this.reloadTimer,
-      activeReloadTotalSec: this.activeReloadTotalSec,
-      isTacticalReload: this.isTacticalReload,
-      shotgunShellIntervalSec: this.shotgunShellIntervalSec,
-      shotgunShellAccumSec: this.shotgunShellAccumSec,
-      lastReloadStage: this.lastReloadStage,
-      equipTimer: this.equipTimer,
-      burstRemaining: this.burstRemaining,
-      sprintToFireTimer: this.sprintToFireTimer,
-    });
+    return this.reload.stage();
   }
 
   getEquipTimerSec(): number {
@@ -673,10 +611,8 @@ export class WeaponSystem implements IResettable {
 
     // Life safety: dead player cannot cycle, fire, or reload weapons
     if (!player.alive) {
-      if (this.isReloading || this.lastReloadStage !== 'READY') {
-        this.isReloading = false;
-        this.reloadTimer = 0;
-        this.lastReloadStage = 'READY';
+      if (this.reload.hasActiveReload) {
+        this.reload.reset();
         this.audio.cancelReloadFoley();
       }
       this.viewPresenter?.triggerMuzzleFlash(this.activeWeaponId, 0);
@@ -721,10 +657,8 @@ export class WeaponSystem implements IResettable {
     // Hide viewmodel while driving a vehicle
     this.viewPresenter?.setVisible(!inVehicle && !this.isScoped);
     if (inVehicle) {
-      if (this.isReloading || this.lastReloadStage !== 'READY') {
-        this.isReloading = false;
-        this.reloadTimer = 0;
-        this.lastReloadStage = 'READY';
+      if (this.reload.hasActiveReload) {
+        this.reload.reset();
         this.audio.cancelReloadFoley();
       }
       this.isAds = false;
@@ -810,14 +744,7 @@ export class WeaponSystem implements IResettable {
       state.fireCooldownSec <= 0 &&
       this.equipTimer <= 0
     ) {
-      const interruptedStage = this.lastReloadStage;
-      this.isReloading = false;
-      this.reloadTimer = 0;
-      this.activeReloadTotalSec = 0;
-      this.isTacticalReload = false;
-      this.shotgunShellIntervalSec = 0;
-      this.shotgunShellAccumSec = 0;
-      this.lastReloadStage = 'READY';
+      const interruptedStage = this.reload.interrupt();
       this.audio.cancelReloadFoley();
       this.animator.animGraph.handleInterruption('weapon_switch_cancels_reload', interruptedStage);
     }
@@ -831,68 +758,29 @@ export class WeaponSystem implements IResettable {
       (input.wasActionPressed('reload') ||
         (state.ammoInMag === 0 && (input.isActionHeld('fire') || input.wasActionPressed('fire'))))
     ) {
-      this.isReloading = true;
-      const isShotgunShellReload = cfg.id === 'shotgun';
-      const tactical = state.ammoInMag > 0 && cfg.category !== 'launcher' && !isShotgunShellReload;
-      this.isTacticalReload = tactical;
-      if (isShotgunShellReload) {
-        const needed = Math.max(1, state.magSize - state.ammoInMag);
-        const toLoad = Math.max(1, Math.min(needed, state.reserveAmmo));
-        const totalShotgunSec = Math.max(
-          0.55,
-          cfg.reloadTimeSec * (toLoad / Math.max(1, state.magSize))
-        );
-        this.activeReloadTotalSec = totalShotgunSec;
-        this.reloadTimer = totalShotgunSec;
-        this.shotgunShellIntervalSec = totalShotgunSec / toLoad;
-        this.shotgunShellAccumSec = 0;
-      } else {
-        // Tactical reload (retained chamber round) completes ~20% faster than dry empty reload
-        const totalMagSec = tactical ? cfg.reloadTimeSec * 0.8 : cfg.reloadTimeSec * 1.05;
-        this.activeReloadTotalSec = totalMagSec;
-        this.reloadTimer = totalMagSec;
-        this.shotgunShellIntervalSec = 0;
-        this.shotgunShellAccumSec = 0;
+      if (this.reload.begin(cfg, state.ammoInMag, state.magSize, state.reserveAmmo, this.equipTimer)) {
+        this.burstRemaining = 0;
+        this.audio.playReloadStageFoley(cfg.id, 'MAG_OUT');
+        // Distinct close-quarters mechanical sound event (separate from gunshot & bullet impact)
+        player.emitAcousticEvent(5.5, this.accumulatedSimTime);
       }
-      this.burstRemaining = 0;
-      this.lastReloadStage = 'MAG_OUT';
-      this.audio.playReloadStageFoley(cfg.id, 'MAG_OUT');
-      // Distinct close-quarters mechanical sound event (separate from gunshot & bullet impact)
-      player.emitAcousticEvent(5.5, this.accumulatedSimTime);
     }
 
     if (this.isReloading) {
-      this.reloadTimer -= dt;
-      if (cfg.id === 'shotgun' && this.shotgunShellIntervalSec > 0) {
-        this.shotgunShellAccumSec += dt;
-        while (
-          this.shotgunShellAccumSec >= this.shotgunShellIntervalSec &&
-          state.ammoInMag < state.magSize &&
-          state.reserveAmmo > 0
-        ) {
-          this.shotgunShellAccumSec -= this.shotgunShellIntervalSec;
-          state.ammoInMag++;
-          state.reserveAmmo--;
+      const tick = this.reload.tick(
+        dt,
+        cfg.id,
+        state.ammoInMag,
+        state.magSize,
+        state.reserveAmmo,
+        {
+          onStageChanged: (stage) => {
+            if (stage !== 'READY') this.audio.playReloadStageFoley(cfg.id, stage);
+          },
         }
-      }
-      if (this.reloadTimer <= 0) {
-        const needed = state.magSize - state.ammoInMag;
-        const transfer = Math.min(needed, state.reserveAmmo);
-        state.ammoInMag += transfer;
-        state.reserveAmmo -= transfer;
-        this.isReloading = false;
-        this.activeReloadTotalSec = 0;
-        this.isTacticalReload = false;
-        this.shotgunShellIntervalSec = 0;
-        this.shotgunShellAccumSec = 0;
-        this.lastReloadStage = 'READY';
-      } else {
-        const curStage = this.getReloadStage();
-        if (curStage !== this.lastReloadStage && curStage !== 'READY') {
-          this.lastReloadStage = curStage;
-          this.audio.playReloadStageFoley(cfg.id, curStage);
-        }
-      }
+      );
+      state.ammoInMag = tick.ammoInMag;
+      state.reserveAmmo = tick.reserveAmmo;
     }
 
     // ADS & Sniper Scope (entering ADS immediately cancels sprint in PlayerController; paused while vaulting)

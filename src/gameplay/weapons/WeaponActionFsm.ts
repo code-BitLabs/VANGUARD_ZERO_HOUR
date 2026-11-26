@@ -1,7 +1,7 @@
 import type { WeaponConfig, WeaponId } from '@/src/schemas/weapon.schema';
 import type { WeaponReloadStage } from '@/src/gameplay/contracts/WeaponViewContracts';
 
-export interface WeaponActionState {
+export interface WeaponReloadState {
   isReloading: boolean;
   reloadTimer: number;
   activeReloadTotalSec: number;
@@ -9,12 +9,9 @@ export interface WeaponActionState {
   shotgunShellIntervalSec: number;
   shotgunShellAccumSec: number;
   lastReloadStage: WeaponReloadStage;
-  equipTimer: number;
-  burstRemaining: number;
-  sprintToFireTimer: number;
 }
 
-export function createInitialWeaponActionState(): WeaponActionState {
+export function createInitialReloadState(): WeaponReloadState {
   return {
     isReloading: false,
     reloadTimer: 0,
@@ -23,18 +20,17 @@ export function createInitialWeaponActionState(): WeaponActionState {
     shotgunShellIntervalSec: 0,
     shotgunShellAccumSec: 0,
     lastReloadStage: 'READY',
-    equipTimer: 0,
-    burstRemaining: 0,
-    sprintToFireTimer: 0,
   };
 }
 
 export interface StartReloadParams {
-  state: WeaponActionState;
+  state: WeaponReloadState;
   cfg: WeaponConfig;
   ammoInMag: number;
   magSize: number;
   reserveAmmo: number;
+  /** Weapon draw timer; a reload cannot start while the weapon is still being equipped. */
+  equipTimer: number;
 }
 
 /**
@@ -42,13 +38,8 @@ export interface StartReloadParams {
  * and setting up shotgun shell-by-shell intervals if applicable.
  */
 export function startWeaponReload(params: StartReloadParams): boolean {
-  const { state, cfg, ammoInMag, magSize, reserveAmmo } = params;
-  if (
-    state.isReloading ||
-    state.equipTimer > 0 ||
-    ammoInMag >= magSize ||
-    reserveAmmo <= 0
-  ) {
+  const { state, cfg, ammoInMag, magSize, reserveAmmo, equipTimer } = params;
+  if (state.isReloading || equipTimer > 0 || ammoInMag >= magSize || reserveAmmo <= 0) {
     return false;
   }
 
@@ -76,13 +67,12 @@ export function startWeaponReload(params: StartReloadParams): boolean {
     state.shotgunShellAccumSec = 0;
   }
 
-  state.burstRemaining = 0;
   state.lastReloadStage = 'MAG_OUT';
   return true;
 }
 
 export interface TickReloadParams {
-  state: WeaponActionState;
+  state: WeaponReloadState;
   dt: number;
   weaponId: WeaponId;
   ammoInMag: number;
@@ -112,7 +102,6 @@ export function tickWeaponReload(params: TickReloadParams): {
 
   state.reloadTimer -= dt;
 
-  // Shotgun incremental shell feed
   if (weaponId === 'shotgun' && state.shotgunShellIntervalSec > 0) {
     state.shotgunShellAccumSec += dt;
     while (
@@ -144,7 +133,6 @@ export function tickWeaponReload(params: TickReloadParams): {
     return { ammoInMag, reserveAmmo, completed: true };
   }
 
-  // Update current stage
   const curStage = computeCurrentReloadStage(state);
   if (curStage !== state.lastReloadStage && curStage !== 'READY') {
     state.lastReloadStage = curStage;
@@ -157,7 +145,7 @@ export function tickWeaponReload(params: TickReloadParams): {
 /**
  * Maps remaining reload progress to standard 3-phase magazine stages.
  */
-export function computeCurrentReloadStage(state: WeaponActionState): WeaponReloadStage {
+export function computeCurrentReloadStage(state: WeaponReloadState): WeaponReloadStage {
   if (!state.isReloading || state.activeReloadTotalSec <= 0) return 'READY';
   const prog = 1 - Math.max(0, Math.min(1, state.reloadTimer / state.activeReloadTotalSec));
   if (prog < 0.38) return 'MAG_OUT';
@@ -168,7 +156,7 @@ export function computeCurrentReloadStage(state: WeaponActionState): WeaponReloa
 /**
  * Interrupts reload cleanly (e.g. on weapon swap, sprint cancel, or shotgun fire tap).
  */
-export function interruptWeaponReload(state: WeaponActionState): WeaponReloadStage {
+export function interruptWeaponReload(state: WeaponReloadState): WeaponReloadStage {
   const interruptedStage = state.lastReloadStage;
   state.isReloading = false;
   state.reloadTimer = 0;
