@@ -547,4 +547,40 @@ describe('Architecture Fitness Gates (Rules A, A2, B, C, E, F)', () => {
     }
     expect(violations).toEqual([]);
   });
+
+  it('Rule M: the count of gameplay methods with no non-test caller may not increase', () => {
+    // Known limitation: destructured references and string-keyed dispatch are invisible to this scan.
+    // The number is a proxy, not a verdict. It exists to stop the metric getting worse, which is all
+    // it is used for. Do not "fix" a rise by raising BASELINE.
+    const METHOD_DECL = /^\s+(?:public\s+)?([a-zA-Z_][a-zA-Z0-9_]*)\s*\(/gm;
+    const SKIP = new Set(['constructor', 'if', 'for', 'while', 'switch', 'catch', 'return']);
+
+    const productionSources: string[] = [];
+    for (const file of absFiles) {
+      const rel = toRel(file);
+      if (rel.includes('/tests/')) continue;
+      productionSources.push(
+        fs.readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '')
+      );
+    }
+    const allProduction = productionSources.join('\n');
+
+    let zeroCaller = 0;
+    for (const file of absFiles) {
+      const rel = toRel(file);
+      if (!rel.startsWith('src/gameplay/') || rel.includes('/tests/')) continue;
+      const content = fs.readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
+      let m: RegExpExecArray | null;
+      METHOD_DECL.lastIndex = 0;
+      while ((m = METHOD_DECL.exec(content)) !== null) {
+        const name = m[1];
+        if (SKIP.has(name)) continue;
+        if (new RegExp(`\\.${name}\\s*\\(`).test(allProduction)) continue;
+        zeroCaller++;
+      }
+    }
+
+    const BASELINE = 162; // measured 2026-11-26; may only decrease
+    expect(zeroCaller).toBeLessThanOrEqual(BASELINE);
+  });
 });
