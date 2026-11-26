@@ -17,6 +17,7 @@ function configure(world: SimulationWorld, bridge: never): void {
     roadWaypoints: [],
     workerBridge: bridge,
     onSpawnDrone: null,
+    reinforcementSpawner: null,
     sustainmentContext: null,
   });
 }

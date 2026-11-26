@@ -22,6 +22,7 @@ describe('SimulationWorld.configureMission', () => {
       roadWaypoints: [],
       workerBridge: null,
       onSpawnDrone: null,
+      reinforcementSpawner: null,
       sustainmentContext: null,
     });
 
@@ -46,6 +47,7 @@ describe('SimulationWorld.configureMission', () => {
       roadWaypoints: waypoints,
       workerBridge: bridge,
       onSpawnDrone,
+      reinforcementSpawner: null,
       sustainmentContext: null,
     });
 
@@ -71,6 +73,7 @@ describe('SimulationWorld.configureMission', () => {
       roadWaypoints: [],
       workerBridge: bridge,
       onSpawnDrone: null,
+      reinforcementSpawner: null,
       sustainmentContext: null,
     });
     const first = world.getMissionWiringSnapshot().workerBridge;
@@ -83,6 +86,7 @@ describe('SimulationWorld.configureMission', () => {
       roadWaypoints: [],
       workerBridge: null,
       onSpawnDrone: null,
+      reinforcementSpawner: null,
       sustainmentContext: null,
     });
 
@@ -99,6 +103,7 @@ describe('SimulationWorld.configureMission', () => {
       roadWaypoints: [],
       workerBridge: makeBridgeStub(),
       onSpawnDrone: null,
+      reinforcementSpawner: null,
       sustainmentContext: null,
     });
     expect(world.getMissionWiringSnapshot().workerBridge).not.toBeNull();
@@ -118,6 +123,7 @@ describe('SimulationWorld.configureMission', () => {
       roadWaypoints: [],
       workerBridge: null,
       onSpawnDrone: null,
+      reinforcementSpawner: null,
       sustainmentContext: () => ({}) as never,
     });
 

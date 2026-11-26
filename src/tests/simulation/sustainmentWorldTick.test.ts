@@ -53,6 +53,7 @@ describe('sustainment tick context', () => {
       roadWaypoints: [],
       workerBridge: null,
       onSpawnDrone: null,
+      reinforcementSpawner: null,
       sustainmentContext: () => provided,
     });
 
