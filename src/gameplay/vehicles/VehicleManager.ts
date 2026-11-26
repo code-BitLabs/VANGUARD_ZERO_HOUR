@@ -794,6 +794,10 @@ export class VehicleManager implements IResettable {
     // Multi-mode VehicleCameraRig (Chase, Driver FPV, Gunner Turret, Tactical Orbit)
     this.cameraRig.updateCamera(dt, v, player, camera, collision, baseFov, hasManualLookInput);
 
+    // The turret ships with a spawn cooldown and the hostile AI ticks its own; the player-driven
+    // path must advance it too or the roof turret can never reach zero and never fires.
+    v.turretFireCooldown = Math.max(0, v.turretFireCooldown - dt);
+
     this.tryPlayerTurretFire(v, input, player, camera, gunPitch, onTurretHitEnemyCheck);
     return false;
   }
