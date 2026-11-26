@@ -713,6 +713,8 @@ export class CollisionResponseSystem {
           res.wallNormalX = 0;
           res.wallNormalY = -1;
           res.wallNormalZ = 0;
+          // A vertical snap is still a correction: the solve must re-test the moved capsule.
+          anyCorrectionThisPass = true;
           this.recordContact(
             entityId,
             box.id,
@@ -758,6 +760,7 @@ export class CollisionResponseSystem {
           pos.y = box.maxY;
           if (vel.y < 0) vel.y = 0;
           res.grounded = true;
+          anyCorrectionThisPass = true;
           continue;
         }
       }
@@ -789,6 +792,7 @@ export class CollisionResponseSystem {
           if (vel.y < 0) vel.y = 0;
           res.grounded = true;
           res.steppedUp = true;
+          anyCorrectionThisPass = true;
           continue;
         }
       }
