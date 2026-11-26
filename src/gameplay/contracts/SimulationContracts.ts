@@ -14,8 +14,6 @@ export interface SimulationClockPort {
   advanceTick(): void;
   reset(tickIndex?: number): void;
   nextSequenceId(prefix?: string): string;
-  captureState(): { tickIndex: number; sequenceCounter: number };
-  restoreState(state: { tickIndex: number; sequenceCounter: number }): void;
 }
 
 /**

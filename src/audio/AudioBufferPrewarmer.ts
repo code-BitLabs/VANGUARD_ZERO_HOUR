@@ -54,10 +54,6 @@ export class AudioBufferPrewarmer {
     this.queue.length = 0;
   }
 
-  public getPendingCount(): number {
-    return this.queue.length;
-  }
-
   private readonly runSlice = (): void => {
     this.timerId = null;
     if (!this.deps.isReady() || this.queue.length === 0) return;

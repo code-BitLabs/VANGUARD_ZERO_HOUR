@@ -86,14 +86,6 @@ export class MissionPackRegistry implements IResettable {
     return this.missionLookup.get(missionId);
   }
 
-  public getAllPacks(): readonly MissionPackDefinition[] {
-    return Array.from(this.packs.values());
-  }
-
-  public getAllMissions(): readonly MissionDefinition[] {
-    return Array.from(this.missionLookup.values());
-  }
-
   public reset(): void {
     this.packs.clear();
     this.missionLookup.clear();

@@ -634,13 +634,6 @@ export class PbrMaterialLibrary {
     this.onMaterialCreated = cb;
   }
 
-  public setAnisotropy(level: number): void {
-    this.anisotropy = Math.max(1, Math.min(8, Math.round(level)));
-    for (const tex of this.textures) {
-      tex.anisotropy = this.anisotropy;
-    }
-  }
-
   public markTexturesNeedUpdate(): void {
     for (const tex of this.textures) {
       tex.needsUpdate = true;
@@ -705,10 +698,6 @@ export class PbrMaterialLibrary {
     }
     this.onMaterialCreated?.(mat);
     return mat;
-  }
-
-  public listProvenanceRecords(): AssetProvenanceRecord[] {
-    return Object.values(PBR_MATERIAL_PROFILES).map((p) => p.provenance);
   }
 
   /**

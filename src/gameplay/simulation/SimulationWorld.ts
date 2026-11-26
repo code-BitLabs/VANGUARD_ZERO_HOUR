@@ -4,7 +4,6 @@ import { ResourceManager } from '@/src/core/ResourceManager';
 import type { IResettable } from '@/src/core/contracts/IResettable';
 import { CollisionWorld } from '@/src/physics/CollisionWorld';
 import { DestructionSystem } from '@/src/world/DestructionSystem';
-import { WeaponId } from '@/src/schemas/weapon.schema';
 import { AirCombatManager } from '@/src/gameplay/vehicles/AirCombatManager';
 import { BallisticSolver } from '@/src/gameplay/combat/BallisticSolver';
 import { CombatDamageResolver } from '@/src/gameplay/combat/CombatDamageResolver';
@@ -110,23 +109,6 @@ export interface MissionWiringSnapshot {
   readonly onSpawnDrone: ((x: number, y: number, z: number) => void) | null;
   readonly reinforcementSpawner: ((spec: ReinforcementWaveSpec) => void) | null;
   readonly hasSustainmentContext: boolean;
-}
-
-export interface SimulationCheckpointSnapshot {
-  readonly tick: number;
-  readonly clockState: { tickIndex: number; sequenceCounter: number };
-  readonly rngState: number;
-  readonly player: {
-    readonly x: number;
-    readonly y: number;
-    readonly z: number;
-    readonly yaw: number;
-    readonly pitch: number;
-    readonly health: number;
-    readonly armor: number;
-    readonly grenades: number;
-  };
-  readonly activeWeaponId: WeaponId;
 }
 
 /**
@@ -420,14 +402,6 @@ export class SimulationWorld implements IResettable {
   public setWorkerBridge(bridge: WorkerBridge | null): void {
     this.workerBridge = bridge;
     this.enemies.setWorkerBridge(bridge);
-  }
-
-  public setCoverNodes(nodes: THREE.Vector3[]): void {
-    this.coverNodes = nodes;
-  }
-
-  public setRoadWaypoints(waypoints: THREE.Vector3[]): void {
-    this.roadWaypoints = waypoints;
   }
 
   /**
@@ -1068,38 +1042,6 @@ export class SimulationWorld implements IResettable {
     hashInt(this.projectiles.getActiveCount());
 
     return hash >>> 0;
-  }
-
-  public captureCheckpointSnapshot(): SimulationCheckpointSnapshot {
-    return {
-      tick: this.clock.tickIndex,
-      clockState: this.clock.captureState(),
-      rngState: this.rng.getState(),
-      player: {
-        x: this.player.position.x,
-        y: this.player.position.y,
-        z: this.player.position.z,
-        yaw: this.player.yaw,
-        pitch: this.player.pitch,
-        health: this.player.health,
-        armor: this.player.armor,
-        grenades: this.player.grenades,
-      },
-      activeWeaponId: this.weapons.getActiveWeaponId(),
-    };
-  }
-
-  public restoreCheckpointDynamicState(snap: SimulationCheckpointSnapshot): void {
-    this.clock.restoreState(snap.clockState);
-    this.rng.setState(snap.rngState);
-    this.player.position.set(snap.player.x, snap.player.y, snap.player.z);
-    this.player.prevPosition.copy(this.player.position);
-    this.player.yaw = snap.player.yaw;
-    this.player.pitch = snap.player.pitch;
-    this.player.health = snap.player.health;
-    this.player.armor = snap.player.armor;
-    this.player.grenades = snap.player.grenades;
-    this.weapons.selectWeapon(snap.activeWeaponId);
   }
 
   public reset(): void {

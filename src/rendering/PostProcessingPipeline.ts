@@ -53,12 +53,6 @@ export class PostProcessingPipeline {
     return this.msaaSupported;
   }
 
-  /** Diagnostic pass order, used by rendering tests and debug overlays. */
-  public describePasses(): string[] {
-    if (!this.composer) return [];
-    return this.composer.passes.map((pass) => pass.constructor.name);
-  }
-
   /** Read-only pass graph for diagnostics; never mutate from engine or gameplay code. */
   public getPasses(): readonly Pass[] {
     return this.composer ? this.composer.passes : [];
