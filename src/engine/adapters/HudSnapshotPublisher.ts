@@ -147,6 +147,14 @@ export class HudSnapshotPublisher {
     }
   }
 
+  /**
+   * Publishes one directional damage arc. No buffering: arcs are already deduplicated by the
+   * player's damage pipeline (per shot / per explosion) and the store keeps the last four.
+   */
+  queueDamageArc(angleRad: number, intensity: number): void {
+    gameSessionStore.getState().pushDamageArc(angleRad, intensity);
+  }
+
   flushHitFeedback(): void {
     if (this.pendingHitFeedback) {
       const { isHeadshot, isKill, damage, hitKind } = this.pendingHitFeedback;

@@ -274,6 +274,11 @@ export class SimulationWorld implements IResettable {
       this.telemetry
     );
     this.player = new PlayerController(this.audio);
+    // Directional damage feedback: the player knows the relative angle, and the cue buffer is the
+    // sanctioned way to reach presentation without gameplay importing the UI store.
+    this.player.onDamageArc = (angleRad, intensity) => {
+      this.cueBuffer.pushUiDamageArc(angleRad, intensity);
+    };
     this.weapons = new WeaponSystem(
       this.viewModelScene,
       this.audio,
