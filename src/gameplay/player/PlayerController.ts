@@ -238,6 +238,10 @@ export class PlayerController implements IResettable {
     this.isRegenerating = false;
     this.touchAimFrictionScale = 1.0;
     this.grenades = 3;
+    // Telemetry sequence ids restart at 0 on checkpoint restore, so stale dedup entries would make the
+    // player immune to every explosion whose id collides with one seen before the restart.
+    this.appliedExplosionIds.clear();
+    this.lastShotIdApplied = -1;
     this.alive = true;
     this.timeSinceDamage = 10;
   }
@@ -542,6 +546,9 @@ export class PlayerController implements IResettable {
     this.resetAcousticState();
     this.motor.reset();
     this.cameraRig.reset();
+    // Same rationale as spawn(): a rebuilt world restarts the telemetry sequence at 0.
+    this.appliedExplosionIds.clear();
+    this.lastShotIdApplied = -1;
     this.timeSinceDamage = 10;
   }
 
