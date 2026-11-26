@@ -873,18 +873,12 @@ export class SimulationWorld implements IResettable {
       this.telemetry.tickExposure(safeDt, anyEnemyHasLos);
 
       if (this.player.alive) {
-        const missionTick = this.missionDirector.update(safeDt, this.player.health, this.player.armor);
+        this.missionDirector.update(safeDt, this.player.health, this.player.armor);
         if (this.missionDirector.subtitleText) {
           this.cueBuffer.pushUiSubtitle(this.missionDirector.subtitleText, 3.0);
         }
         if (this.missionDirector.alertText) {
           this.cueBuffer.pushUiAlert(this.missionDirector.alertText, 2.0);
-        }
-        if (missionTick.finished) {
-          this.cueBuffer.pushUiAlert(
-            missionTick.victory ? 'MISSION COMPLETE' : 'MISSION FAILED',
-            5.0
-          );
         }
       }
     }
