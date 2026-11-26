@@ -21,8 +21,6 @@ import type { HudSnapshotPublisher } from '@/src/engine/adapters/HudSnapshotPubl
 import type { InputManager } from '@/src/engine/input/InputManager';
 import type { PlayerDownedCoordinator } from '@/src/engine/lifecycle/PlayerDownedCoordinator';
 import type { EnginePerfProbe } from '@/src/engine/telemetry/EnginePerfProbe';
-import type { WorldScenePresenter } from '@/src/rendering/WorldScenePresenter';
-import type { AudioPresenter } from '@/src/engine/adapters/AudioPresenter';
 import type { PlaytestExperienceTracker } from '@/src/gameplay/diagnostics/PlaytestTelemetrySummary';
 import type { ReplayModifierId } from '@/src/data/challenges';
 import type { DeploymentMode } from '@/src/schemas/campaign.schema';
@@ -50,8 +48,6 @@ export interface FrameOrchestratorDeps extends PresentationResources {
   hudPublisher: HudSnapshotPublisher;
   getTelemetryPublisher(): DebugTelemetryPublisher;
   perfProbe: EnginePerfProbe;
-  worldScenePresenter: WorldScenePresenter;
-  audioPresenter: AudioPresenter;
   downedCoordinator: PlayerDownedCoordinator;
   playtestTracker: PlaytestExperienceTracker;
   squadDialogue: SquadDialogueDirector;
@@ -233,7 +229,6 @@ export class EngineFrameOrchestrator {
     const { deps } = this;
     const { systems } = deps;
     if (deps.getScreen() !== 'playing') return;
-    deps.worldScenePresenter.drainPresentationVfx(deps.world.cueBuffer, deps.vfx);
     deps.vfx.update(dt, deps.renderer.camera.position);
     deps.battlefieldVfx.update(dt, deps.renderer.camera.position);
     deps.surfaceDecals.update(dt, deps.renderer.camera.position);
@@ -250,7 +245,6 @@ export class EngineFrameOrchestrator {
   updateAudio = (): void => {
     const { deps } = this;
     if (deps.getScreen() !== 'playing') return;
-    deps.audioPresenter.drainPresentationAudio(deps.world.cueBuffer);
     deps.renderer.camera.getWorldDirection(this.audioDir);
     deps.audio.updateListener(
       deps.renderer.camera.position.x,

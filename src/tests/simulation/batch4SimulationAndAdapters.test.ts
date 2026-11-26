@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { PresentationCueBuffer } from '@/src/gameplay/simulation/PresentationCueBuffer';
+import { PresentationCueBuffer, type UiFeedCue } from '@/src/gameplay/simulation/PresentationCueBuffer';
 import { InputCommandLog, RecordedInputPort } from '@/src/gameplay/simulation/InputCommandLog';
 import { ReplayRunner } from '@/src/gameplay/simulation/ReplayRunner';
 import { SimulationWorld } from '@/src/gameplay/simulation/SimulationWorld';
@@ -22,16 +22,8 @@ import { DEFAULT_PROGRESSION_SAVE } from '@/src/data/defaultProgressionSave';
 
 describe('Batch 4: Headless SimulationSession, PresentationCueBuffer, Replay & Domain Services', () => {
   describe('PresentationCueBuffer', () => {
-    it('buffers, coalesces and drains visual, audio, and UI cues with zero leaks', () => {
+    it('buffers and drains UI cues, releasing cue payload references', () => {
       const buffer = new PresentationCueBuffer();
-
-      // Enqueue VFX cues
-      buffer.pushVfx('muzzle_flash', 0, 1.5, 0, 0, 0, -1, 1.2);
-      buffer.pushVfx('bullet_impact', 0, 1, -10, 0, 1, 0, 1.0, 'metal');
-
-      // Enqueue Audio cues
-      buffer.pushAudio2D('hit_marker', 5, 0.5, 0.02);
-      buffer.pushAudioSpatial('headshot', 0, 1.5, -5, 9, 0.8);
 
       // Enqueue UI feed cues
       buffer.pushUiAlert('Primary Radar Destroyed', 3.0);
@@ -44,44 +36,31 @@ describe('Batch 4: Headless SimulationSession, PresentationCueBuffer, Replay & D
         timestamp: 1000,
       });
 
-      expect(buffer.counts.vfx).toBe(2);
-      expect(buffer.counts.audio).toBe(2);
       expect(buffer.counts.ui).toBe(2);
 
       // Drain cues
-      const drainedVfx: any[] = [];
-      const drainedAudio: any[] = [];
-      const drainedUi: any[] = [];
-
-      buffer.drainVfx((cue) => drainedVfx.push(cue));
-      buffer.drainAudio((cue) => drainedAudio.push(cue));
+      const drainedUi: UiFeedCue[] = [];
       buffer.drainUi((cue) => drainedUi.push(cue));
 
-      expect(drainedVfx.length).toBe(2);
-      expect(drainedAudio.length).toBe(2);
       expect(drainedUi.length).toBe(2);
+      expect(drainedUi[0].kind).toBe('alert');
+      expect(drainedUi[1].kind).toBe('kill_feed');
 
       // After drain, buffer must be completely empty
-      expect(buffer.counts.vfx).toBe(0);
-      expect(buffer.counts.audio).toBe(0);
       expect(buffer.counts.ui).toBe(0);
+
+      // Drained slots drop their references so the queue does not pin cue payloads
+      expect(drainedUi[0].text).toBeUndefined();
+      expect(drainedUi[1].killFeedItem).toBeUndefined();
     });
 
-    it('enforces ring buffer limits on excessive events without allocating unbounded arrays', () => {
-      const buffer = new PresentationCueBuffer(128, 48, 32);
+    it('drops UI cues beyond the declared capacity instead of growing the queue', () => {
+      const buffer = new PresentationCueBuffer(2);
 
-      // Push 200 VFX events (ring capacity is 128)
-      for (let i = 0; i < 200; i++) {
-        buffer.pushVfx('shell_eject', i, 0, 0);
-      }
-
-      // Max capacity is capped at 128
-      expect(buffer.counts.vfx).toBe(128);
-
-      let drainedCount = 0;
-      buffer.drainVfx(() => drainedCount++);
-      expect(drainedCount).toBe(128);
-      expect(buffer.counts.vfx).toBe(0);
+      expect(buffer.pushUiAlert('first')).toBe(true);
+      expect(buffer.pushUiSubtitle('second')).toBe(true);
+      expect(buffer.pushUiAlert('third')).toBe(false);
+      expect(buffer.counts.ui).toBe(2);
     });
   });
 

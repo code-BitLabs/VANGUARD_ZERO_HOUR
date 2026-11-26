@@ -66,7 +66,6 @@ import { createLifecycleActor, engineLifecycleMachine } from '@/src/engine/lifec
 import { GameLoop } from './GameLoop';
 import type { GpuCapabilityReport } from '@/src/rendering/GpuCapabilityDetector';
 import { GraphicsAdaptiveCoordinator } from '@/src/engine/adapters/GraphicsAdaptiveCoordinator';
-import { AudioPresenter } from '@/src/engine/adapters/AudioPresenter';
 import { WorldScenePresenter } from '@/src/rendering/WorldScenePresenter';
 import { HudSnapshotPublisher } from '@/src/engine/adapters/HudSnapshotPublisher';
 import { InputManager } from '@/src/engine/input/InputManager';
@@ -187,7 +186,6 @@ export class GameEngine implements GameCommandPort {
   private readonly graphicsCoordinator: GraphicsAdaptiveCoordinator;
   private readonly telemetryPublisher: DebugTelemetryPublisher;
   private readonly worldScenePresenter: WorldScenePresenter;
-  private readonly audioPresenter: AudioPresenter;
   private readonly missionLoader: MissionLifecycleLoader;
   private readonly session = new MissionSession();
   private get collisionWorld(): CollisionWorld { return this.world.collisionWorld; }
@@ -284,7 +282,6 @@ export class GameEngine implements GameCommandPort {
       vfx: this.vfx,
     });
     this.worldScenePresenter = new WorldScenePresenter(this.renderer.viewModelScene);
-    this.audioPresenter = new AudioPresenter(this.audio);
     this.world.weapons.setViewPresenter(this.worldScenePresenter.weaponPresenter);
     this.ballistics.perfTimer = () => performance.now();
     this.weapons.setProgressionPort({
@@ -1134,8 +1131,6 @@ export class GameEngine implements GameCommandPort {
       hudPublisher: this.hudPublisher,
       getTelemetryPublisher: () => this.telemetryPublisher,
       perfProbe: this.perfProbe,
-      worldScenePresenter: this.worldScenePresenter,
-      audioPresenter: this.audioPresenter,
       downedCoordinator: this.downedCoordinator,
       playtestTracker: this.playtestTracker,
       squadDialogue: this.squadDialogue,
