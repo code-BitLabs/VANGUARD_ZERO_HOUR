@@ -6,7 +6,6 @@ import { VFXPool } from '@/src/effects/VFXPool';
 import type { CharacterMoveResult, PhysicsBodyInspectorRow } from '@/src/physics/contracts/PhysicsTypes';
 import { CollisionWorld, RayHit } from '@/src/physics/CollisionWorld';
 import {
-  AUTHORITATIVE_COMBAT_CONFIG,
   DIFFICULTY_COMBAT_PROFILES,
   DifficultyCombatProfile,
   ENEMY_WEAPON_PROFILES,
@@ -52,6 +51,9 @@ import { EnemyLocomotionController } from './systems/EnemyLocomotionController';
 import { EnemyCombatRangedCycle } from './systems/EnemyCombatRangedCycle';
 import { NavPathInbox, type NavPathInboxItem } from './systems/NavPathInbox';
 import { EnemyUnitSpawner } from './systems/EnemyUnitSpawner';
+import { EnemyAlertingService } from './systems/EnemyAlertingService';
+import { EnemyTargetPresenter } from './systems/EnemyTargetPresenter';
+import { EnemyDamageResolver } from './systems/EnemyDamageResolver';
 
 export type { EnemyUnit } from './EnemyTypes';
 
@@ -60,6 +62,9 @@ export class EnemyManager implements IResettable {
   public readonly squadSync: EnemySquadTacticsSync;
   public readonly locomotionController = new EnemyLocomotionController();
   public readonly combatRangedCycle: EnemyCombatRangedCycle;
+  public readonly alerting: EnemyAlertingService;
+  public readonly targetPresenter: EnemyTargetPresenter;
+  public readonly damageResolver: EnemyDamageResolver;
   private readonly navPaths = new NavPathInbox();
   private readonly spawner: EnemyUnitSpawner;
   private enemies: EnemyUnit[] = [];
@@ -69,7 +74,6 @@ export class EnemyManager implements IResettable {
   private readonly rigPool = new EnemyRigPool();
   private readonly activeCorpseQueue: EnemyUnit[] = [];
 
-  private readonly _muzzlePos = new THREE.Vector3();
   private readonly _coverCandScratch = new THREE.Vector3();
   private readonly _coverRayHit: RayHit = {
     hit: false,
@@ -108,11 +112,6 @@ export class EnemyManager implements IResettable {
     activeContacts: 0,
     maxPenetrationDepth: 0,
   };
-  private readonly _hitscanPool: Array<{
-    target: HitscanTarget;
-    unit: EnemyUnit | null;
-    cb: ((unit: EnemyUnit, damage: number, isHeadshot: boolean, killed: boolean) => void) | null;
-  }> = [];
   private readonly _proxPool: Array<{ position: THREE.Vector3; radius: number }> = [];
   private readonly _blipPool: MiniMapBlip[] = [];
   private readonly _liftProxyPool: CargoLiftOccupantProxy[] = [];
@@ -162,6 +161,22 @@ export class EnemyManager implements IResettable {
     this.sniperLaserLine = laserLine;
     this.sniperLaserPositions = laserPositions;
     this.squadSync = new EnemySquadTacticsSync(this.squadTactics, this.navPaths);
+    this.alerting = new EnemyAlertingService({
+      projectiles: this.projectiles,
+      audio: this.audio,
+      telemetry: this.telemetry ?? null,
+    });
+    this.targetPresenter = new EnemyTargetPresenter({
+      hitboxScale: () => DIFFICULTY_COMBAT_PROFILES[this.difficulty].enemyHitboxScale,
+      damageUnit: (unit, damage, isHeadshot, stimulusOrigin, armorPenetration, impulseWeight) =>
+        this.damageUnit(unit, damage, isHeadshot, stimulusOrigin, armorPenetration, impulseWeight),
+    });
+    this.damageResolver = new EnemyDamageResolver({
+      coordinator: this.coordinator,
+      telemetry: this.telemetry ?? null,
+      onUnitDeath: (unit) => this.enqueueCorpseForRingBuffer(unit),
+      cancelLiftRequests: (unitId) => this.cargoLiftManager?.cancelRequestsForEntity(unitId),
+    });
     this.spawner = new EnemyUnitSpawner({
       scene: this.scene,
       resourceManager: this.resourceManager,
@@ -170,7 +185,7 @@ export class EnemyManager implements IResettable {
       activeRng: () => this.ballistics?.rng ?? this.rng,
       difficultyProfile: () => DIFFICULTY_COMBAT_PROFILES[this.difficulty],
       damageMultiplier: () => this.difficultyMult,
-      syncHitboxes: (unit) => this.syncUnitHitboxes(unit),
+      syncHitboxes: (unit) => this.targetPresenter.syncUnitHitboxes(unit),
       notifyObjectAdded: (obj) => this.onObjectAddedToScene?.(obj),
     });
     this.combatRangedCycle = new EnemyCombatRangedCycle({
@@ -181,7 +196,7 @@ export class EnemyManager implements IResettable {
       telemetry: this.telemetry ?? null,
       coordinator: this.coordinator,
       rng: this.rng,
-      tryPlayTacticalBark: (barkId, pos) => this.tryPlayTacticalBark(barkId, pos),
+      tryPlayTacticalBark: (barkId, pos) => this.alerting.tryPlayTacticalBark(barkId, pos),
     });
   }
 
@@ -191,7 +206,7 @@ export class EnemyManager implements IResettable {
     this.difficultyMult = prof.damageMultiplier;
     this.coordinator?.setDifficulty(difficulty);
     for (let i = 0; i < this.enemies.length; i++) {
-      this.syncUnitHitboxes(this.enemies[i]);
+      this.targetPresenter.syncUnitHitboxes(this.enemies[i]);
     }
   }
 
@@ -259,138 +274,19 @@ export class EnemyManager implements IResettable {
    * Alerts unaware/suspicious enemies near a world event (e.g. sweeping searchlight spotting the player).
    */
   alertSquadsNearPosition(pos: THREE.Vector3, radius: number, nowSec: number): number {
-    let alerted = 0;
-    const rSq = radius * radius;
-    for (let i = 0; i < this.enemies.length; i++) {
-      const u = this.enemies[i];
-      if (!u.alive) continue;
-      const dx = u.position.x - pos.x;
-      const dz = u.position.z - pos.z;
-      if (dx * dx + dz * dz > rSq) continue;
-      u.initialGraceTimerSec = 0;
-      if (!u.lastKnownPosition) u.lastKnownPosition = new THREE.Vector3();
-      u.lastKnownPosition.copy(pos);
-      u.lkpTimestampSec = nowSec;
-      if (u.state === 'UNAWARE' || u.state === 'SUSPICIOUS') {
-        u.state = 'INVESTIGATING';
-        u.stateTimerSec = AUTHORITATIVE_COMBAT_CONFIG.investigateDurationSec;
-        alerted++;
-      }
-    }
-    return alerted;
+    return this.alerting.alertSquadsNearPosition(this.enemies, pos, radius, nowSec);
   }
-
-  private lastTacticalBarkMs = -4000;
 
   /**
    * Alerts nearby unaware/suspicious enemies to investigate a distinct bullet-impact surface sound
    * without leaking the player's position (keeps gunshot, mechanical, and impact acoustics separate).
    */
   notifyBulletImpactSound(impactPoint: THREE.Vector3, radiusMeters: number): number {
-    if (radiusMeters <= 0) return 0;
-    const nowSec = this.telemetry?.getElapsedSec() ?? 0;
-    let alerted = 0;
-    const rSq = radiusMeters * radiusMeters;
-    for (let i = 0; i < this.enemies.length; i++) {
-      const u = this.enemies[i];
-      if (!u.alive) continue;
-      if (u.state !== 'UNAWARE' && u.state !== 'SUSPICIOUS') continue;
-      const dx = u.position.x - impactPoint.x;
-      const dy = u.position.y - impactPoint.y;
-      const dz = u.position.z - impactPoint.z;
-      if (dx * dx + dy * dy + dz * dz > rSq) continue;
-      const prev = u.state;
-      u.state = 'INVESTIGATING';
-      u.stateTimerSec = AUTHORITATIVE_COMBAT_CONFIG.investigateDurationSec;
-      if (!u.lastKnownPosition) u.lastKnownPosition = new THREE.Vector3();
-      u.lastKnownPosition.copy(impactPoint);
-      u.lkpTimestampSec = nowSec;
-      this.telemetry?.recordStateTransition(u.id, u.squadId, 'ground', prev, 'INVESTIGATING');
-      alerted++;
-    }
-    return alerted;
-  }
-
-  private tryPlayTacticalBark(
-    kind: 'enemy_bark_flank' | 'enemy_bark_frag',
-    pos: THREE.Vector3
-  ): void {
-    const nowMs = (this.telemetry?.getElapsedSec() ?? 0) * 1000;
-    if (nowMs - this.lastTacticalBarkMs < 2400) return;
-    this.lastTacticalBarkMs = nowMs;
-    this.audio.playSpatial(kind, pos.x, pos.y + 1.55, pos.z, 6, 0.62);
+    return this.alerting.notifyBulletImpactSound(this.enemies, impactPoint, radiusMeters);
   }
 
   getActiveThreatWarning(player: PlayerController): IncomingThreatWarning | null {
-    // Hostile live grenade near the player takes top urgency so the player can displace from cover
-    const liveGrenade = this.projectiles.getNearestHostileGrenade(player.position, 11.5);
-    if (liveGrenade) {
-      return {
-        kind: 'grenade',
-        label: `INCOMING FRAG GRENADE (${Math.max(1, Math.round(liveGrenade.distanceM))}m) — MOVE`,
-        progress: Number(liveGrenade.progress.toFixed(2)),
-        angleRad: player.computeRelativeThreatAngle(liveGrenade.x, liveGrenade.z),
-      };
-    }
-
-    let bestUnit: EnemyUnit | null = null;
-    let bestProgress = -1;
-
-    for (let i = 0; i < this.enemies.length; i++) {
-      const u = this.enemies[i];
-      if (!u.alive || !u.telegraphKind || u.telegraphDurationSec <= 0 || u.telegraphTimerSec <= 0) {
-        continue;
-      }
-      const progress = Math.min(
-        1,
-        Math.max(0, 1 - u.telegraphTimerSec / Math.max(0.05, u.telegraphDurationSec))
-      );
-      if (progress > bestProgress) {
-        bestProgress = progress;
-        bestUnit = u;
-      }
-    }
-
-    if (!bestUnit || !bestUnit.telegraphKind) return null;
-
-    return {
-      kind: bestUnit.telegraphKind,
-      label:
-        bestUnit.telegraphKind === 'sniper'
-          ? 'SNIPER LASER LOCK — TAKE COVER'
-          : 'INCOMING RPG LOCK — EVADE',
-      progress: Number(bestProgress.toFixed(2)),
-      angleRad: player.computeRelativeThreatAngle(bestUnit.position.x, bestUnit.position.z),
-    };
-  }
-
-  private syncUnitHitboxes(u: EnemyUnit): void {
-    const baseScale = u.archetype === 'heavy_armor' ? 1.22 : 1.1;
-    const hitboxScale = DIFFICULTY_COMBAT_PROFILES[this.difficulty].enemyHitboxScale;
-    const widthScale = baseScale * hitboxScale;
-    const stanceScale = 1 - 0.22 * u.animCrouchBlend;
-    const px = u.position.x;
-    const py = u.position.y;
-    const pz = u.position.z;
-
-    // Contiguous 3-zone vertical hit volumes with zero gaps:
-    // Lower body (legs): 0.00 -> 0.75 * baseScale * stanceScale
-    // Upper torso: 0.75 -> 1.45 * baseScale * stanceScale
-    // Head sphere: centered at 1.65 * baseScale * stanceScale (radius 0.32 * widthScale spans 1.33..1.97)
-    const legTopY = py + 0.75 * baseScale * stanceScale;
-    const torsoTopY = py + 1.45 * baseScale * stanceScale;
-
-    u.headPosition.set(px, py + 1.65 * baseScale * stanceScale, pz);
-    u.bodyCenter.set(px, (legTopY + torsoTopY) * 0.5, pz);
-    u.lowerBodyCenter.set(px, (py + legTopY) * 0.5, pz);
-
-    const torsoHalfW = 0.39 * widthScale;
-    u.torsoBoxMin.set(px - torsoHalfW, legTopY, pz - torsoHalfW);
-    u.torsoBoxMax.set(px + torsoHalfW, torsoTopY, pz + torsoHalfW);
-
-    const lowerHalfW = 0.35 * widthScale;
-    u.lowerBodyBoxMin.set(px - lowerHalfW, py, pz - lowerHalfW);
-    u.lowerBodyBoxMax.set(px + lowerHalfW, legTopY, pz + lowerHalfW);
+    return this.alerting.getActiveThreatWarning(this.enemies, player);
   }
 
   spawnWave(
@@ -444,74 +340,7 @@ export class EnemyManager implements IResettable {
     out: HitscanTarget[],
     onEnemyHit: (unit: EnemyUnit, damage: number, isHeadshot: boolean, killed: boolean) => void
   ): void {
-    let slotIdx = 0;
-    const hitboxScale = DIFFICULTY_COMBAT_PROFILES[this.difficulty].enemyHitboxScale;
-    for (let i = 0; i < this.enemies.length; i++) {
-      const u = this.enemies[i];
-      if (!u.alive) continue;
-      const scale = (u.archetype === 'heavy_armor' ? 1.22 : 1.1) * hitboxScale;
-      let slot = this._hitscanPool[slotIdx];
-      if (!slot) {
-        const newSlot: {
-          target: HitscanTarget;
-          unit: EnemyUnit | null;
-          cb: ((unit: EnemyUnit, damage: number, isHeadshot: boolean, killed: boolean) => void) | null;
-        } = {
-          unit: null,
-          cb: null,
-          target: {
-            id: u.id,
-            kind: 'enemy',
-            name: u.displayName,
-            alive: true,
-            position: u.bodyCenter,
-            hitRadius: 0.56 * scale,
-            headPosition: u.headPosition,
-            headRadius: 0.32 * scale,
-            lowerBodyPosition: u.lowerBodyCenter,
-            lowerBodyRadius: 0.42 * scale,
-            torsoBoxMin: u.torsoBoxMin,
-            torsoBoxMax: u.torsoBoxMax,
-            lowerBodyBoxMin: u.lowerBodyBoxMin,
-            lowerBodyBoxMax: u.lowerBodyBoxMax,
-            onHit: (damage, isHeadshot, hitPoint, _hitZone, armorPenetration, _hitDir, impulseWeight) => {
-              const cur = newSlot.unit;
-              if (!cur) return;
-              const killed = this.damageUnit(
-                cur,
-                damage,
-                isHeadshot,
-                hitPoint,
-                armorPenetration,
-                impulseWeight
-              );
-              newSlot.cb?.(cur, damage, isHeadshot, killed);
-            },
-          },
-        };
-        this._hitscanPool.push(newSlot);
-        slot = newSlot;
-      }
-      slot.unit = u;
-      slot.cb = onEnemyHit;
-      const t = slot.target;
-      t.id = u.id;
-      t.name = u.displayName;
-      t.alive = u.alive;
-      t.position = u.bodyCenter;
-      t.hitRadius = 0.56 * scale;
-      t.headPosition = u.headPosition;
-      t.headRadius = 0.32 * scale;
-      t.lowerBodyPosition = u.lowerBodyCenter;
-      t.lowerBodyRadius = 0.42 * scale;
-      t.torsoBoxMin = u.torsoBoxMin;
-      t.torsoBoxMax = u.torsoBoxMax;
-      t.lowerBodyBoxMin = u.lowerBodyBoxMin;
-      t.lowerBodyBoxMax = u.lowerBodyBoxMax;
-      out.push(t);
-      slotIdx++;
-    }
-    return;
+    this.targetPresenter.fillHitscanTargets(this.enemies, out, onEnemyHit);
   }
 
   damageUnit(
@@ -522,84 +351,14 @@ export class EnemyManager implements IResettable {
     armorPenetration = 0.45,
     impulseWeight = 1.0
   ): boolean {
-    if (!unit.alive) return false;
-    unit.initialGraceTimerSec = 0;
-    const hadArmor = unit.armor > 0;
-    let remaining = damage;
-    let armorAbsorbed = 0;
-    if (hadArmor && !isHeadshot) {
-      // Weapon armor penetration controls real plate mitigation:
-      // Low-AP weapons (Shotgun 0.22, SMG 0.25) lose ~55% to heavy plates; High-AP (Sniper 0.92, LMG 0.65) punch through.
-      const clampedAp = Math.max(0.05, Math.min(1.0, armorPenetration));
-      const plateMitigation = Math.max(0.06, 0.74 * (1 - clampedAp));
-      armorAbsorbed = Math.min(unit.armor, damage * plateMitigation);
-      unit.armor = Math.max(0, unit.armor - armorAbsorbed);
-      remaining = Math.max(1, damage - armorAbsorbed);
-    }
-    const armorBroken = hadArmor && unit.armor <= 0 && !isHeadshot;
-    unit.lastArmorBroken = armorBroken;
-    unit.health -= remaining;
-
-    unit.hitReactTimer = 0.22;
-    unit.animHitHeadshot = isHeadshot;
-    unit.deathImpulseStrength = Math.max(0.7, Math.min(2.4, impulseWeight));
-    if (stimulusOrigin) {
-      const hitWorldYaw = Math.atan2(stimulusOrigin.x - unit.position.x, stimulusOrigin.z - unit.position.z);
-      unit.animHitDirYaw = this.normalizeAngle(hitWorldYaw - unit.yaw);
-      // Knock backward on frontal hits (cos >= 0), pitch forward on rear hits (cos < 0)
-      unit.deathFallSign = Math.cos(unit.animHitDirYaw) >= 0 ? -1 : 1;
-    } else {
-      unit.animHitDirYaw = 0;
-    }
-
-    if (unit.health <= 0) {
-      unit.lastHitKind = isHeadshot ? 'headshot' : armorBroken ? 'armor_break' : 'kill';
-    } else if (isHeadshot) {
-      unit.lastHitKind = 'headshot';
-    } else if (armorBroken) {
-      unit.lastHitKind = 'armor_break';
-    } else if (hadArmor && armorAbsorbed > 0) {
-      unit.lastHitKind = 'armor_deflect';
-    } else {
-      unit.lastHitKind = 'flesh';
-    }
-
-    // Release active shooting token while staggered by incoming hit
-    this.coordinator?.releaseLease(unit.id, 'staggered_by_hit');
-
-    const nowSec = this.telemetry?.getElapsedSec() ?? 0;
-    if (unit.state === 'UNAWARE' || unit.state === 'SUSPICIOUS') {
-      const prev = unit.state;
-      unit.state = 'INVESTIGATING';
-      unit.stateTimerSec = AUTHORITATIVE_COMBAT_CONFIG.investigateDurationSec;
-      this.telemetry?.recordStateTransition(unit.id, unit.squadId, 'ground', prev, 'INVESTIGATING');
-      if (stimulusOrigin) {
-        if (!unit.lastKnownPosition) unit.lastKnownPosition = new THREE.Vector3();
-        unit.lastKnownPosition.copy(stimulusOrigin);
-        unit.lkpTimestampSec = nowSec;
-      }
-      this.telemetry?.recordEvent(
-        'ALERT_STATE',
-        unit.id,
-        unit.squadId,
-        'ground',
-        `${unit.id} took fire -> INVESTIGATING`
-      );
-    }
-
-    if (unit.health <= 0) {
-      const prevBeforeDeath = unit.state;
-      unit.health = 0;
-      unit.alive = false;
-      unit.state = 'DEAD';
-      unit.deathTimer = 0;
-      this.enqueueCorpseForRingBuffer(unit);
-      this.cargoLiftManager?.cancelRequestsForEntity(unit.id);
-      this.telemetry?.recordStateTransition(unit.id, unit.squadId, 'ground', prevBeforeDeath, 'DEAD');
-      this.coordinator?.notifyUnitDisabled(unit.id, unit.squadId, 'ground', 'death');
-      return true;
-    }
-    return false;
+    return this.damageResolver.damageUnit(
+      unit,
+      damage,
+      isHeadshot,
+      stimulusOrigin,
+      armorPenetration,
+      impulseWeight
+    );
   }
 
   private enqueueCorpseForRingBuffer(unit: EnemyUnit): void {
@@ -621,16 +380,15 @@ export class EnemyManager implements IResettable {
     damage: number,
     onEnemyKilled: (u: EnemyUnit) => void
   ): void {
-    for (let i = 0; i < this.enemies.length; i++) {
-      const u = this.enemies[i];
-      if (!u.alive) continue;
-      const dist = Math.hypot(u.position.x - x, u.position.y + 1 - y, u.position.z - z);
-      if (dist <= radius) {
-        const falloff = 1 - (dist / radius) * 0.72;
-        const killed = this.damageUnit(u, damage * falloff, false);
-        if (killed) onEnemyKilled(u);
-      }
-    }
+    this.damageResolver.applyRadialExplosion(
+      this.enemies,
+      x,
+      y,
+      z,
+      radius,
+      damage,
+      onEnemyKilled
+    );
   }
 
   update(
@@ -719,7 +477,7 @@ export class EnemyManager implements IResettable {
       }
 
       stepEnemyLocomotionAnimation(u, dt, player.position, player.isCrouching, dist);
-      this.syncUnitHitboxes(u);
+      this.targetPresenter.syncUnitHitboxes(u);
     }
 
     // Update 3D sniper laser sight line with authoritative solid-geometry occlusion
@@ -838,7 +596,7 @@ export class EnemyManager implements IResettable {
           u.squadOrder?.order === 'FLANK_LEFT' ||
           u.squadOrder?.order === 'FLANK_RIGHT')
       ) {
-        this.tryPlayTacticalBark('enemy_bark_flank', u.position);
+        this.alerting.tryPlayTacticalBark('enemy_bark_flank', u.position);
         this.telemetry?.recordEvent(
           'FLANK_START',
           u.id,
@@ -947,12 +705,6 @@ export class EnemyManager implements IResettable {
     });
   }
 
-  private normalizeAngle(a: number): number {
-    while (a > Math.PI) a -= Math.PI * 2;
-    while (a < -Math.PI) a += Math.PI * 2;
-    return a;
-  }
-
   /** Direct animation-step facade delegating to EnemyAnimationSync (used by deterministic animation tests). */
   stepUnitAnimation(u: EnemyUnit, dt: number, player: PlayerController, distToPlayer: number): void {
     const velSpeed = Math.hypot(u.velocity.x, u.velocity.z);
@@ -1058,18 +810,7 @@ export class EnemyManager implements IResettable {
     this.squadmatesCacheDirty = true;
     this.spawner.resetWaveNumbering();
     this.squadTactics.reset();
-    for (let i = 0; i < this._hitscanPool.length; i++) {
-      this._hitscanPool[i].unit = null;
-      this._hitscanPool[i].cb = null;
-      this._hitscanPool[i].target.alive = false;
-      this._hitscanPool[i].target.position = this._muzzlePos;
-      this._hitscanPool[i].target.headPosition = this._muzzlePos;
-      this._hitscanPool[i].target.lowerBodyPosition = this._muzzlePos;
-      this._hitscanPool[i].target.torsoBoxMin = undefined;
-      this._hitscanPool[i].target.torsoBoxMax = undefined;
-      this._hitscanPool[i].target.lowerBodyBoxMin = undefined;
-      this._hitscanPool[i].target.lowerBodyBoxMax = undefined;
-    }
+    this.targetPresenter.reset();
     this._proxPool.length = 0;
     this._blipPool.length = 0;
     this._liftProxyPool.length = 0;

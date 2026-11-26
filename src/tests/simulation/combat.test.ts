@@ -8,6 +8,8 @@ import { CombatEngagementCoordinator } from '@/src/gameplay/combat/CombatEngagem
 import { CombatTelemetryRecorder } from '@/src/gameplay/combat/CombatTelemetryRecorder';
 import { DiagnosticRulesEngine } from '@/src/gameplay/diagnostics/DiagnosticRulesEngine';
 import { EnemyManager } from '@/src/gameplay/ai/EnemyManager';
+import { EnemyAlertingService } from '@/src/gameplay/ai/systems/EnemyAlertingService';
+import { EnemyDamageResolver } from '@/src/gameplay/ai/systems/EnemyDamageResolver';
 import { PlayerController } from '@/src/gameplay/player/PlayerController';
 import { ProjectileManager } from '@/src/gameplay/combat/ProjectileManager';
 import { CollisionWorld } from '@/src/physics/CollisionWorld';
@@ -286,7 +288,7 @@ describe('Tactical Combat AI, Coordinator, Physical Cover Ballistics & Debug Tel
   it('Test E: destructible cover transitions INTACT -> DAMAGED -> DESTROYED and updates SpatialHash colliders', () => {
     const scene = new THREE.Scene();
     const vfx = new VFXPool(scene, resources);
-    const destruction = new DestructionSystem(collision.spatialHash, vfx, audio);
+    const destruction = new DestructionSystem(collision.physicsWorld, vfx, audio);
 
     const meshGroup = new THREE.Group();
     const collider = createDestructibleCollider('dest_cover_1', 0, 0, -5, 2.0, 1.45, 0.85);
@@ -589,7 +591,7 @@ describe('Tactical Combat AI, Coordinator, Physical Cover Ballistics & Debug Tel
       maxZ: -7,
       layer: COLLISION_LAYER.VEHICLE,
     };
-    collision.spatialHash.insert(movingVehCollider);
+    collision.broadphase.insert(movingVehCollider);
 
     const hpBeforeBlock = player.health + player.armor;
     unit.fireTimer = 0;
@@ -623,7 +625,7 @@ describe('Tactical Combat AI, Coordinator, Physical Cover Ballistics & Debug Tel
     expect(localEn.getDebugInspectorRows(player)[0].invalidTransitionCount ?? 0).toBe(0);
 
     // Vehicle moves away -> LOS recovers and recovery duration is recorded
-    collision.spatialHash.remove(movingVehCollider);
+    collision.broadphase.remove(movingVehCollider);
     telemetry.tickExposure(0.05, true);
     localEn.update(0.05, player, collision, [], stubWorker, 0.1);
     const recoveredRows = localEn.getDebugInspectorRows(player);
@@ -983,5 +985,134 @@ describe('Tactical Combat AI, Coordinator, Physical Cover Ballistics & Debug Tel
 
     em.clear();
     rm.disposeAll();
+  });
+});
+
+describe('Extracted enemy services: damage model and stimulus alerting', () => {
+  let scene: THREE.Scene;
+  let resources: ResourceManager;
+  let audio: AudioManager;
+  let collision: CollisionWorld;
+  let player: PlayerController;
+  let enemies: EnemyManager;
+
+  beforeEach(() => {
+    scene = new THREE.Scene();
+    resources = new ResourceManager();
+    audio = new AudioManager(resources, AudioSettingsSchema.parse({ muted: true }));
+    collision = new CollisionWorld();
+    collision.setTerrainHeightFn(() => 0);
+    player = new PlayerController(audio);
+    player.spawn(0, 0, 0, 0);
+    const vfx = new VFXPool(scene, resources);
+    const projectiles = new ProjectileManager(scene, resources, vfx, audio);
+    enemies = new EnemyManager(scene, resources, vfx, audio, projectiles);
+  });
+
+  it('applies penetration-scaled plate mitigation, bypasses plates on headshots, and escalates under fire', () => {
+    enemies.spawnWave('heavy_armor', 3, { x: 0, y: 0, z: -12 }, 0.01, collision, 'mission:test', 'sq_dmg');
+    const [lowApUnit, highApUnit, headshotUnit] = enemies.getUnits();
+
+    const deaths: string[] = [];
+    const liftCancels: string[] = [];
+    const resolver = new EnemyDamageResolver({
+      telemetry: null,
+      onUnitDeath: (u) => deaths.push(u.id),
+      cancelLiftRequests: (id) => liftCancels.push(id),
+    });
+
+    // Same nominal body damage: a low-penetration round is soaked by plates, a high-penetration round punches through.
+    const lowArmorBefore = lowApUnit.armor;
+    const lowHealthBefore = lowApUnit.health;
+    resolver.damageUnit(lowApUnit, 50, false, undefined, 0.22);
+    const lowArmorLoss = lowArmorBefore - lowApUnit.armor;
+    const lowHealthLoss = lowHealthBefore - lowApUnit.health;
+
+    const highArmorBefore = highApUnit.armor;
+    const highHealthBefore = highApUnit.health;
+    resolver.damageUnit(highApUnit, 50, false, undefined, 0.92);
+    const highArmorLoss = highArmorBefore - highApUnit.armor;
+    const highHealthLoss = highHealthBefore - highApUnit.health;
+
+    expect(lowArmorLoss).toBeGreaterThan(highArmorLoss);
+    expect(highHealthLoss).toBeGreaterThan(lowHealthLoss);
+    expect(lowApUnit.lastHitKind).toBe('armor_deflect');
+
+    // Headshots ignore plates entirely and still escalate an unaware unit to the stimulus site.
+    const headshotArmorBefore = headshotUnit.armor;
+    const headshotHealthBefore = headshotUnit.health;
+    headshotUnit.state = 'UNAWARE';
+    const stimulus = new THREE.Vector3(4, 0, -12);
+    resolver.damageUnit(headshotUnit, 50, true, stimulus);
+    expect(headshotArmorBefore - headshotUnit.armor).toBe(0);
+    expect(headshotHealthBefore - headshotUnit.health).toBe(50);
+    expect(headshotUnit.state).toBe('INVESTIGATING');
+    expect(headshotUnit.lastKnownPosition!.distanceTo(stimulus)).toBeLessThan(0.1);
+
+    // A lethal hit reports death exactly once; a follow-up hit on the corpse is inert.
+    expect(resolver.damageUnit(lowApUnit, 9999, false, undefined, 1.0)).toBe(true);
+    expect(lowApUnit.alive).toBe(false);
+    expect(lowApUnit.state).toBe('DEAD');
+    expect(lowApUnit.health).toBe(0);
+    expect(deaths).toEqual([lowApUnit.id]);
+    expect(liftCancels).toEqual([lowApUnit.id]);
+    expect(resolver.damageUnit(lowApUnit, 50, false)).toBe(false);
+    expect(deaths).toEqual([lowApUnit.id]);
+    expect(liftCancels).toEqual([lowApUnit.id]);
+
+    enemies.clear();
+    resources.disposeAll();
+  });
+
+  it('alerts only unaware/suspicious units inside the impact radius and loses to live-grenade threat priority', () => {
+    enemies.spawnWave('infantry', 1, { x: 0, y: 0, z: -12 }, 0.01, collision, 'mission:test', 'sq_near');
+    enemies.spawnWave('infantry', 1, { x: 0, y: 0, z: -60 }, 0.01, collision, 'mission:test', 'sq_far');
+    enemies.spawnWave('infantry', 1, { x: 0, y: 0, z: -12 }, 0.01, collision, 'mission:test', 'sq_busy');
+    const [guardNear, guardFar, engagedGuard] = enemies.getUnits();
+    guardNear.state = 'UNAWARE';
+    guardFar.state = 'UNAWARE';
+    engagedGuard.state = 'ENGAGING';
+
+    const impact = new THREE.Vector3(0, 1.0, -12);
+    expect(enemies.alerting.notifyBulletImpactSound(enemies.getUnits(), impact, 0)).toBe(0);
+    expect(enemies.alerting.notifyBulletImpactSound(enemies.getUnits(), impact, 9)).toBe(1);
+
+    expect(guardNear.state).toBe('INVESTIGATING');
+    expect(guardNear.lastKnownPosition!.distanceTo(impact)).toBeLessThan(0.1);
+    expect(guardFar.state).toBe('UNAWARE');
+    expect(engagedGuard.state).toBe('ENGAGING');
+
+    // Live grenade charges outrank a telegraphed sniper shot in the HUD threat channel.
+    const telegraphUnit = guardFar;
+    telegraphUnit.telegraphKind = 'sniper';
+    telegraphUnit.telegraphDurationSec = 1.0;
+    telegraphUnit.telegraphTimerSec = 0.5;
+    const grenadeStub = {
+      getNearestHostileGrenade: () => ({ x: 2, y: 1, z: 0, distanceM: 3.4, progress: 0.42 }),
+    } as unknown as ProjectileManager;
+    const priorityService = new EnemyAlertingService({
+      projectiles: grenadeStub,
+      audio,
+      telemetry: null,
+    });
+    const grenadeWarning = priorityService.getActiveThreatWarning(enemies.getUnits(), player);
+    expect(grenadeWarning?.kind).toBe('grenade');
+    expect(grenadeWarning?.progress).toBe(0.42);
+
+    const clearStub = {
+      getNearestHostileGrenade: () => null,
+    } as unknown as ProjectileManager;
+    const telegraphOnlyService = new EnemyAlertingService({
+      projectiles: clearStub,
+      audio,
+      telemetry: null,
+    });
+    const sniperWarning = telegraphOnlyService.getActiveThreatWarning(enemies.getUnits(), player);
+    expect(sniperWarning?.kind).toBe('sniper');
+    expect(sniperWarning?.progress).toBe(0.5);
+    expect(Number.isFinite(sniperWarning!.angleRad)).toBe(true);
+
+    enemies.clear();
+    resources.disposeAll();
   });
 });
