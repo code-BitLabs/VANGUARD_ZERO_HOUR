@@ -1,17 +1,4 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  ArrowDown,
-  ArrowUp,
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  ChevronUp,
-  Crosshair,
-  Hand,
-  RefreshCw,
-  Target,
-  Zap,
-} from 'lucide-react';
 import { ExtendedInputAction, InputManager } from '@/src/engine/input/InputManager';
 import { HudSnapshot, SquadCommandSource, SquadOrderType } from '@/src/schemas/events.schema';
 import { useMissionSelectionStore } from '@/src/stores/missionSelectionStore';
@@ -26,6 +13,10 @@ import {
 import { MobileSquadCommandStrip } from '@/src/ui/features/hud/MobileSquadCommandStrip';
 import { MobileVehicleControlsOverlay } from './MobileVehicleControlsOverlay';
 import { MobileWeaponActionBar } from './MobileWeaponActionBar';
+import { MobileLookZone } from './MobileLookZone';
+import { MobileMovementPad } from './MobileMovementPad';
+import { MobileContextPrompts } from './MobileContextPrompts';
+import { MobileInfantryActionButtons } from './MobileInfantryActionButtons';
 import {
   resolveStickVector,
   resolveWheelSteer,
@@ -960,7 +951,6 @@ export const MobileTouchControls = React.memo(function MobileTouchControls({
   const showAdsActive = adsToggled || heldActionsUi.has('ads') || hud.isAds;
 
   const leftFireTestId = fireRightRect.visible ? 'touch-btn-fire-left' : 'touch-btn-fire';
-  const rightFireTestId = 'touch-btn-fire';
 
   const effectiveOpacity = hud.inVehicle
     ? Math.max(0.35, Math.min(0.95, vehicleOpacity ?? touchOpacity))
@@ -1010,373 +1000,82 @@ export const MobileTouchControls = React.memo(function MobileTouchControls({
       ) : (
         /* INFANTRY MODE: 8-Way Immediate Analog Stick + 360° Look + Claw/Thumb Fire + 1-Tap RPG Bar */
         <>
-          {/* Left Floating Movement Zone */}
-          <div
-            data-testid="touch-move-zone"
-            aria-label="Movement Touch Zone"
-            style={{
-              top: `${layout.leftMoveZoneTopPx}px`,
-              touchAction: 'none',
-            }}
-            className="pointer-events-auto touch-none touch-none-surface fixed left-0 right-[60%] bottom-0"
-            onPointerDown={handleLeftZonePointerDown}
-            onPointerMove={handleStickPointerMove}
-            onPointerUp={handleStickPointerEnd}
-            onPointerCancel={handleStickPointerEnd}
-            onLostPointerCapture={handleStickPointerEnd}
-          />
-
-          {/* Right Independent 360-Degree Camera Look Surface */}
-          <div
-            data-testid="touch-look-zone"
-            aria-label="Touch Aim Look Zone"
-            style={{ touchAction: 'none' }}
-            className="pointer-events-auto touch-none touch-none-surface fixed top-0 bottom-0 right-0 left-[40%]"
+          <MobileLookZone
             onPointerDown={handleLookPointerDown}
             onPointerMove={handleLookPointerMove}
-            onPointerUp={handleLookPointerEnd}
-            onPointerCancel={handleLookPointerEnd}
-            onLostPointerCapture={handleLookPointerEnd}
+            onPointerEnd={handleLookPointerEnd}
           />
 
-          {/* Left Movement Thumbstick with N/S/E/W Directional Guides */}
-          <div
-            className="pointer-events-none fixed flex flex-col items-center gap-1.5"
-            style={
-              floatingOrigin
-                ? {
-                    left: `${floatingOrigin.left}px`,
-                    top: `${floatingOrigin.top}px`,
-                    zIndex: stickRect.zIndex,
-                  }
-                : {
-                    left: `${stickRect.left}px`,
-                    top: `${stickRect.top}px`,
-                    zIndex: stickRect.zIndex,
-                  }
-            }
-          >
-            {autoSprintEngaged && !touchManualSprintButton && (
-              <div className="pointer-events-none flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/25 border border-amber-400/70 font-mono text-[9px] font-bold uppercase text-amber-200">
-                <ChevronUp className="w-3 h-3" />
-                <span>SPRINT</span>
-              </div>
-            )}
+          <MobileMovementPad
+            moveZoneTopPx={layout.leftMoveZoneTopPx}
+            stickRect={stickRect}
+            padSize={padSize}
+            knobSize={knobSize}
+            floatingOrigin={floatingOrigin}
+            stickOffset={stickOffset}
+            stickActive={stickActive}
+            autoSprintEngaged={autoSprintEngaged}
+            sprintLocked={sprintLocked}
+            isSprinting={hud.isSprinting}
+            showManualSprintButton={touchManualSprintButton}
+            stickBaseRef={stickBaseRef}
+            stickThumbRef={stickThumbRef}
+            onMoveZonePointerDown={handleLeftZonePointerDown}
+            onStickPointerDown={handleStickPointerDown}
+            onStickPointerMove={handleStickPointerMove}
+            onStickPointerEnd={handleStickPointerEnd}
+            onSprintToggle={(e) => {
+              e.stopPropagation();
+              const next = !sprintLocked;
+              setSprintLocked(next);
+              sprintLockedRef.current = next;
+              inputManager?.setVirtualActionState('sprint', next);
+            }}
+          />
 
-            {touchManualSprintButton && (
-              <button
-                type="button"
-                data-testid="touch-btn-sprint"
-                aria-label="Toggle Sprint"
-                aria-pressed={sprintLocked || hud.isSprinting}
-                style={{ touchAction: 'none' }}
-                onPointerDown={(e) => {
-                  e.stopPropagation();
-                  const next = !sprintLocked;
-                  setSprintLocked(next);
-                  sprintLockedRef.current = next;
-                  inputManager?.setVirtualActionState('sprint', next);
-                }}
-                className={`pointer-events-auto touch-none touch-none-surface min-w-[44px] min-h-[44px] px-2.5 rounded-full border font-mono text-[10px] font-bold uppercase flex items-center gap-1 transition-colors ${
-                  sprintLocked || hud.isSprinting
-                    ? 'bg-amber-500/35 border-amber-400 text-amber-100'
-                    : 'bg-[#0B0E11]/75 border-white/15 text-zinc-200'
-                }`}
-              >
-                <Zap className="w-3.5 h-3.5" />
-                <span>SPRINT</span>
-              </button>
-            )}
+          <MobileContextPrompts
+            bottomPx={Math.max(66, layout.viewportHeight - weaponBarRect.top + 8)}
+            nukePendingConfirmSec={hud.ordnance?.nukePendingConfirmSec ?? 0}
+            interactPrompt={hud.interactPrompt}
+            onConfirmNuke={(e) => fireTapAction(e, 'confirmNuke')}
+            onCancelNuke={(e) => fireTapAction(e, 'cancelNuke')}
+            onInteract={(e) => fireTapAction(e, 'interact')}
+          />
 
-            <div
-              ref={stickBaseRef}
-              data-testid="touch-move-stick"
-              data-control-id="move_joystick"
-              aria-label="Movement Analog Stick"
-              onPointerDown={handleStickPointerDown}
-              onPointerMove={handleStickPointerMove}
-              onPointerUp={handleStickPointerEnd}
-              onPointerCancel={handleStickPointerEnd}
-              onLostPointerCapture={handleStickPointerEnd}
-              style={{ width: `${padSize}px`, height: `${padSize}px`, touchAction: 'none' }}
-              className={`pointer-events-auto touch-none touch-none-surface relative rounded-full border flex items-center justify-center transition-colors ${
-                stickActive
-                  ? 'bg-[#141920]/75 border-amber-400/85'
-                  : 'bg-[#0B0E11]/55 border-white/25'
-              }`}
-            >
-              {/* Directional N/S/E/W Chevrons for Immediate Left/Right Strafe Clarity */}
-              <ChevronUp className="absolute top-1.5 w-3.5 h-3.5 text-white/35 pointer-events-none" />
-              <ChevronDown className="absolute bottom-1.5 w-3.5 h-3.5 text-white/35 pointer-events-none" />
-              <ChevronLeft className="absolute left-1.5 w-3.5 h-3.5 text-amber-300/55 pointer-events-none" />
-              <ChevronRight className="absolute right-1.5 w-3.5 h-3.5 text-amber-300/55 pointer-events-none" />
-              <div className="absolute inset-4 rounded-full border border-white/10 pointer-events-none" />
-              <div
-                ref={stickThumbRef}
-                style={{
-                  width: `${knobSize}px`,
-                  height: `${knobSize}px`,
-                  transform: `translate3d(${stickOffset.x}px, ${stickOffset.y}px, 0)`,
-                }}
-                className={`rounded-full border pointer-events-none ${
-                  stickActive
-                    ? 'bg-amber-400/85 border-amber-100 shadow-lg'
-                    : 'bg-zinc-200/35 border-white/35'
-                }`}
-              />
-            </div>
-          </div>
-
-          {/* Center Contextual Prompts (Interact / Nuke Auth) */}
-          <div
-            className="pointer-events-none fixed left-1/2 -translate-x-1/2 flex flex-col items-center gap-2 z-30"
-            style={{ bottom: `${Math.max(66, layout.viewportHeight - weaponBarRect.top + 8)}px` }}
-          >
-            {hud.ordnance && hud.ordnance.nukePendingConfirmSec > 0 && (
-              <div className="pointer-events-auto flex items-center gap-2 bg-[#1b1010]/95 border border-red-500 p-1.5 rounded-sm">
-                <button
-                  type="button"
-                  data-testid="touch-btn-confirm-nuke"
-                  style={{ touchAction: 'none' }}
-                  onPointerDown={(e) => fireTapAction(e, 'confirmNuke')}
-                  className="touch-none touch-none-surface min-w-[44px] min-h-[44px] px-3 bg-red-600 text-white font-mono text-[11px] font-bold uppercase rounded-sm"
-                >
-                  Confirm Strike
-                </button>
-                <button
-                  type="button"
-                  data-testid="touch-btn-cancel-nuke"
-                  style={{ touchAction: 'none' }}
-                  onPointerDown={(e) => fireTapAction(e, 'cancelNuke')}
-                  className="touch-none touch-none-surface min-w-[44px] min-h-[44px] px-3 bg-zinc-800 text-zinc-200 font-mono text-[11px] uppercase rounded-sm"
-                >
-                  Cancel
-                </button>
-              </div>
-            )}
-
-            {hud.interactPrompt && (
-              <button
-                type="button"
-                data-testid="touch-btn-interact"
-                aria-label={hud.interactPrompt}
-                style={{ touchAction: 'none' }}
-                onPointerDown={(e) => fireTapAction(e, 'interact')}
-                className="pointer-events-auto touch-none touch-none-surface min-w-[48px] min-h-[44px] px-4 bg-[#0B0E11]/90 border-2 border-amber-400 text-amber-300 font-mono text-xs font-bold uppercase rounded-full flex items-center gap-1.5 shadow-lg"
-              >
-                <Hand className="w-4 h-4 shrink-0" />
-                <span>{hud.interactPrompt.replace('[E] ', '')}</span>
-              </button>
-            )}
-          </div>
-
-          {/* Dedicated Left-Side Claw FIRE Button */}
-          {fireLeftRect.visible && (
-            <button
-              type="button"
-              data-testid={leftFireTestId}
-              data-control-id="fire_left"
-              data-fire-side="left"
-              data-profile={touchControlProfile}
-              data-pressed={isLeftFiring ? 'true' : 'false'}
-              aria-label="Left Fire Weapon"
-              aria-pressed={isLeftFiring}
-              onPointerDown={(e) => startHoldActions(e, fireActions, 'left')}
-              onPointerUp={endHoldActions}
-              onPointerCancel={endHoldActions}
-              onLostPointerCapture={endHoldActions}
-              style={{
-                left: `${fireLeftRect.left}px`,
-                top: `${fireLeftRect.top}px`,
-                width: `${fireLeftRect.width}px`,
-                height: `${fireLeftRect.height}px`,
-                zIndex: fireLeftRect.zIndex,
-                touchAction: 'none',
-              }}
-              className={`pointer-events-auto touch-none touch-none-surface fixed rounded-full border-2 font-mono text-[10px] font-bold uppercase flex flex-col items-center justify-center transition-transform duration-75 ${
-                isLeftFiring
-                  ? 'bg-red-600/90 border-amber-200 text-white scale-94 ring-4 ring-amber-400/35 shadow-[0_0_22px_rgba(239,68,68,0.65)]'
-                  : hud.ammoInMag === 0
-                    ? 'bg-red-950/75 border-red-400/85 text-red-100 shadow-lg'
-                    : 'bg-amber-500/42 border-amber-300 text-amber-50 shadow-xl'
-              }`}
-            >
-              <div
-                className={`pointer-events-none absolute inset-1.5 rounded-full border ${
-                  isLeftFiring ? 'border-white/50' : 'border-amber-200/25'
-                }`}
-              />
-              <Crosshair className={`w-5 h-5 ${isLeftFiring ? 'scale-110' : ''} transition-transform`} />
-              <span className="mt-0.5 leading-none">FIRE</span>
-            </button>
-          )}
-
-          {/* Dedicated Right-Side Thumb FIRE Button */}
-          {fireRightRect.visible && (
-            <button
-              type="button"
-              data-testid={rightFireTestId}
-              data-control-id="fire_right"
-              data-fire-side="right"
-              data-profile={touchControlProfile}
-              data-pressed={isRightFiring ? 'true' : 'false'}
-              aria-label="Fire Weapon"
-              aria-pressed={isRightFiring}
-              onPointerDown={(e) => startHoldActions(e, fireActions, 'right')}
-              onPointerMove={(e) => {
-                if (fireLookPointerId.current === e.pointerId) {
-                  e.stopPropagation();
-                  moveFireLookByPointerId(e.pointerId, e.clientX, e.clientY);
-                }
-              }}
-              onPointerUp={endHoldActions}
-              onPointerCancel={endHoldActions}
-              onLostPointerCapture={endHoldActions}
-              style={{
-                left: `${fireRightRect.left}px`,
-                top: `${fireRightRect.top}px`,
-                width: `${fireRightRect.width}px`,
-                height: `${fireRightRect.height}px`,
-                zIndex: fireRightRect.zIndex,
-                touchAction: 'none',
-              }}
-              className={`pointer-events-auto touch-none touch-none-surface fixed rounded-full border-2 font-mono text-[11px] font-bold uppercase flex flex-col items-center justify-center transition-transform duration-75 ${
-                isRightFiring
-                  ? 'bg-red-600/90 border-amber-200 text-white scale-94 ring-4 ring-amber-400/35 shadow-[0_0_22px_rgba(239,68,68,0.65)]'
-                  : hud.ammoInMag === 0
-                    ? 'bg-red-950/75 border-red-400/85 text-red-100 shadow-lg'
-                    : 'bg-amber-500/38 border-amber-400 text-amber-50 shadow-xl'
-              }`}
-            >
-              <div
-                className={`pointer-events-none absolute inset-1.5 rounded-full border ${
-                  isRightFiring ? 'border-white/50' : 'border-amber-200/25'
-                }`}
-              />
-              <Crosshair className={`w-5 h-5 ${isRightFiring ? 'scale-110' : ''} transition-transform`} />
-              <span className="mt-0.5 leading-none">FIRE</span>
-            </button>
-          )}
-
-          {/* Primary ADS Button */}
-          {adsRect.visible && (
-            <button
-              type="button"
-              data-testid="touch-btn-ads"
-              data-control-id="ads"
-              aria-label="Aim Down Sights"
-              aria-pressed={showAdsActive}
-              onPointerDown={handleAdsPointerDown}
-              onPointerUp={handleAdsPointerEnd}
-              onPointerCancel={handleAdsPointerEnd}
-              onLostPointerCapture={handleAdsPointerEnd}
-              style={{
-                left: `${adsRect.left}px`,
-                top: `${adsRect.top}px`,
-                width: `${adsRect.width}px`,
-                height: `${adsRect.height}px`,
-                zIndex: adsRect.zIndex,
-                touchAction: 'none',
-              }}
-              className={`pointer-events-auto touch-none touch-none-surface fixed rounded-full border font-mono text-[10px] font-bold flex flex-col items-center justify-center transition-transform duration-75 ${
-                showAdsActive
-                  ? 'bg-cyan-500/55 border-cyan-200 text-white scale-95 ring-2 ring-cyan-300/40 shadow-lg'
-                  : 'bg-[#0B0E11]/78 border-white/25 text-cyan-200 shadow-md'
-              }`}
-            >
-              <Target className="w-4 h-4" />
-              <span className="leading-none mt-0.5 text-[9px]">ADS</span>
-            </button>
-          )}
-
-          {/* Secondary Right-Thumb Ergonomic Arc Controls: Reload, Crouch/Slide, Jump */}
-          {reloadRect.visible && (
-            <button
-              type="button"
-              data-testid="touch-btn-reload"
-              data-control-id="reload"
-              aria-label="Reload Weapon"
-              onPointerDown={(e) => fireTapAction(e, 'reload')}
-              style={{
-                left: `${reloadRect.left}px`,
-                top: `${reloadRect.top}px`,
-                width: `${reloadRect.width}px`,
-                height: `${reloadRect.height}px`,
-                zIndex: reloadRect.zIndex,
-                touchAction: 'none',
-              }}
-              className={`pointer-events-auto touch-none touch-none-surface fixed rounded-full border flex flex-col items-center justify-center ${
-                hud.isReloading
-                  ? 'bg-amber-500/35 border-amber-400 text-amber-200'
-                  : 'bg-[#0B0E11]/78 border-white/20 text-zinc-100'
-              }`}
-            >
-              <RefreshCw className={`w-4 h-4 ${hud.isReloading ? 'animate-spin' : ''}`} />
-            </button>
-          )}
-
-          {crouchRect.visible && (
-            <button
-              type="button"
-              data-testid="touch-btn-crouch"
-              data-control-id="crouch"
-              aria-label="Crouch or Slide"
-              onPointerDown={(e) => startHoldActions(e, ['crouch'])}
-              onPointerUp={endHoldActions}
-              onPointerCancel={endHoldActions}
-              onLostPointerCapture={endHoldActions}
-              style={{
-                left: `${crouchRect.left}px`,
-                top: `${crouchRect.top}px`,
-                width: `${crouchRect.width}px`,
-                height: `${crouchRect.height}px`,
-                zIndex: crouchRect.zIndex,
-                touchAction: 'none',
-              }}
-              className={`pointer-events-auto touch-none touch-none-surface fixed rounded-full border flex flex-col items-center justify-center ${
-                heldActionsUi.has('crouch') || hud.isCrouching
-                  ? 'bg-cyan-500/35 border-cyan-400 text-cyan-200'
-                  : 'bg-[#0B0E11]/78 border-white/20 text-zinc-200'
-              }`}
-            >
-              <ArrowDown className="w-4 h-4" />
-            </button>
-          )}
-
-          {jumpRect.visible && (
-            <button
-              type="button"
-              data-testid="touch-btn-jump"
-              data-control-id="jump"
-              aria-label={hud.canVault ? 'Vault Obstacle' : 'Jump'}
-              onPointerDown={(e) => startHoldActions(e, ['jump'])}
-              onPointerUp={endHoldActions}
-              onPointerCancel={endHoldActions}
-              onLostPointerCapture={endHoldActions}
-              style={{
-                left: `${jumpRect.left}px`,
-                top: `${jumpRect.top}px`,
-                width: `${jumpRect.width}px`,
-                height: `${jumpRect.height}px`,
-                zIndex: jumpRect.zIndex,
-                touchAction: 'none',
-              }}
-              className={`pointer-events-auto touch-none touch-none-surface fixed rounded-full border flex flex-col items-center justify-center ${
-                heldActionsUi.has('jump')
-                  ? 'bg-amber-500/35 border-amber-400 text-amber-200'
-                  : hud.canVault
-                    ? 'bg-cyan-500/35 border-cyan-300 text-cyan-100 ring-2 ring-cyan-400/40'
-                    : 'bg-[#0B0E11]/78 border-white/20 text-zinc-200'
-              }`}
-            >
-              <ArrowUp className={hud.canVault ? 'w-3.5 h-3.5' : 'w-4 h-4'} />
-              {hud.canVault && (
-                <span className="font-mono text-[8px] font-bold leading-none mt-0.5 tracking-tight">
-                  VAULT
-                </span>
-              )}
-            </button>
-          )}
+          <MobileInfantryActionButtons
+            controlProfile={touchControlProfile}
+            fireLeftRect={fireLeftRect}
+            fireRightRect={fireRightRect}
+            adsRect={adsRect}
+            reloadRect={reloadRect}
+            crouchRect={crouchRect}
+            jumpRect={jumpRect}
+            leftFireTestId={leftFireTestId}
+            isLeftFiring={isLeftFiring}
+            isRightFiring={isRightFiring}
+            showAdsActive={showAdsActive}
+            isCrouchHeld={heldActionsUi.has('crouch') || hud.isCrouching}
+            isJumpHeld={heldActionsUi.has('jump')}
+            ammoInMag={hud.ammoInMag}
+            isReloading={hud.isReloading}
+            canVault={hud.canVault}
+            onFireLeftDown={(e) => startHoldActions(e, fireActions, 'left')}
+            onFireRightDown={(e) => startHoldActions(e, fireActions, 'right')}
+            onFireRightMove={(e) => {
+              if (fireLookPointerId.current === e.pointerId) {
+                e.stopPropagation();
+                moveFireLookByPointerId(e.pointerId, e.clientX, e.clientY);
+              }
+            }}
+            onFireUp={endHoldActions}
+            onAdsDown={handleAdsPointerDown}
+            onAdsUp={handleAdsPointerEnd}
+            onReloadDown={(e) => fireTapAction(e, 'reload')}
+            onCrouchDown={(e) => startHoldActions(e, ['crouch'])}
+            onCrouchUp={endHoldActions}
+            onJumpDown={(e) => startHoldActions(e, ['jump'])}
+            onJumpUp={endHoldActions}
+          />
 
           {/* Bottom-Center Tactical Weapon, 1-Tap RPG & Ordnance Bar */}
           <MobileWeaponActionBar
