@@ -660,151 +660,22 @@ export class VehicleManager implements IResettable {
     for (const v of this.vehicles) {
       if (!v.alive) continue;
 
-      const halfW = v.halfWidth;
-      const halfL = v.halfLength;
-
       if (v.occupiedByPlayer) {
-        const ctrl = input.getVehicleControls();
-        v.handbrakeActive = ctrl.handbrake;
-
-        const slopePitchRad = this.wheelContact.measureSlopePitchRad(v, collision);
-
-        const step = stepVehicleHandling({
-          type: v.type,
-          mapId: this.mapId,
-          dt,
-          gas: ctrl.gas,
-          brakeReverse: ctrl.brakeReverse,
-          steer: ctrl.steer,
-          handbrake: ctrl.handbrake,
-          speed: v.speed,
-          maxSpeed: v.maxSpeed,
-          steerAngle: v.steerAngle,
-          driveGear: v.driveGear,
-          reverseConfirmTimer: v.reverseConfirmTimer,
-          slopePitchRad,
-          reverseEnterSpeed: VEHICLE_REVERSE_ENTER_SPEED,
-          reverseExitSpeed: VEHICLE_REVERSE_EXIT_SPEED,
-          reverseConfirmSec: VEHICLE_REVERSE_CONFIRM_SEC,
-        });
-
-        v.speed = step.speed;
-        v.steerAngle = step.steerAngle;
-        v.driveGear = step.driveGear;
-        v.reverseConfirmTimer = step.reverseConfirmTimer;
-        v.yaw += step.yawDeltaRad;
-
-        // Visual front wheel steer & rolling wheel spin
-        this.wheelContact.animateWheels(v, dt, true);
-
-        const moveRes = collision.resolveVehicleMovement(
-          v.position,
-          v.yaw,
-          v.speed,
-          halfW,
-          halfL,
-          dt,
-          v.id,
-          v.collider.id
-        );
-        v.speed = moveRes.newSpeed;
-        v.yaw = moveRes.newYaw;
-        v.lastColliderHit = moveRes.lastBlockerId;
-        v.activeContacts = moveRes.hitObstacle ? 1 : 0;
-
-        if (moveRes.hitObstacle && moveRes.impactSpeed > 4.0) {
-          this.vfx.spawnImpact(
-            v.position.x - Math.sin(v.yaw) * halfL,
-            v.position.y + 0.9,
-            v.position.z - Math.cos(v.yaw) * halfL,
-            'metal'
-          );
-          if (moveRes.hullDamageApplied > 0) {
-            const destroyedByImpact = this.damageVehicle(
-              v,
-              moveRes.hullDamageApplied,
-              onConvoyDestroyed,
-              player,
-              collision
-            );
-            player.addCameraShake(Math.min(0.45, moveRes.impactSpeed * 0.02));
-            if (destroyedByImpact) continue;
-          }
-          // If rammed another vehicle, apply momentum transfer & hull damage to the struck vehicle
-          if (moveRes.blockerCollider?.layer === COLLISION_LAYER.VEHICLE) {
-            const otherVeh = this.vehicles.find(
-              (o) => o.alive && o.collider.id === moveRes.blockerCollider?.id
-            );
-            if (otherVeh) {
-              const ramDmg = Math.max(18, moveRes.impactSpeed * 5.2);
-              this.damageVehicle(otherVeh, ramDmg, onConvoyDestroyed, player, collision);
-            }
-          }
-        }
-
-        this.wheelContact.syncCollider(v, collision);
-        player.position.copy(v.position);
-
-        const netLongitudinal = ctrl.gas - ctrl.brakeReverse;
-        const impactImpulse = moveRes.hitObstacle ? moveRes.impactSpeed : 0;
-        this.updateVehicleSuspension(v, dt, collision, netLongitudinal, impactImpulse);
-
-        // Synchronize visual turret orientation and world matrix BEFORE camera rig update
-        const gunPitch = THREE.MathUtils.clamp(player.pitch, -0.35, 0.65);
-        v.turret.rotation.y = player.yaw - v.yaw;
-        v.turretGun.rotation.x = gunPitch;
-        v.meshRoot.updateMatrixWorld(true);
-
-        // Multi-mode VehicleCameraRig (Chase, Driver FPV, Gunner Turret, Tactical Orbit)
-        this.cameraRig.updateCamera(dt, v, player, camera, collision, baseFov, hasManualLookInput);
-
-        if (input.isActionHeld('fire') && v.turretFireCooldown <= 0) {
-          if (v.turretAmmo <= 0) {
-            v.turretFireCooldown = 0.38;
-            this.audio.play2D('empty_click', 4, 0.5);
-          } else {
-            v.turretAmmo = Math.max(0, v.turretAmmo - 1);
-            v.turretFireCooldown = 0.12;
-            camera.getWorldDirection(this._turretDir);
-            // Authoritative turret raycast origin is anchored to un-tilted vehicle root + turret mount
-            // so visual chassis suspension pitch/roll/heave never skews ballistic raycast origin or aim.
-            const isHeavy = v.type === 'armored_truck' || v.type === 'enemy_apc';
-            const turretBaseY = 0.9 + (isHeavy ? 1.35 : 1.05) + 0.6 + 0.12;
-            const cosP = Math.cos(gunPitch);
-            this._muzzlePos.set(
-              v.position.x - Math.sin(player.yaw) * cosP * 1.55,
-              v.position.y + turretBaseY + Math.sin(gunPitch) * 1.55,
-              v.position.z - Math.cos(player.yaw) * cosP * 1.55
-            );
-            this.audio.play2D('shot_lmg', 7, 0.55);
-            this.vfx.spawnMuzzleLight(this._muzzlePos.x, this._muzzlePos.y, this._muzzlePos.z);
-            this.vfx.spawnTracer(
-              this._muzzlePos.x,
-              this._muzzlePos.y,
-              this._muzzlePos.z,
-              this._muzzlePos.x + this._turretDir.x * 95,
-              this._muzzlePos.y + this._turretDir.y * 95,
-              this._muzzlePos.z + this._turretDir.z * 95
-            );
-            onTurretHitEnemyCheck(this._muzzlePos, this._turretDir);
-          }
-        }
-      } else if (v.hostile) {
-        this.combatAi.stepHostileConvoyAndCombat(
+        const destroyedThisTick = this.drivePlayerVehicle(
           v,
           dt,
-          nowSec,
-          this.difficulty,
-          roadWaypoints,
+          input,
           player,
+          camera,
           collision,
-          this.ballistics ?? null,
-          this.coordinator ?? null,
-          this.telemetry ?? null,
-          this.audio,
-          (veh, col) => this.wheelContact.syncCollider(veh, col),
-          (veh, deltaT, col, long, imp) => this.updateVehicleSuspension(veh, deltaT, col, long, imp)
+          onTurretHitEnemyCheck,
+          onConvoyDestroyed,
+          baseFov,
+          hasManualLookInput
         );
+        if (destroyedThisTick) continue;
+      } else if (v.hostile) {
+        this.stepHostileVehicle(v, dt, nowSec, player, collision, roadWaypoints);
       }
 
       if (!v.occupiedByPlayer) {
@@ -812,6 +683,187 @@ export class VehicleManager implements IResettable {
       }
       v.centerPos.set(v.position.x, v.position.y + 1.2, v.position.z);
     }
+  }
+
+  /** Player-driven chassis, collision, suspension, camera and turret. Returns true if destroyed. */
+  private drivePlayerVehicle(
+    v: VehicleEntity,
+    dt: number,
+    input: InputQueryPort,
+    player: PlayerController,
+    camera: THREE.PerspectiveCamera,
+    collision: CollisionWorld,
+    onTurretHitEnemyCheck: (origin: THREE.Vector3, dir: THREE.Vector3) => void,
+    onConvoyDestroyed: ((v: VehicleEntity) => void) | undefined,
+    baseFov: number,
+    hasManualLookInput: boolean
+  ): boolean {
+    const halfW = v.halfWidth;
+    const halfL = v.halfLength;
+    const ctrl = input.getVehicleControls();
+    v.handbrakeActive = ctrl.handbrake;
+
+    const slopePitchRad = this.wheelContact.measureSlopePitchRad(v, collision);
+
+    const step = stepVehicleHandling({
+      type: v.type,
+      mapId: this.mapId,
+      dt,
+      gas: ctrl.gas,
+      brakeReverse: ctrl.brakeReverse,
+      steer: ctrl.steer,
+      handbrake: ctrl.handbrake,
+      speed: v.speed,
+      maxSpeed: v.maxSpeed,
+      steerAngle: v.steerAngle,
+      driveGear: v.driveGear,
+      reverseConfirmTimer: v.reverseConfirmTimer,
+      slopePitchRad,
+      reverseEnterSpeed: VEHICLE_REVERSE_ENTER_SPEED,
+      reverseExitSpeed: VEHICLE_REVERSE_EXIT_SPEED,
+      reverseConfirmSec: VEHICLE_REVERSE_CONFIRM_SEC,
+    });
+
+    v.speed = step.speed;
+    v.steerAngle = step.steerAngle;
+    v.driveGear = step.driveGear;
+    v.reverseConfirmTimer = step.reverseConfirmTimer;
+    v.yaw += step.yawDeltaRad;
+
+    // Visual front wheel steer & rolling wheel spin
+    this.wheelContact.animateWheels(v, dt, true);
+
+    const moveRes = collision.resolveVehicleMovement(
+      v.position,
+      v.yaw,
+      v.speed,
+      halfW,
+      halfL,
+      dt,
+      v.id,
+      v.collider.id
+    );
+    v.speed = moveRes.newSpeed;
+    v.yaw = moveRes.newYaw;
+    v.lastColliderHit = moveRes.lastBlockerId;
+    v.activeContacts = moveRes.hitObstacle ? 1 : 0;
+
+    if (moveRes.hitObstacle && moveRes.impactSpeed > 4.0) {
+      this.vfx.spawnImpact(
+        v.position.x - Math.sin(v.yaw) * halfL,
+        v.position.y + 0.9,
+        v.position.z - Math.cos(v.yaw) * halfL,
+        'metal'
+      );
+      if (moveRes.hullDamageApplied > 0) {
+        const destroyedByImpact = this.damageVehicle(
+          v,
+          moveRes.hullDamageApplied,
+          onConvoyDestroyed,
+          player,
+          collision
+        );
+        player.addCameraShake(Math.min(0.45, moveRes.impactSpeed * 0.02));
+        if (destroyedByImpact) return true;
+      }
+      // If rammed another vehicle, apply momentum transfer & hull damage to the struck vehicle
+      if (moveRes.blockerCollider?.layer === COLLISION_LAYER.VEHICLE) {
+        const otherVeh = this.vehicles.find(
+          (o) => o.alive && o.collider.id === moveRes.blockerCollider?.id
+        );
+        if (otherVeh) {
+          const ramDmg = Math.max(18, moveRes.impactSpeed * 5.2);
+          this.damageVehicle(otherVeh, ramDmg, onConvoyDestroyed, player, collision);
+        }
+      }
+    }
+
+    this.wheelContact.syncCollider(v, collision);
+    player.position.copy(v.position);
+
+    const netLongitudinal = ctrl.gas - ctrl.brakeReverse;
+    const impactImpulse = moveRes.hitObstacle ? moveRes.impactSpeed : 0;
+    this.updateVehicleSuspension(v, dt, collision, netLongitudinal, impactImpulse);
+
+    // Synchronize visual turret orientation and world matrix BEFORE camera rig update
+    const gunPitch = THREE.MathUtils.clamp(player.pitch, -0.35, 0.65);
+    v.turret.rotation.y = player.yaw - v.yaw;
+    v.turretGun.rotation.x = gunPitch;
+    v.meshRoot.updateMatrixWorld(true);
+
+    // Multi-mode VehicleCameraRig (Chase, Driver FPV, Gunner Turret, Tactical Orbit)
+    this.cameraRig.updateCamera(dt, v, player, camera, collision, baseFov, hasManualLookInput);
+
+    this.tryPlayerTurretFire(v, input, player, camera, gunPitch, onTurretHitEnemyCheck);
+    return false;
+  }
+
+  /** Turret trigger, ammo, muzzle VFX and hit raycast. */
+  private tryPlayerTurretFire(
+    v: VehicleEntity,
+    input: InputQueryPort,
+    player: PlayerController,
+    camera: THREE.PerspectiveCamera,
+    gunPitch: number,
+    onTurretHitEnemyCheck: (origin: THREE.Vector3, dir: THREE.Vector3) => void
+  ): void {
+    if (input.isActionHeld('fire') && v.turretFireCooldown <= 0) {
+      if (v.turretAmmo <= 0) {
+        v.turretFireCooldown = 0.38;
+        this.audio.play2D('empty_click', 4, 0.5);
+      } else {
+        v.turretAmmo = Math.max(0, v.turretAmmo - 1);
+        v.turretFireCooldown = 0.12;
+        camera.getWorldDirection(this._turretDir);
+        // Authoritative turret raycast origin is anchored to un-tilted vehicle root + turret mount
+        // so visual chassis suspension pitch/roll/heave never skews ballistic raycast origin or aim.
+        const isHeavy = v.type === 'armored_truck' || v.type === 'enemy_apc';
+        const turretBaseY = 0.9 + (isHeavy ? 1.35 : 1.05) + 0.6 + 0.12;
+        const cosP = Math.cos(gunPitch);
+        this._muzzlePos.set(
+          v.position.x - Math.sin(player.yaw) * cosP * 1.55,
+          v.position.y + turretBaseY + Math.sin(gunPitch) * 1.55,
+          v.position.z - Math.cos(player.yaw) * cosP * 1.55
+        );
+        this.audio.play2D('shot_lmg', 7, 0.55);
+        this.vfx.spawnMuzzleLight(this._muzzlePos.x, this._muzzlePos.y, this._muzzlePos.z);
+        this.vfx.spawnTracer(
+          this._muzzlePos.x,
+          this._muzzlePos.y,
+          this._muzzlePos.z,
+          this._muzzlePos.x + this._turretDir.x * 95,
+          this._muzzlePos.y + this._turretDir.y * 95,
+          this._muzzlePos.z + this._turretDir.z * 95
+        );
+        onTurretHitEnemyCheck(this._muzzlePos, this._turretDir);
+      }
+    }
+  }
+
+  /** Hostile convoy AI tick. */
+  private stepHostileVehicle(
+    v: VehicleEntity,
+    dt: number,
+    nowSec: number,
+    player: PlayerController,
+    collision: CollisionWorld,
+    roadWaypoints: THREE.Vector3[]
+  ): void {
+    this.combatAi.stepHostileConvoyAndCombat(
+      v,
+      dt,
+      nowSec,
+      this.difficulty,
+      roadWaypoints,
+      player,
+      collision,
+      this.ballistics ?? null,
+      this.coordinator ?? null,
+      this.telemetry ?? null,
+      this.audio,
+      (veh, col) => this.wheelContact.syncCollider(veh, col),
+      (veh, deltaT, col, long, imp) => this.updateVehicleSuspension(veh, deltaT, col, long, imp)
+    );
   }
 
   getDebugInspectorRows(player: PlayerController): EnemyDebugInspectorRow[] {
