@@ -337,7 +337,7 @@ export class GameEngine implements GameCommandPort {
         this.stores.session.pushKillFeed(entry);
       },
       onWeaponKill: (weaponId) => {
-        this.missionState.weaponKills[weaponId] = (this.missionState.weaponKills[weaponId] ?? 0) + 1;
+        this.missionState.recordWeaponKill(weaponId);
       },
     });
     this.audioAdapter = combatWiring.audioAdapter;
