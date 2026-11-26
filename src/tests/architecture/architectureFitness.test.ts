@@ -495,4 +495,103 @@ describe('Architecture Fitness Gates (Rules A, A2, B, C, E, F)', () => {
     }
     expect(offenders).toEqual([]);
   });
+
+  it('Rule J: forbids upward edges from rendering into gameplay internals and from core into physics/effects', () => {
+    // Rendering may only reach gameplay through src/gameplay/contracts/**. Core is a shared layer and
+    // must not depend on physics or effects. The core clauses carry different policies:
+    //   core->effects : zero tolerance
+    //   core->physics : one deferred edge, pinned below; any second edge fails
+    // Rule A only bans the reverse direction for these pairs, which is why the edges were invisible.
+    //
+    // workers->physics/navigation is deliberately NOT checked here (ruling R8): src/workers/ holds the
+    // navigation solver implementation itself, so those imports are intra-subsystem, not upward
+    // dependencies. Forbidding them would ban the module layout rather than a real violation. This is a
+    // scoping decision, not an oversight - do not "restore" a worker clause.
+    const RENDERING_TO_GAMEPLAY_ALLOWLIST = new Set<string>([
+      // Pre-existing edges. The set may only shrink; each entry should move behind a gameplay contract.
+      'src/rendering/WorldScenePresenter.ts -> src/gameplay/interactables/CargoLiftManager.ts', // presenter polls cargo-lift state directly
+      'src/rendering/WorldScenePresenter.ts -> src/gameplay/simulation/PresentationCueBuffer.ts', // consumes typed presentation cues
+      'src/rendering/viewmodels/WeaponViewModels.ts -> src/gameplay/player/FirstPersonAnimationGraph.ts', // per-weapon optic config table
+      'src/rendering/viewmodels/WeaponViewModels.ts -> src/gameplay/weapons/WeaponAnimProfiles.ts', // weapon animation profile table
+    ]);
+
+    const CORE_TO_PHYSICS_ALLOWLIST = new Set<string>([
+      // deferred (Phase 6): move PhysicsWorldDiagnosticsSnapshot into src/schemas so core stops
+      // importing physics. Any SECOND core->physics edge must fail this rule.
+      'src/core/contracts/telemetry.ts -> src/physics/contracts/PhysicsTypes.ts',
+    ]);
+
+    const violations: string[] = [];
+    for (const [fromRel, targets] of graph.entries()) {
+      for (const toRelPath of targets) {
+        if (
+          fromRel.startsWith('src/rendering/') &&
+          toRelPath.startsWith('src/gameplay/') &&
+          !toRelPath.startsWith('src/gameplay/contracts/')
+        ) {
+          const edge = `${fromRel} -> ${toRelPath}`;
+          if (!RENDERING_TO_GAMEPLAY_ALLOWLIST.has(edge)) violations.push(edge);
+        }
+        if (fromRel.startsWith('src/core/') && /^src\/effects\//.test(toRelPath)) {
+          violations.push(`${fromRel} -> ${toRelPath}`);
+        }
+        if (fromRel.startsWith('src/core/') && /^src\/physics\//.test(toRelPath)) {
+          const edge = `${fromRel} -> ${toRelPath}`;
+          if (!CORE_TO_PHYSICS_ALLOWLIST.has(edge)) violations.push(edge);
+        }
+      }
+    }
+    expect(violations).toEqual([]);
+  });
+
+  it('Rule L: only applyMissionDeployment.ts may call SimulationWorld.configureMission', () => {
+    // A second configuration path reintroduces the "forgot to wire X" class while the gate stays green.
+    // If this fails, the listed file is a real second path - do not add it to an allowlist.
+    const ALLOWED_CALLER = 'src/engine/composition/applyMissionDeployment.ts';
+    const violations: string[] = [];
+
+    for (const file of absFiles) {
+      const rel = toRel(file);
+      if (rel === ALLOWED_CALLER || rel.includes('/tests/')) continue;
+      const content = fs.readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
+      if (/\.configureMission\s*\(/.test(content)) violations.push(rel);
+    }
+    expect(violations).toEqual([]);
+  });
+
+  it('Rule M: the count of gameplay methods with no non-test caller may not increase', () => {
+    // Known limitation: destructured references and string-keyed dispatch are invisible to this scan.
+    // The number is a proxy, not a verdict. It exists to stop the metric getting worse, which is all
+    // it is used for. Do not "fix" a rise by raising BASELINE.
+    const METHOD_DECL = /^\s+(?:public\s+)?([a-zA-Z_][a-zA-Z0-9_]*)\s*\(/gm;
+    const SKIP = new Set(['constructor', 'if', 'for', 'while', 'switch', 'catch', 'return']);
+
+    const productionSources: string[] = [];
+    for (const file of absFiles) {
+      const rel = toRel(file);
+      if (rel.includes('/tests/')) continue;
+      productionSources.push(
+        fs.readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '')
+      );
+    }
+    const allProduction = productionSources.join('\n');
+
+    let zeroCaller = 0;
+    for (const file of absFiles) {
+      const rel = toRel(file);
+      if (!rel.startsWith('src/gameplay/') || rel.includes('/tests/')) continue;
+      const content = fs.readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
+      let m: RegExpExecArray | null;
+      METHOD_DECL.lastIndex = 0;
+      while ((m = METHOD_DECL.exec(content)) !== null) {
+        const name = m[1];
+        if (SKIP.has(name)) continue;
+        if (new RegExp(`\\.${name}\\s*\\(`).test(allProduction)) continue;
+        zeroCaller++;
+      }
+    }
+
+    const BASELINE = 162; // measured 2026-11-26; may only decrease
+    expect(zeroCaller).toBeLessThanOrEqual(BASELINE);
+  });
 });
