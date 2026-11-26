@@ -103,15 +103,12 @@ import { MissionLoadCoordinator } from '@/src/engine/lifecycle/MissionLoadCoordi
 import { PerformanceGovernor } from '@/src/engine/telemetry/PerformanceGovernor';
 import { EnginePerfProbe } from '@/src/engine/telemetry/EnginePerfProbe';
 import { computeTouchAimFrictionScale } from '@/src/engine/input/touchAimFriction';
+import { ImpactPresentationService } from '@/src/engine/composition/ImpactPresentationService';
 import { PerformanceMonitor } from '@/src/engine/telemetry/PerformanceMonitor';
 import { PbrMaterialLibrary } from '@/src/core/resources/PbrMaterialLibrary';
 import { SpatialAcousticEngine } from '@/src/audio/SpatialAcousticEngine';
 import { BattlefieldVfxSystem } from '@/src/effects/BattlefieldVfxSystem';
-import {
-  classifyImpactMaterialFromObject,
-  ImpactSurfaceMaterial,
-  SurfaceDecalManager,
-} from '@/src/effects/SurfaceDecalManager';
+import { SurfaceDecalManager } from '@/src/effects/SurfaceDecalManager';
 import type { MissionEnhancementHandle } from '@/src/world/MissionEnvironmentEnhancer';
 import type { DirectorTelemetrySnapshot } from '@/src/rendering/RenderingQualityDirector';
 import { EngineRenderer } from '@/src/rendering/Renderer';
@@ -243,12 +240,7 @@ export class GameEngine implements GameCommandPort {
   private readonly spatialAcoustics = new SpatialAcousticEngine();
   private readonly battlefieldVfx: BattlefieldVfxSystem;
   private readonly surfaceDecals: SurfaceDecalManager;
-  private readonly impactRaycaster = new THREE.Raycaster();
-  private readonly decalQueryRootsScratch: THREE.Object3D[] = [];
-  private readonly tmpExplosionPos = new THREE.Vector3();
-  private readonly tmpDownOrigin = new THREE.Vector3();
-  private readonly tmpDownDir = new THREE.Vector3(0, -1, 0);
-  private readonly tmpUpVec = new THREE.Vector3(0, 1, 0);
+  private readonly impactPresentation: ImpactPresentationService;
   private missionEnhancement: MissionEnhancementHandle | null = null;
 
   private readonly graphicsCoordinator: GraphicsAdaptiveCoordinator;
@@ -434,6 +426,15 @@ export class GameEngine implements GameCommandPort {
     this.telemetry = this.world.telemetry;
     this.simClock = this.world.clock;
     this.rng = this.world.rng;
+    this.impactPresentation = new ImpactPresentationService({
+      collisionWorld: this.collisionWorld,
+      chunkManager: this.chunkManager,
+      battlefieldVfx: this.battlefieldVfx,
+      surfaceDecals: this.surfaceDecals,
+      vfx: this.vfx,
+      enemies: this.enemies,
+      getWorldData: () => this.worldData,
+    });
 
     this.destruction.setOnColliderRegionChanged((box) => {
       this.workerBridge?.scheduleCollisionRegionUpdate(
@@ -454,35 +455,7 @@ export class GameEngine implements GameCommandPort {
         }
       },
       onWorldImpact: (origin, dir, point, normal, distance, colliderId) => {
-        const hitMesh = this.findDecalTargetMesh(
-          origin,
-          dir,
-          Math.max(0.05, distance - 2.0),
-          distance + 1.5,
-          colliderId,
-          point
-        );
-        let surface: ImpactSurfaceMaterial = hitMesh
-          ? classifyImpactMaterialFromObject(hitMesh)
-          : 'concrete';
-        if (!hitMesh && colliderId) {
-          const idLow = colliderId.toLowerCase();
-          if (/metal|steel|barrel|tank|apc|pipe|radar|crate|beam/.test(idLow)) surface = 'metal';
-          else if (/wood|plank|tree|bridge|cache/.test(idLow)) surface = 'wood';
-          else if (/glass|window/.test(idLow)) surface = 'glass';
-        }
-        this.battlefieldVfx.emitSurfaceImpact(surface, point, normal);
-        if (hitMesh) {
-          this.surfaceDecals.spawnImpactDecal({
-            targetMesh: hitMesh,
-            point,
-            normal,
-            surface,
-            destructibleId: colliderId ?? null,
-          });
-        }
-        // Distinct bullet-impact acoustic alert at strike point (separate from weapon gunshot radius)
-        this.enemies.notifyBulletImpactSound(point, surface === 'metal' ? 14 : 9);
+        this.impactPresentation.emitWorldImpact(origin, dir, point, normal, distance, colliderId);
       },
     });
     this.enemies.setOnObjectAddedToScene((obj) => this.renderer.registerObjectForShadows(obj));
@@ -562,11 +535,7 @@ export class GameEngine implements GameCommandPort {
       feedbackDirector: this.combatFeedback,
       simClock: this.simClock,
       onEnemyImpactVfx: (point, hitKind) => {
-        if (hitKind === 'armor_deflect' || hitKind === 'armor_break') {
-          this.battlefieldVfx.emitSurfaceImpact('metal', point, this.tmpUpVec);
-        } else {
-          this.vfx.spawnImpact(point.x, point.y, point.z, 'blood');
-        }
+        this.impactPresentation.emitEnemyImpact(point, hitKind);
       },
       getMissionDirector: () => this.missionDirector,
       getActiveScope: () => this.activeEntityScope ?? this.activeScope,
@@ -618,55 +587,7 @@ export class GameEngine implements GameCommandPort {
         }
       },
       onExplosionVfx: (x, y, z, radius) => {
-        const scale = Math.max(0.65, Math.min(2.2, radius / 6.0));
-        this.tmpExplosionPos.set(x, y, z);
-        this.battlefieldVfx.emitEffect('explosion_debris', this.tmpExplosionPos, this.tmpUpVec, scale);
-        this.battlefieldVfx.emitEffect('smoke_plumes', this.tmpExplosionPos, this.tmpUpVec, scale);
-        this.tmpDownOrigin.set(x, y + 1.6, z);
-        const groundY = this.collisionWorld.getGroundHeightAt(x, z);
-        const onGround = Math.abs(y - groundY) <= 0.35;
-        let hitColliderId: string | null = null;
-        if (!onGround) {
-          const hitDown = this.collisionWorld.sweptSegmentTest(
-            this.tmpDownOrigin.x,
-            this.tmpDownOrigin.y,
-            this.tmpDownOrigin.z,
-            0,
-            -1,
-            0,
-            Math.max(4.5, radius),
-            SOLID_OBSTRUCTION_MASK,
-            this._audioOcclusionRayHit
-          );
-          if (hitDown && this._audioOcclusionRayHit.hit) {
-            hitColliderId = this._audioOcclusionRayHit.collider?.id ?? null;
-          }
-        }
-        const groundMesh = onGround
-          ? (this.worldData?.groundMesh ?? null)
-          : this.findDecalTargetMesh(
-              this.tmpDownOrigin,
-              this.tmpDownDir,
-              0.05,
-              Math.max(4.5, radius),
-              hitColliderId,
-              this.tmpExplosionPos
-            );
-        if (groundMesh) {
-          this.tmpExplosionPos.set(x, Number.isFinite(groundY) ? groundY + 0.02 : y, z);
-          const destructibleId =
-            typeof groundMesh.userData?.destructibleId === 'string'
-              ? groundMesh.userData.destructibleId
-              : hitColliderId;
-          this.surfaceDecals.spawnImpactDecal({
-            targetMesh: groundMesh,
-            point: this.tmpExplosionPos,
-            normal: this.tmpUpVec,
-            isExplosion: true,
-            radiusScale: scale,
-            destructibleId,
-          });
-        }
+        this.impactPresentation.emitExplosionVfx(x, y, z, radius);
       },
     });
     this.cargoLiftManager.onPortalStateChange((u) => {
@@ -2082,59 +2003,6 @@ export class GameEngine implements GameCommandPort {
     scratch.reducedMotion = Boolean(s.accessibility?.reducedMotion);
     scratch.screenShakeReduction = Boolean(s.accessibility?.screenShakeReduction);
     return scratch;
-  }
-
-  private findDecalTargetMesh(
-    origin: THREE.Vector3,
-    direction: THREE.Vector3,
-    near: number,
-    far: number,
-    colliderId?: string | null,
-    hitPoint?: THREE.Vector3
-  ): THREE.Mesh | null {
-    // PERF-02: O(1) collider-ID / terrain lookup without traversing the full scene graph
-    if (this.worldData) {
-      if (colliderId) {
-        const directMesh = this.worldData.colliderMeshes?.get(colliderId);
-        if (directMesh && directMesh.visible) return directMesh;
-      } else if (hitPoint) {
-        if (this.worldData.roadMesh && Math.abs(hitPoint.x) <= 9.2 && Math.abs(hitPoint.y - 0.025) <= 0.15) {
-          return this.worldData.roadMesh;
-        }
-        const terrainY = this.collisionWorld.getGroundHeightAt(hitPoint.x, hitPoint.z);
-        if (this.worldData.groundMesh && Math.abs(hitPoint.y - terrainY) <= 0.35) {
-          return this.worldData.groundMesh;
-        }
-      }
-    }
-
-    // Tightly-scoped chunk-local fallback raycast (never traverse full scene.children)
-    const sampleX = hitPoint ? hitPoint.x : origin.x + direction.x * ((near + far) * 0.5);
-    const sampleZ = hitPoint ? hitPoint.z : origin.z + direction.z * ((near + far) * 0.5);
-    this.decalQueryRootsScratch.length = 0;
-    this.chunkManager.getChunksAround(sampleX, sampleZ, 16, this.decalQueryRootsScratch);
-    if (this.worldData?.groundMesh) {
-      this.decalQueryRootsScratch.push(this.worldData.groundMesh);
-    }
-    if (this.decalQueryRootsScratch.length === 0) return null;
-
-    this.impactRaycaster.set(origin, direction);
-    this.impactRaycaster.near = near;
-    this.impactRaycaster.far = far;
-    const hits = this.impactRaycaster.intersectObjects(this.decalQueryRootsScratch, true);
-    this.decalQueryRootsScratch.length = 0;
-    for (let i = 0; i < hits.length; i++) {
-      const obj = hits[i].object;
-      if (
-        obj instanceof THREE.Mesh &&
-        !(obj instanceof THREE.InstancedMesh) &&
-        !obj.userData?.isDecal &&
-        obj.geometry?.attributes?.position
-      ) {
-        return obj;
-      }
-    }
-    return null;
   }
 
   private onFixedStep = (dt: number): void => {
