@@ -31,13 +31,11 @@ export interface GameCommandPort {
     preferredWeapon?: WeaponId,
     deploymentMode?: DeploymentMode
   ): Promise<void>;
-  restartMission(): Promise<void>;
   restartCheckpoint(): void | Promise<void>;
   pause(): void;
   resume(): void;
   pauseMission(): void;
   resumeMission(): void;
-  isPaused(): boolean;
   abortToMenu(targetScreen?: 'title' | 'campaign'): void;
   cancelLoad(): void;
   resize(): void;
@@ -45,20 +43,14 @@ export interface GameCommandPort {
   requestPointerLock(): void;
   isPointerLockBlocked(): boolean;
   clearAllInputs(): void;
-  selectWeapon(weaponId: WeaponId): void;
   swapFieldWeapon(slotIdx: number, weaponId: WeaponId): { ok: boolean; message: string } | boolean;
   requestReload(): void;
   setAds(active: boolean): void;
   fireOnce(): void;
-  commandSquadFollow(): void;
-  commandSquadHold(): void;
-  commandSquadAttack(): void;
-  commandSquadRegroup(): void;
   issueSquadCommand?(order: SquadOrderType, source: SquadCommandSource, operatorId?: string | null): boolean;
   triggerSoloSelfRecovery?(): boolean;
   getQualityTelemetry?(): DirectorTelemetrySnapshot | null;
   getGpuCapabilityReport?(): GpuCapabilityReport | null;
   reapplyAutoGraphics?(): void;
-  recordBenchmarkSnapshot?(): void;
   readonly music: MusicCommandPort;
 }

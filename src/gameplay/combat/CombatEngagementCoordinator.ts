@@ -31,7 +31,7 @@ export interface SquadSightingRelay {
   effectiveAtSec: number;
 }
 
-export class SquadCoordinator {
+class SquadCoordinator {
   public readonly squadId: string;
   private members = new Set<string>();
   private aliveMembers = new Set<string>();

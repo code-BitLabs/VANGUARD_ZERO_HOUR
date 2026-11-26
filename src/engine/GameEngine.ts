@@ -797,28 +797,12 @@ export class GameEngine implements GameCommandPort {
     return this._musicPort;
   }
 
-  public async restartMission(): Promise<void> {
-    if (this.activeMission) {
-      const diff = this.stores.mission.difficulty;
-      const currentWep = this.weapons.getActiveState().config.id;
-      await this.startMission(this.activeMission.id, diff, currentWep, this.activeDeploymentMode);
-    }
-  }
-
   public pause(): void {
     this.pauseMission();
   }
 
   public resume(): void {
     this.resumeMission();
-  }
-
-  public isPaused(): boolean {
-    return this.stores.ui.screen === 'paused';
-  }
-
-  public selectWeapon(weaponId: WeaponId): void {
-    this.actionRouter.selectWeapon(weaponId);
   }
 
   public requestReload(): void {
@@ -831,22 +815,6 @@ export class GameEngine implements GameCommandPort {
 
   public fireOnce(): void {
     this.actionRouter.fireOnce();
-  }
-
-  public commandSquadFollow(): void {
-    this.issueSquadCommand('FOLLOW', 'desktop_quick_key');
-  }
-
-  public commandSquadHold(): void {
-    this.issueSquadCommand('HOLD', 'desktop_quick_key');
-  }
-
-  public commandSquadAttack(): void {
-    this.issueSquadCommand('ATTACK_TARGET', 'desktop_quick_key');
-  }
-
-  public commandSquadRegroup(): void {
-    this.issueSquadCommand('REGROUP', 'desktop_quick_key');
   }
 
   pauseMission(): void {

@@ -21,7 +21,6 @@ import {
   InputSettingsSchema,
   LEFT_HANDED_VEHICLE_CONTROL_MAP,
   QualityPresetProfile,
-  SettingsBundle,
   SettingsBundleSchema,
   SettingsCategoryId,
 } from '@/src/schemas/settings.schema';
@@ -50,14 +49,6 @@ export interface SettingsStoreState {
   updateHud: (patch: Partial<HudSettings>) => void;
   updateAccessibility: (patch: Partial<AccessibilitySettings>) => void;
   updateDeveloper: (patch: Partial<DeveloperSettings>) => void;
-  applyFullSettings: (
-    bundle: Pick<SettingsBundle, 'graphics' | 'input' | 'accessibility'> & {
-      display?: DisplaySettings;
-      gameplay?: GameplaySettings;
-      hud?: HudSettings;
-      developer?: DeveloperSettings;
-    }
-  ) => void;
   resetCategory: (category: SettingsCategoryId) => void;
   resetDefaults: () => void;
 }
@@ -391,31 +382,6 @@ export const settingsStore = createStore<SettingsStoreState>()(
       const next = { ...get().developer, ...patch };
       set({ developer: next });
       persistCurrent({ ...get(), developer: next });
-    },
-
-    applyFullSettings: (bundle) => {
-      const nextDisplay = bundle.display ?? get().display;
-      const nextGameplay = bundle.gameplay ?? get().gameplay;
-      const nextHud = bundle.hud ?? get().hud;
-      const nextDev = bundle.developer ?? get().developer;
-      set({
-        display: nextDisplay,
-        graphics: bundle.graphics,
-        input: bundle.input,
-        gameplay: nextGameplay,
-        hud: nextHud,
-        accessibility: bundle.accessibility,
-        developer: nextDev,
-      });
-      persistCurrent({
-        display: nextDisplay,
-        graphics: bundle.graphics,
-        input: bundle.input,
-        gameplay: nextGameplay,
-        hud: nextHud,
-        accessibility: bundle.accessibility,
-        developer: nextDev,
-      });
     },
 
     resetCategory: (category) => {

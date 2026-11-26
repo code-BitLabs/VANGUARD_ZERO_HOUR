@@ -316,10 +316,8 @@ describe('Batch 4: Headless SimulationSession, PresentationCueBuffer, Replay & D
       // Verify GameCommandPort interface typing
       const mockGamePort: Partial<GameCommandPort> = {
         startMission: async () => {},
-        restartMission: async () => {},
         pause: () => {},
         resume: () => {},
-        isPaused: () => false,
         music: musicPort,
       };
       expect(mockGamePort.music).toBeDefined();
