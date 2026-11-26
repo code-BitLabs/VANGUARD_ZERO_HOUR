@@ -643,8 +643,8 @@ export class WorkerBridge {
         const wz = originZ + (cz + 0.5) * cellSize;
         for (let cx = cxMin; cx <= cxMax; cx++) {
           const wx = originX + (cx + 0.5) * cellSize;
-          updates[ptr++] = cz * gridWidth + cx;
-          updates[ptr++] = isNavCellBlockedAtElevation(
+          const cellIndex = cz * gridWidth + cx;
+          const blocked = isNavCellBlockedAtElevation(
             spatialHash,
             wx,
             wz,
@@ -652,6 +652,9 @@ export class WorkerBridge {
             this.cellQueryScratch,
             this.groundHeightFn
           );
+          updates[ptr++] = cellIndex;
+          updates[ptr++] = blocked;
+          this.patchRetainedGroundCell(cellIndex, blocked);
         }
       }
 
@@ -702,8 +705,8 @@ export class WorkerBridge {
           const wz = d.minZ + (cz + 0.5) * sCell;
           for (let cx = sCxMin; cx <= sCxMax; cx++) {
             const wx = d.minX + (cx + 0.5) * sCell;
-            sUpdates[sPtr++] = cz * sWidth + cx;
-            sUpdates[sPtr++] = isNavCellBlockedAtElevation(
+            const cellIndex = cz * sWidth + cx;
+            const blocked = isNavCellBlockedAtElevation(
               spatialHash,
               wx,
               wz,
@@ -712,6 +715,9 @@ export class WorkerBridge {
               undefined,
               d.walkableBounds
             );
+            sUpdates[sPtr++] = cellIndex;
+            sUpdates[sPtr++] = blocked;
+            this.patchRetainedElevatedCell(d.surfaceId, cellIndex, blocked);
           }
         }
 
@@ -738,6 +744,35 @@ export class WorkerBridge {
           }
         }
       }
+    }
+  }
+
+  /**
+   * Keeps the recovery snapshot identical to the ground cells just pushed to the live solver and
+   * worker, so a restarted worker is not re-seeded with pre-destruction blocked cells.
+   */
+  private patchRetainedGroundCell(cellIndex: number, blocked: 0 | 1): void {
+    const retainedGrid = this.retainedGrid;
+    if (retainedGrid && cellIndex < retainedGrid.blocked.length) {
+      retainedGrid.blocked[cellIndex] = blocked;
+    }
+    const retainedNavGrid = this.retainedNav?.ground;
+    if (retainedNavGrid && cellIndex < retainedNavGrid.blocked.length) {
+      retainedNavGrid.blocked[cellIndex] = blocked;
+    }
+  }
+
+  /** Same contract as {@link patchRetainedGroundCell} for one elevated surface's retained grid. */
+  private patchRetainedElevatedCell(surfaceId: number, cellIndex: number, blocked: 0 | 1): void {
+    const elevated = this.retainedNav?.elevated;
+    if (!elevated) return;
+    for (let i = 0; i < elevated.length; i++) {
+      const surface = elevated[i];
+      if (surface.surfaceId !== surfaceId) continue;
+      if (cellIndex < surface.blocked.length) {
+        surface.blocked[cellIndex] = blocked;
+      }
+      return;
     }
   }
 
