@@ -77,6 +77,7 @@ export function StepConfigureOperation({
         missionRecommendationSummary={missionRecommendation?.summary}
         soloPreparation={soloPreparation}
         onOpenWorkbench={onOpenWorkbench}
+        presetFeedback={presetFeedback}
         onPresetFeedback={setPresetFeedback}
         onUiClick={onUiClick}
       />
