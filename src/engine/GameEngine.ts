@@ -103,6 +103,7 @@ import { computeTouchAimFrictionScale } from '@/src/engine/input/touchAimFrictio
 import { ImpactPresentationService } from '@/src/engine/composition/ImpactPresentationService';
 import { createRenderingStack } from '@/src/engine/composition/createRenderingStack';
 import { createInputAudioStack } from '@/src/engine/composition/createInputAudioStack';
+import { createSimulationStack } from '@/src/engine/composition/createSimulationStack';
 import type { PointerLockPausePolicy } from '@/src/engine/input/PointerLockPausePolicy';
 import { ContextLossCoordinator } from '@/src/engine/composition/ContextLossCoordinator';
 import { PlayerDownedCoordinator } from '@/src/engine/lifecycle/PlayerDownedCoordinator';
@@ -132,33 +133,12 @@ export class GameEngine implements GameCommandPort {
   private readonly loop: GameLoop;
   private readonly lifecycle = createLifecycleActor(engineLifecycleMachine);
 
-  private readonly collisionWorld: CollisionWorld;
-  public readonly simClock: SimulationClock;
-  public readonly rng: SimulationRng;
   private readonly chunkManager = new WorldChunkManager();
-  private readonly telemetry: CombatTelemetryRecorder;
   private readonly rulesEngine = new DiagnosticRulesEngine();
-  private readonly coordinator: CombatEngagementCoordinator;
-  private readonly ballistics: BallisticSolver;
   private readonly debugRenderer: CombatDebugRenderer;
   private readonly vfx: VFXPool;
-  private readonly projectiles: ProjectileManager;
-  private readonly explosives: ExplosiveManager;
-  private readonly destruction: DestructionSystem;
-  private readonly player: PlayerController;
-  private readonly weapons: WeaponSystem;
-  private readonly enemies: EnemyManager;
-  private readonly vehicles: VehicleManager;
-  private readonly airCombat: AirCombatManager;
-  private readonly healthPickups: HealthPickupManager;
-  private readonly sustainment: SustainmentEconomyManager;
-  private get encounterDirector(): EncounterDirector {
-    return this.world.encounterDirector;
-  }
-  private get soloDirector(): SoloEncounterDirector {
-    return this.world.soloDirector;
-  }
-  private readonly friendlySquad: FriendlySquadManager;
+  private get encounterDirector(): EncounterDirector { return this.world.encounterDirector; }
+  private get soloDirector(): SoloEncounterDirector { return this.world.soloDirector; }
   private readonly squadDialogue = new SquadDialogueDirector();
   private activeDeploymentMode: DeploymentMode = 'fireteam';
   private activeOperationRunId = '';
@@ -185,8 +165,6 @@ export class GameEngine implements GameCommandPort {
   public readonly audioAdapter: AudioPresentationAdapter;
   private readonly playtestTracker = new PlaytestExperienceTracker();
   private readonly hudPublisher = new HudSnapshotPublisher();
-  private readonly combatFeedback: CombatFeedbackDirector;
-  private readonly combatDamage: CombatDamageResolver;
   private readonly loadCoordinator = new MissionLoadCoordinator(this.resourceManager);
   private readonly _audioOcclusionRayHit: RayHit = {
     hit: false,
@@ -206,7 +184,6 @@ export class GameEngine implements GameCommandPort {
     reducedMotion: false,
     screenShakeReduction: false,
   };
-  private readonly cargoLiftManager: CargoLiftManager;
   private lastDuckedSubtitle: string | null = null;
   private lastDuckedAlert: string | null = null;
   private weaponKillsMap: Record<string, number> = {};
@@ -227,6 +204,31 @@ export class GameEngine implements GameCommandPort {
   private readonly audioPresenter: AudioPresenter;
   private readonly missionLoader: MissionLifecycleLoader;
   private readonly session = new MissionSession();
+  private get collisionWorld(): CollisionWorld { return this.world.collisionWorld; }
+  private get telemetry(): CombatTelemetryRecorder { return this.world.telemetry; }
+  private get coordinator(): CombatEngagementCoordinator { return this.world.coordinator; }
+  private get ballistics(): BallisticSolver { return this.world.ballistics; }
+  private get projectiles(): ProjectileManager { return this.world.projectiles; }
+  private get explosives(): ExplosiveManager { return this.world.explosives; }
+  private get destruction(): DestructionSystem { return this.world.destruction; }
+  private get player(): PlayerController { return this.world.player; }
+  private get weapons(): WeaponSystem { return this.world.weapons; }
+  private get enemies(): EnemyManager { return this.world.enemies; }
+  private get vehicles(): VehicleManager { return this.world.vehicles; }
+  private get airCombat(): AirCombatManager { return this.world.airCombat; }
+  private get healthPickups(): HealthPickupManager { return this.world.healthPickups; }
+  private get sustainment(): SustainmentEconomyManager { return this.world.sustainment; }
+  private get friendlySquad(): FriendlySquadManager { return this.world.friendlySquad; }
+  private get combatFeedback(): CombatFeedbackDirector { return this.world.combatFeedback; }
+  private get combatDamage(): CombatDamageResolver { return this.world.combatDamage; }
+  private get cargoLiftManager(): CargoLiftManager { return this.world.cargoLifts; }
+  public get simClock(): SimulationClock {
+    return this.world.clock;
+  }
+  public get rng(): SimulationRng {
+    return this.world.rng;
+  }
+
   private readonly world: SimulationWorld;
 
   private workerBridge: WorkerBridge | null = null;
@@ -284,27 +286,17 @@ export class GameEngine implements GameCommandPort {
     this.input = inputAudio.input;
     this.pointerLockPolicy = inputAudio.pointerLockPolicy;
 
-    this.world = new SimulationWorld(
-      { fixedDt: 1 / 60 },
-      {
-        scene: this.renderer.scene,
-        viewModelScene: this.renderer.viewModelScene,
-        resourceManager: this.resourceManager,
-        audio: this.audio,
-        vfx: this.vfx,
-      }
-    );
+    this.world = createSimulationStack({
+      resources: this.resourceManager,
+      scene: this.renderer.scene,
+      viewModelScene: this.renderer.viewModelScene,
+      audio: this.audio,
+      vfx: this.vfx,
+    });
     this.worldScenePresenter = new WorldScenePresenter(this.renderer.viewModelScene);
     this.audioPresenter = new AudioPresenter(this.audio);
     this.world.weapons.setViewPresenter(this.worldScenePresenter.weaponPresenter);
-    this.collisionWorld = this.world.collisionWorld;
-    this.destruction = this.world.destruction;
-    this.ballistics = this.world.ballistics;
     this.ballistics.perfTimer = () => performance.now();
-    this.projectiles = this.world.projectiles;
-    this.explosives = this.world.explosives;
-    this.player = this.world.player;
-    this.weapons = this.world.weapons;
     this.weapons.setProgressionPort({
       getSaveSnapshot: () => ({
         weaponUpgrades: this.stores.progression.save.weaponUpgrades,
@@ -314,19 +306,6 @@ export class GameEngine implements GameCommandPort {
       getUpgradeLevel: (wId, stat) =>
         this.stores.progression.getUpgradeLevel(wId as any, stat as any),
     });
-    this.enemies = this.world.enemies;
-    this.vehicles = this.world.vehicles;
-    this.airCombat = this.world.airCombat;
-    this.healthPickups = this.world.healthPickups;
-    this.sustainment = this.world.sustainment;
-    this.friendlySquad = this.world.friendlySquad;
-    this.cargoLiftManager = this.world.cargoLifts;
-    this.combatFeedback = this.world.combatFeedback;
-    this.combatDamage = this.world.combatDamage;
-    this.coordinator = this.world.coordinator;
-    this.telemetry = this.world.telemetry;
-    this.simClock = this.world.clock;
-    this.rng = this.world.rng;
     this.impactPresentation = new ImpactPresentationService({
       collisionWorld: this.collisionWorld,
       chunkManager: this.chunkManager,
