@@ -102,6 +102,8 @@ import { EnginePerfProbe } from '@/src/engine/telemetry/EnginePerfProbe';
 import { computeTouchAimFrictionScale } from '@/src/engine/input/touchAimFriction';
 import { ImpactPresentationService } from '@/src/engine/composition/ImpactPresentationService';
 import { createRenderingStack } from '@/src/engine/composition/createRenderingStack';
+import { createInputAudioStack } from '@/src/engine/composition/createInputAudioStack';
+import type { PointerLockPausePolicy } from '@/src/engine/input/PointerLockPausePolicy';
 import { ContextLossCoordinator } from '@/src/engine/composition/ContextLossCoordinator';
 import { PlayerDownedCoordinator } from '@/src/engine/lifecycle/PlayerDownedCoordinator';
 import { GameEngineActionRouter } from '@/src/engine/input/GameEngineActionRouter';
@@ -237,8 +239,7 @@ export class GameEngine implements GameCommandPort {
   private attemptContext: MissionAttemptContext | null = null;
   private activeCheckpointSnapshot: MissionCheckpointSnapshot | null = null;
   private pendingDefeatPayload: MissionResultPayload | null = null;
-  private suppressAutoPauseOnUnlock = false;
-  private lastPointerUnlockPauseMs = 0;
+  private readonly pointerLockPolicy: PointerLockPausePolicy;
   private readonly downedCoordinator: PlayerDownedCoordinator;
   private readonly actionRouter: GameEngineActionRouter;
   private readonly _audioDir = new THREE.Vector3();
@@ -267,52 +268,21 @@ export class GameEngine implements GameCommandPort {
     this.debugRenderer = rendering.debugRenderer;
     this.vfx = rendering.vfx;
 
-    this.audio = new AudioManager(this.resourceManager, audioSettings, (prefs) => {
-      const cur = this.stores.audioSettings;
-      if (
-        cur.musicTrackId !== prefs.musicTrackId ||
-        cur.musicShuffle !== prefs.musicShuffle ||
-        cur.musicRepeatMode !== prefs.musicRepeatMode ||
-        cur.musicEnabled !== prefs.musicEnabled
-      ) {
-        cur.updateAudio(prefs);
-      }
+    const inputAudio = createInputAudioStack({
+      resources: this.resourceManager,
+      canvas: this.renderer.renderer.domElement,
+      audio: audioSettings,
+      inputSettings: this.stores.settings.input,
+      ui: this.stores.ui,
+      getAudioSettings: () => this.stores.audioSettings,
+      updateAudioSettings: (patch) => this.stores.audioSettings.updateAudio(patch),
+      pause: () => this.pauseMission(),
+      resume: () => this.resumeMission(),
+      now: () => performance.now(),
     });
-    this.input = new InputManager(
-      this.resourceManager,
-      this.stores.settings.input,
-      (locked) => {
-        const wasLocked = this.stores.ui.pointerLocked;
-        this.stores.ui.setPointerLocked(locked);
-        if (locked) {
-          this.suppressAutoPauseOnUnlock = false;
-          return;
-        }
-        // Auto-pause only if pointer lock was active and dropped unexpectedly during active play
-        if (wasLocked && this.stores.ui.screen === 'playing') {
-          if (this.suppressAutoPauseOnUnlock) {
-            this.suppressAutoPauseOnUnlock = false;
-          } else {
-            this.lastPointerUnlockPauseMs = performance.now();
-            this.pauseMission();
-          }
-        }
-      },
-      () => {
-        // Prevent immediate toggle if pointerlock exit just paused the game in the same event cycle
-        if (performance.now() - this.lastPointerUnlockPauseMs < 200) {
-          return;
-        }
-        const scr = this.stores.ui.screen;
-        if (scr === 'playing') this.pauseMission();
-        else if (scr === 'paused') this.resumeMission();
-      },
-      () => {
-        const ui = this.stores.ui;
-        return ui.screen === 'playing' && !ui.tacticalOverviewOpen && !ui.combatDebugOpen;
-      }
-    );
-    this.input.attach(this.renderer.renderer.domElement);
+    this.audio = inputAudio.audio;
+    this.input = inputAudio.input;
+    this.pointerLockPolicy = inputAudio.pointerLockPolicy;
 
     this.world = new SimulationWorld(
       { fixedDt: 1 / 60 },
@@ -864,7 +834,7 @@ export class GameEngine implements GameCommandPort {
 
       this.lifecycle.send({ type: 'WORLD_READY' });
       this.audio.startMissionAmbienceAndMusic();
-      this.suppressAutoPauseOnUnlock = false;
+      this.pointerLockPolicy.setSuppressNextAutoPause(false);
       this.stores.ui.setDebugSimPaused(false);
       this.loop.setPaused(false);
       this.loop.start();
@@ -1388,7 +1358,7 @@ export class GameEngine implements GameCommandPort {
 
   pauseMission(): void {
     if (this.stores.ui.screen !== 'playing') return;
-    this.suppressAutoPauseOnUnlock = false;
+    this.pointerLockPolicy.setSuppressNextAutoPause(false);
     this.stores.ui.setDebugSimPaused(false);
     this.input.exitPointerLock();
     this.input.clearAllInputs();
@@ -1402,7 +1372,7 @@ export class GameEngine implements GameCommandPort {
     if (this.stores.ui.screen !== 'paused') return;
     this.audio.resume();
     this.audio.unlock();
-    this.suppressAutoPauseOnUnlock = false;
+    this.pointerLockPolicy.setSuppressNextAutoPause(false);
     this.stores.ui.setDebugSimPaused(false);
     this.loop.setPaused(false);
     this.loop.start();
@@ -1521,7 +1491,7 @@ export class GameEngine implements GameCommandPort {
 
     this.lifecycle.send({ type: 'RESTART_MISSION' });
     this.audio.startMissionAmbienceAndMusic();
-    this.suppressAutoPauseOnUnlock = false;
+    this.pointerLockPolicy.setSuppressNextAutoPause(false);
     this.stores.ui.setDebugSimPaused(false);
     this.loop.setPaused(false);
     this.loop.start();
@@ -1536,7 +1506,7 @@ export class GameEngine implements GameCommandPort {
     this.flushPendingDefeatProgression();
     this.attemptContext = null;
     this.activeCheckpointSnapshot = null;
-    this.suppressAutoPauseOnUnlock = false;
+    this.pointerLockPolicy.setSuppressNextAutoPause(false);
     this.stores.ui.setDebugSimPaused(false);
     this.input.exitPointerLock();
     this.unloadToMenu(targetScreen);
@@ -1557,13 +1527,13 @@ export class GameEngine implements GameCommandPort {
       touchOverride !== null ? touchOverride : touchMode === 'always_on' ? true : touchMode === 'always_off' ? false : isCoarse;
     if (touchActive) return;
 
-    this.suppressAutoPauseOnUnlock = false;
+    this.pointerLockPolicy.setSuppressNextAutoPause(false);
     this.input.requestPointerLock(this.renderer.renderer.domElement);
   }
 
   releasePointerLockForDebug(): void {
     if (this.input.isPointerLocked() || Boolean(document.pointerLockElement)) {
-      this.suppressAutoPauseOnUnlock = true;
+      this.pointerLockPolicy.setSuppressNextAutoPause(true);
       this.input.exitPointerLock();
     }
   }
