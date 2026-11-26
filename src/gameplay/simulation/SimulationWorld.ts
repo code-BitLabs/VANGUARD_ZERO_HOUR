@@ -36,6 +36,7 @@ import type { MissionConfig } from '@/src/schemas/mission.schema';
 import { VFXPool } from '@/src/effects/VFXPool';
 import { PresentationCueBuffer } from './PresentationCueBuffer';
 import { SimulationClock } from './SimulationClock';
+import { SimulationProbeCounters } from './SimulationProbeCounters';
 import { SimulationRng } from './SimulationRng';
 import { InputActionRouter, InputFrameQueryAdapter } from './InputActionRouter';
 import type { InputQueryPort } from '../contracts/GameplayPorts';
@@ -136,6 +137,8 @@ export interface SimulationCheckpointSnapshot {
 export class SimulationWorld implements IResettable {
   public readonly clock: SimulationClock;
   public readonly rng: SimulationRng;
+  /** Integer call-site counters read by the gated browser E2E probe. Never branched on in gameplay. */
+  public readonly probeCounters = new SimulationProbeCounters();
   public readonly cueBuffer: PresentationCueBuffer;
   public readonly collisionWorld: CollisionWorld;
   public readonly scene: THREE.Scene;
@@ -307,7 +310,8 @@ export class SimulationWorld implements IResettable {
       this.audio,
       this.coordinator,
       this.ballistics,
-      this.telemetry
+      this.telemetry,
+      this.probeCounters
     );
     this.airCombat.rng = this.rng.createChildStream('air');
 
@@ -882,6 +886,9 @@ export class SimulationWorld implements IResettable {
           aliveEnemies: this.enemies.getActiveCount(),
           activeAttackers: this.coordinator.getActiveDirectCount(),
         });
+        // Call-site counter for the gated E2E probe: proves the solo director is actually ticking
+        // in the assembled game, which no isolated unit test can observe.
+        this.probeCounters.soloDirectorTicks++;
         this.coordinator.setSoloConstraints(soloTick.constraints);
         if (soloTick.calloutText) {
           this.cueBuffer.pushUiSubtitle(soloTick.calloutText, 3.6);
@@ -1066,6 +1073,7 @@ export class SimulationWorld implements IResettable {
     }
     this.encounterDirector.reset(1);
     this.soloDirector.reset(false, 1, 'normal');
+    this.probeCounters.reset();
     this.missionDirector = null;
     this.activeMissionConfig = null;
     this.latestSquadHudSummary = undefined;
