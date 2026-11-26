@@ -16,6 +16,10 @@ import {
   VehicleMoveResult,
 } from '@/src/physics/contracts/PhysicsTypes';
 import { VehicleCollisionSolver } from './VehicleCollisionSolver';
+import {
+  createCircleBoxContact2D,
+  createOrientedSlopeBlockScratch,
+} from './contactScratchFactories';
 
 /**
  * Handles iterative collide-and-slide character capsule resolution, horizontal-verified step climbing,
@@ -64,14 +68,7 @@ export class CollisionResponseSystem {
     preSlopeTopY: 0,
   };
   private readonly nearbySlopesScratch: OrientedSlopeRegion[] = [];
-  private readonly contact2D: CircleBoxContact2D = {
-    overlaps: false,
-    penetration: 0,
-    normalX: 0,
-    normalZ: 0,
-    contactX: 0,
-    contactZ: 0,
-  };
+  private readonly contact2D: CircleBoxContact2D = createCircleBoxContact2D();
   private readonly slopeEvalScratch: OrientedSlopeEvaluation = {
     withinFootprint: false,
     topY: 0,
@@ -86,15 +83,8 @@ export class CollisionResponseSystem {
     normalY: 1,
     normalZ: 0,
   };
-  private readonly slopeBlockScratch: OrientedSlopeHorizontalBlock = {
-    blocked: false,
-    pushX: 0,
-    pushZ: 0,
-    normalX: 0,
-    normalZ: 0,
-    penetration: 0,
-    reason: 'exterior_side',
-  };
+  private readonly slopeBlockScratch: OrientedSlopeHorizontalBlock =
+    createOrientedSlopeBlockScratch();
   private readonly contactRecordScratch: Omit<PhysicsContactPoint, 'id' | 'timestampSec'> = {
     entityId: '',
     colliderId: '',

@@ -5,6 +5,10 @@ import { resolveOrientedSlopeHorizontalBlock } from '@/src/physics/OrientedSlope
 import type { CircleBoxContact2D, CollisionSystem } from './CollisionSystem';
 import type { PhysicsDebugSystem } from '@/src/physics/debug/PhysicsDebugSystem';
 import type { VehicleMoveResult } from '@/src/physics/contracts/PhysicsTypes';
+import {
+  createCircleBoxContact2D,
+  createOrientedSlopeBlockScratch,
+} from './contactScratchFactories';
 
 /**
  * Ground-vehicle collision response: multi-disc OBB approximation, world-bound clamping,
@@ -15,23 +19,9 @@ import type { VehicleMoveResult } from '@/src/physics/contracts/PhysicsTypes';
 export class VehicleCollisionSolver {
   private readonly queryScratch: SpatialAABB[] = [];
   private readonly nearbySlopesScratch: OrientedSlopeRegion[] = [];
-  private readonly contact2D: CircleBoxContact2D = {
-    overlaps: false,
-    penetration: 0,
-    normalX: 0,
-    normalZ: 0,
-    contactX: 0,
-    contactZ: 0,
-  };
-  private readonly slopeBlockScratch: OrientedSlopeHorizontalBlock = {
-    blocked: false,
-    pushX: 0,
-    pushZ: 0,
-    normalX: 0,
-    normalZ: 0,
-    penetration: 0,
-    reason: 'exterior_side',
-  };
+  private readonly contact2D: CircleBoxContact2D = createCircleBoxContact2D();
+  private readonly slopeBlockScratch: OrientedSlopeHorizontalBlock =
+    createOrientedSlopeBlockScratch();
   private readonly vehicleMoveResultScratch: VehicleMoveResult = {
     collidedBuilding: false,
     collidedBarrier: false,

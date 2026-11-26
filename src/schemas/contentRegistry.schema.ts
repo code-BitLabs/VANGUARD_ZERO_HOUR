@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { WeaponCategorySchema, FireModeSchema, ProjectileTypeSchema } from './weapon.schema';
+import { WeaponSchema } from './weapon.schema';
 import { EnemyArchetypeSchema, SquadRoleSchema } from './enemy.schema';
 import { ObjectiveTypeSchema, DemolitionPolicySchema, AirUnitTypeSchema } from './mission.schema';
 import { Vec3Schema } from './common.schema';
@@ -28,36 +28,8 @@ export type ContentPackMetadata = z.infer<typeof ContentPackMetadataSchema>;
 /**
  * Declarative Weapon Archetype Definition
  */
-export const WeaponArchetypeDefinitionSchema = z.object({
+export const WeaponArchetypeDefinitionSchema = WeaponSchema.omit({ id: true }).extend({
   id: OpenWeaponIdSchema,
-  name: z.string().min(1),
-  shortName: z.string().min(1),
-  category: WeaponCategorySchema,
-  slot: z.number().int().min(1).max(9),
-  description: z.string(),
-  damage: z.number().positive(),
-  headshotMultiplier: z.number().min(1).default(2.0),
-  armorPenetration: z.number().min(0).max(1).default(0.35),
-  fireRateRpm: z.number().positive(),
-  magazineSize: z.number().int().positive(),
-  reserveAmmo: z.number().int().nonnegative(),
-  reloadTimeSec: z.number().positive(),
-  equipTimeSec: z.number().positive(),
-  sprintToFireSec: z.number().nonnegative().default(0.16),
-  rangeMeters: z.number().positive(),
-  pelletCount: z.number().int().positive().default(1),
-  projectileType: ProjectileTypeSchema,
-  muzzleVelocity: z.number().positive().default(120),
-  blastRadius: z.number().nonnegative().default(0),
-  spreadHipRad: z.number().nonnegative(),
-  spreadAdsRad: z.number().nonnegative(),
-  recoilPitch: z.number().nonnegative(),
-  recoilYaw: z.number().nonnegative(),
-  recoilRecovery: z.number().positive(),
-  adsFov: z.number().min(14).max(75),
-  hasOpticalScope: z.boolean().default(false),
-  fireModes: z.array(FireModeSchema).min(1),
-  mobilityFactor: z.number().min(0.5).max(1.1).default(1.0),
   tags: z.array(z.string()).default([]),
 });
 export type WeaponArchetypeDefinition = z.infer<typeof WeaponArchetypeDefinitionSchema>;

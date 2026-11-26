@@ -1,53 +1,9 @@
 import * as THREE from 'three';
 import { CollisionWorld, RayHit } from '@/src/physics/CollisionWorld';
 import { SOLID_OBSTRUCTION_MASK } from '@/src/gameplay/combat/BallisticSolver';
-import { EnemyAwarenessState } from '@/src/schemas/combat.schema';
+import type { EnemyAnimationView } from './EnemyTypes';
 
-export interface EnemyAnimTarget {
-  id: string;
-  alive: boolean;
-  state: EnemyAwarenessState;
-  position: THREE.Vector3;
-  velocity: THREE.Vector3;
-  yaw: number;
-  hasLos: boolean;
-  lastKnownPosition: THREE.Vector3 | null;
-  coverTarget: THREE.Vector3 | null;
-  isMoving: boolean;
-  isReloading: boolean;
-  hitReactTimer: number;
-  deathTimer: number;
-  deathFallSign?: 1 | -1;
-  deathImpulseStrength?: number;
-  walkPhase: number;
-  actualHorizSpeed?: number;
-  actualVertSpeed?: number;
-  meshRoot: THREE.Group;
-  pelvisGroup: THREE.Group;
-  torsoGroup: THREE.Group;
-  leftLeg: THREE.Object3D;
-  rightLeg: THREE.Object3D;
-  leftKnee: THREE.Group;
-  rightKnee: THREE.Group;
-  weaponArm: THREE.Object3D;
-  rightForearm: THREE.Group;
-  leftArm: THREE.Group;
-  leftForearm: THREE.Group;
-  headMesh: THREE.Object3D;
-  muzzleFlash: THREE.Mesh;
-  hipRestY: number;
-  animCrouchBlend: number;
-  animAimBlend: number;
-  animFireRecoilTimer: number;
-  animMuzzleFlashTimer: number;
-  animHitDirYaw: number;
-  animHitHeadshot: boolean;
-  animPrevYaw: number;
-  animTurnLean: number;
-  animTime: number;
-  telegraphKind: 'sniper' | 'rocket' | null;
-  telegraphTimerSec: number;
-}
+export type EnemyAnimTarget = EnemyAnimationView;
 
 const THIGH_LEN = 0.42;
 const SHIN_PLUS_BOOT_LEN = 0.42;
