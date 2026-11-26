@@ -292,6 +292,53 @@ export interface PerformanceTelemetrySnapshot {
   gpuTimerNote: string;
 }
 
+/**
+ * Neutral default snapshot for a session that has not measured a frame yet.
+ *
+ * Owned next to the type so both producers (PerformanceMonitor and CombatTelemetryRecorder) start
+ * from the same values. Two hand-maintained copies had already drifted in optionality.
+ */
+export function createDefaultPerformanceTelemetrySnapshot(): PerformanceTelemetrySnapshot {
+  return {
+    fps: 60,
+    avgFps: 60,
+    minFps: 60,
+    maxFps: 60,
+    frameMs: 16.6,
+    avgFrameMs: 16.6,
+    p50FrameMs: 16.6,
+    p95FrameMs: 16.6,
+    p99FrameMs: 16.6,
+    cpuTimeMs: 0,
+    phases: {
+      ai: 0,
+      ballistics: 0,
+      physics: 0,
+      projectilesFlight: 0,
+      explosions: 0,
+      render: 0,
+      audio: 0,
+      ui: 0,
+    },
+    drawCalls: 0,
+    triangles: 0,
+    spikeCount: 0,
+    lastSpikeMs: 0,
+    lastSpikeAgeSec: 999,
+    lastSpikeSubsystem: 'none',
+    governorTier: 'high',
+    renderScale: 1,
+    fps1PercentLow: 60,
+    renderWidth: 1280,
+    renderHeight: 720,
+    pixelRatio: 1,
+    aaMode: 'auto',
+    gpuFrameMs: null,
+    memoryUsedMb: null,
+    gpuTimerNote: 'idle',
+  };
+}
+
 export interface ResourceTelemetrySnapshot {
   geometries: number;
   materials: number;

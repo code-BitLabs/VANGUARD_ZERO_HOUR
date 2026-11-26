@@ -1,3 +1,4 @@
+import { createDefaultPerformanceTelemetrySnapshot } from '@/src/core/contracts/telemetry';
 import { ResourceManager } from '@/src/core/ResourceManager';
 import type { PerformanceTelemetrySnapshot } from '@/src/core/contracts/telemetry';
 import type { EngineDiagnosticsSnapshot } from '@/src/core/contracts/engineDiagnostics';
@@ -53,44 +54,7 @@ export class PerformanceMonitor {
   private lastSpikeSubsystem = 'none';
   private missionElapsedSec = 0;
   private lastSpikeAtSec = -999;
-  private latestSnapshot: PerformanceTelemetrySnapshot = {
-    fps: 60,
-    avgFps: 60,
-    minFps: 60,
-    maxFps: 60,
-    frameMs: 16.6,
-    avgFrameMs: 16.6,
-    p50FrameMs: 16.6,
-    p95FrameMs: 16.6,
-    p99FrameMs: 16.6,
-    cpuTimeMs: 0,
-    phases: {
-      ai: 0,
-      ballistics: 0,
-      physics: 0,
-      projectilesFlight: 0,
-      explosions: 0,
-      render: 0,
-      audio: 0,
-      ui: 0,
-    },
-    drawCalls: 0,
-    triangles: 0,
-    spikeCount: 0,
-    lastSpikeMs: 0,
-    lastSpikeAgeSec: 999,
-    lastSpikeSubsystem: 'none',
-    governorTier: 'high',
-    renderScale: 1,
-    fps1PercentLow: 60,
-    renderWidth: 1280,
-    renderHeight: 720,
-    pixelRatio: 1,
-    aaMode: 'auto',
-    gpuFrameMs: null,
-    memoryUsedMb: null,
-    gpuTimerNote: 'WebGL2 CPU draw/triangle counters (hardware GPU timer query unavailable in browser)',
-  };
+  private latestSnapshot: PerformanceTelemetrySnapshot = createDefaultPerformanceTelemetrySnapshot();
 
   reset(): void {
     this.accumSec = 0;
