@@ -89,6 +89,24 @@ import {
  *   role utility, Stage 5A vertical/collision locomotion, vehicle seat management,
  *   and finite downed/rescue/MIA rules without arbitrary teleportation.
  */
+/** Parameters for one authoritative squad tick. */
+interface SquadUpdateParams {
+  dt: number;
+  playerPos: THREE.Vector3;
+  playerForward: THREE.Vector3;
+  playerAlive: boolean;
+  collision: CollisionWorld;
+  enemies: readonly SquadEnemyReadView[];
+  vehicles: readonly SquadVehicleSeatView[];
+  intentValidationCtx: SquadIntentValidationContext;
+}
+
+/** Per-tick squad outputs gathered by the micro-state phase. Reused; never allocated per tick. */
+interface SquadTickScratch {
+  maxDisplacementThisTick: number;
+  friendlySuppressorActive: boolean;
+}
+
 export class FriendlySquadManager implements IResettable {
   public reset(): void {
     this.dispose(null);
@@ -187,6 +205,11 @@ export class FriendlySquadManager implements IResettable {
   };
   private readonly plannerSnapshotsScratch: PlannerOperatorSnapshot[] = [];
   private readonly crossfireOffsetScratch = { x: 0, z: 0 };
+  private readonly goalScratch = { x: 0, z: 0 };
+  private readonly tickScratch: SquadTickScratch = {
+    maxDisplacementThisTick: 0,
+    friendlySuppressorActive: false,
+  };
   private readonly pendingTelemetry: SquadTelemetryEventBatch = {
     commandLatencySamplesMs: [],
     medicRevivesThisTick: 0,
@@ -529,17 +552,12 @@ export class FriendlySquadManager implements IResettable {
    * - Corridor width probing for automatic narrow-door/stair COLUMN collapse
    * - Explicit Unreachable-Anchor Fallback Policy
    */
-  update(params: {
-    dt: number;
-    playerPos: THREE.Vector3;
-    playerForward: THREE.Vector3;
-    playerAlive: boolean;
-    collision: CollisionWorld;
-    enemies: readonly SquadEnemyReadView[];
-    vehicles: readonly SquadVehicleSeatView[];
-    intentValidationCtx: SquadIntentValidationContext;
-  }): SquadFrameOutput {
-    const safeDt = Math.max(1e-4, Math.min(params.dt, 0.05));
+  update(params: SquadUpdateParams): SquadFrameOutput {
+    // Same boundary contract as SimulationWorld: a non-finite delta must not poison nowSec or any
+    // timer. Math.min(NaN, x) is NaN, so the clamp alone cannot catch it.
+    const safeDt = Number.isFinite(params.dt)
+      ? Math.max(1e-4, Math.min(params.dt, 0.05))
+      : 1 / 60;
     this.nowSec += safeDt;
     this.fireRequestsScratch.length = 0;
     this.pendingCallout = null;
@@ -550,7 +568,49 @@ export class FriendlySquadManager implements IResettable {
     // 2. Refresh shared friendly threat awareness board + O(1) enemy lookup cache
     this.refreshThreatBoard(params.enemies, params.collision, safeDt);
 
-    // 3. Adaptive formation selection + world-space slot projection (engine owns formation state)
+    // 3. Adaptive formation selection + world-space slot projection
+    this.selectFormation(params);
+
+    // 4. Advance downed bleedout timers & emergency vehicle dismount checks
+    this.advanceOperatorStatus(safeDt, params);
+
+    // 5. Staggered 5 Hz tactical planner + bounded nav request drain
+    const navSolvesThisTick = this.runTacticalPlanner(safeDt, params);
+
+    // 6. Execute micro-states, authoritative locomotion, triage, vehicle boarding & fire
+    const tick = this.tickScratch;
+    tick.maxDisplacementThisTick = 0;
+    tick.friendlySuppressorActive = false;
+    for (let i = 0; i < this.operators.length; i++) {
+      this.executeOperatorMicroState(this.operators[i], safeDt, params, tick);
+    }
+
+    // 7. Update command beacons
+    this.visualSync.updateBeacons(this.beacons, safeDt);
+
+    const telemetrySnapshot: SquadTelemetryEventBatch = {
+      commandLatencySamplesMs: [...this.pendingTelemetry.commandLatencySamplesMs],
+      medicRevivesThisTick: this.pendingTelemetry.medicRevivesThisTick,
+      playerRevivesThisTick: this.pendingTelemetry.playerRevivesThisTick,
+      downedEventsThisTick: [...this.pendingTelemetry.downedEventsThisTick],
+      miaEventsThisTick: [...this.pendingTelemetry.miaEventsThisTick],
+      revivedEventsThisTick: [...this.pendingTelemetry.revivedEventsThisTick],
+    };
+    this.resetPendingTelemetry();
+
+    return {
+      fireRequests: this.fireRequestsScratch,
+      radioCallout: this.pendingCallout,
+      friendlySuppressorActive: tick.friendlySuppressorActive,
+      navSolvesThisTick,
+      maxDisplacementThisTick: tick.maxDisplacementThisTick,
+      hudSummary: this.buildHudSummary(params.playerPos),
+      telemetryEvents: telemetrySnapshot,
+    };
+  }
+
+  /** Phase 3: formation selection + world-space slot projection. */
+  private selectFormation(params: SquadUpdateParams): void {
     const squadIntent = this.intentRouter.getSquadWideIntent();
     this.formationInput.playerX = params.playerPos.x;
     this.formationInput.playerY = params.playerPos.y;
@@ -564,7 +624,10 @@ export class FriendlySquadManager implements IResettable {
     this.formationInput.operators = this.operators;
     this.formationInput.threats = this.threatBoard.getAllThreats();
     this.formationEngine.update(this.formationInput, params.collision);
+  }
 
+  /** Phase 4: vehicle egress, downed bleedout, and passive timer decay. */
+  private advanceOperatorStatus(safeDt: number, params: SquadUpdateParams): void {
     // 4. Advance downed bleedout timers & emergency vehicle dismount checks
     for (let i = 0; i < this.operators.length; i++) {
       const op = this.operators[i];
@@ -624,6 +687,10 @@ export class FriendlySquadManager implements IResettable {
       }
     }
 
+  }
+
+  /** Phase 5: bounded nav drain + staggered planner. Returns nav solves for this tick. */
+  private runTacticalPlanner(safeDt: number, params: SquadUpdateParams): number {
     // 5. Staggered 5 Hz Tactical Planner + Bounded Nav Request Drain (max 2 solves/tick)
     // Plus immediate directive adoption for newly commanded operators (TRN-43 near-zero latency)
     this.plannerAccumSec += safeDt;
@@ -684,263 +751,336 @@ export class FriendlySquadManager implements IResettable {
       }
     }
 
-    // 6. Execute micro-states, authoritative locomotion (ZERO teleportation), triage, vehicle boarding & fire
-    let maxDisplacementThisTick = 0;
-    let friendlySuppressorActive = false;
+    return navSolvesThisTick;
+  }
 
-    for (let i = 0; i < this.operators.length; i++) {
-      const op = this.operators[i];
-      if (op.state === 'DOWNED' || op.state === 'MIA') {
-        this.syncOperatorRig(op, safeDt);
-        continue;
-      }
-
-      const directive = op.lastDirective;
-      if (!directive) continue;
-
-      const arch = SQUAD_ARCHETYPE_FLYWEIGHTS[op.role];
-      const prevX = op.position.x;
-      const prevY = op.position.y;
-      const prevZ = op.position.z;
-
-      // Vehicle mounted sync
-      if (directive.microState === 'IN_VEHICLE' && op.inVehicleId) {
-        const veh = params.vehicles.find((v) => v.id === op.inVehicleId);
-        if (veh && veh.alive) {
-          op.state = 'IN_VEHICLE';
-          op.position.set(veh.position.x, veh.position.y + 1.1, veh.position.z);
-          this.tryOperatorFire(op, directive, params.enemies);
-          this.syncOperatorRig(op, safeDt);
-          continue;
-        }
-        op.inVehicleId = null;
-        op.lastDirective = null;
-        op.state = 'EXECUTE_FORMATION';
-        op.squadStuckAccumSec = 0;
-        this.navScheduler.enqueue(op.id);
-        this.syncOperatorRig(op, safeDt);
-        continue;
-      }
-
-      // Dismount if ordered EXIT_VEHICLE
-      const opIntent = this.intentRouter.getActiveIntentForOperator(op.id);
-      if (opIntent?.order === 'EXIT_VEHICLE' && op.inVehicleId) {
-        const veh = params.vehicles.find((v) => v.id === op.inVehicleId);
-        const exitPos = veh?.releaseSeat(op.id, params.collision);
-        if (exitPos) {
-          op.position.set(exitPos.x, exitPos.y, exitPos.z);
-        }
-        op.inVehicleId = null;
-        op.state = 'EXECUTE_FORMATION';
-      }
-
-      // Compute movement target (respecting active unreachable-anchor recovery hold)
-      let goalX = directive.targetPosX;
-      let goalZ = directive.targetPosZ;
-      if (op.recoveryHoldSec > 0) {
-        goalX = op.recoveryAnchorX;
-        goalZ = op.recoveryAnchorZ;
-      }
-
-      // Keep clear of player corridor & forward muzzle cone so companions never block shots or doors (TRN-43)
-      const distToPlayer = Math.hypot(
-        op.position.x - params.playerPos.x,
-        op.position.z - params.playerPos.z
-      );
-      if (distToPlayer < 1.25 && Math.abs(op.position.y - params.playerPos.y) < 1.5) {
-        const pushX = op.position.x - params.playerPos.x || 0.5;
-        const pushZ = op.position.z - params.playerPos.z || 0.5;
-        const pushLen = Math.max(0.01, Math.hypot(pushX, pushZ));
-        goalX = op.position.x + (pushX / pushLen) * 1.8;
-        goalZ = op.position.z + (pushZ / pushLen) * 1.8;
-      } else if (
-        directive.microState !== 'RESCUE_ALLY' &&
-        directive.microState !== 'STABILIZE_ALLY' &&
-        Math.abs(op.position.y - params.playerPos.y) < 1.8
-      ) {
-        const inMuzzleLane = computeCrossfireClearanceOffset({
-          playerX: params.playerPos.x,
-          playerZ: params.playerPos.z,
-          playerForwardX: params.playerForward.x,
-          playerForwardZ: params.playerForward.z,
-          operatorX: op.position.x,
-          operatorZ: op.position.z,
-          outOffset: this.crossfireOffsetScratch,
-        });
-        if (inMuzzleLane) {
-          goalX += this.crossfireOffsetScratch.x;
-          goalZ += this.crossfireOffsetScratch.z;
-        }
-      }
-
-      const dx = goalX - op.position.x;
-      const dz = goalZ - op.position.z;
-      const horizDist = Math.hypot(dx, dz);
-
-      // Handle Medic Rescue or Non-Medic Stabilization when within triage range
-      if (
-        (directive.microState === 'RESCUE_ALLY' || directive.microState === 'STABILIZE_ALLY') &&
-        directive.rescueAllyId
-      ) {
-        const ally = this.operators.find((a) => a.id === directive.rescueAllyId);
-        if (ally && ally.state === 'DOWNED') {
-          const allyDist = op.position.distanceTo(ally.position);
-          if (allyDist <= 2.6) {
-            op.state = directive.microState;
-            ally.stabilizedTimerSec = Math.max(ally.stabilizedTimerSec, 0.5);
-
-            if (directive.microState === 'RESCUE_ALLY') {
-              const triageBonus = op.record.unlockedSpecializations.includes('combat_triage') ? 0.88 : 1.0;
-              const requiredSec = MEDIC_REVIVE_CHANNEL_SEC * triageBonus;
-              op.revivingTargetId = ally.id;
-              op.reviveChannelSec += safeDt;
-              if (op.reviveChannelSec >= requiredSec && op.reviveChargesRemaining > 0) {
-                op.reviveChargesRemaining--;
-                op.revivesThisOp++;
-                const hpFrac = op.record.unlockedSpecializations.includes('combat_triage') ? 0.65 : 0.55;
-                this.completeOperatorRevive(ally, hpFrac);
-                op.revivingTargetId = null;
-                op.reviveChannelSec = 0;
-                this.pendingTelemetry.medicRevivesThisTick += 1;
-                this.pendingTelemetry.revivedEventsThisTick.push({
-                  operatorId: ally.id,
-                  callsign: ally.record.callsign,
-                  role: ally.role,
-                  byMedic: true,
-                  rescuerCallsign: op.record.callsign,
-                });
-                this.emitCallout(
-                  `${op.record.callsign} revived ${ally.record.callsign}! (${op.reviveChargesRemaining} med charges left)`,
-                  true
-                );
-              }
-            } else {
-              // Emergency Stabilization pauses bleedout for 10s while covering
-              ally.stabilizedTimerSec = Math.max(ally.stabilizedTimerSec, STABILIZE_DURATION_SEC);
-              this.emitCallout(
-                `${op.record.callsign} stabilized ${ally.record.callsign} — commander triage needed!`
-              );
-              this.tryOperatorFire(op, directive, params.enemies);
-            }
-            this.syncOperatorRig(op, safeDt, params.enemies);
-            continue;
-          }
-        }
-      }
-
-      // Handle Vehicle Boarding when close enough
-      if (directive.microState === 'BOARD_VEHICLE' && directive.boardVehicleId) {
-        const veh = params.vehicles.find((v) => v.id === directive.boardVehicleId);
-        if (veh && veh.alive && !veh.hostile && op.position.distanceTo(veh.position) <= 4.2) {
-          if (op.inVehicleId && op.inVehicleId !== veh.id) {
-            params.vehicles.find((v) => v.id === op.inVehicleId)?.releaseSeat(op.id, params.collision);
-            op.inVehicleId = null;
-          }
-          if (veh.tryBoardSeat(op.id)) {
-            op.inVehicleId = veh.id;
-            op.state = 'IN_VEHICLE';
-            op.position.set(veh.position.x, veh.position.y + 1.1, veh.position.z);
-            this.emitCallout(`${op.record.callsign} mounted vehicle.`);
-            this.syncOperatorRig(op, safeDt);
-            continue;
-          }
-        }
-      }
-
-      const stopRadius = directive.microState === 'HOLD_COVER' ? 1.0 : 1.35;
-      const shouldMove = horizDist > stopRadius;
-      const moveSpeed =
-        directive.microState === 'RESCUE_ALLY' ? arch.moveSpeedMps * 1.12 : arch.moveSpeedMps;
-
-      // Authoritative Stage 5A physics-compliant locomotion (continuous gravity, 3-ray whiskers, 3D separation)
-      const stepRes = stepEnemyLocomotion(
-        op,
-        dx,
-        dz,
-        moveSpeed,
-        shouldMove,
-        safeDt,
-        params.collision,
-        this.operators,
-        this.whiskerRayHitScratch,
-        this.moveResultScratch
-      );
-
-      if (directive.microState !== 'DOWNED' && directive.microState !== 'MIA') {
-        op.state = op.recoveryHoldSec > 0 ? 'RECOVER_UNREACHABLE' : directive.microState;
-      }
-
-      const tickDisp = Math.hypot(
-        op.position.x - prevX,
-        op.position.y - prevY,
-        op.position.z - prevZ
-      );
-      if (shouldMove && tickDisp < 0.12) {
-        op.squadStuckAccumSec = (op.squadStuckAccumSec ?? 0) + safeDt;
-      } else {
-        op.squadStuckAccumSec = 0;
-      }
-
-      // Explicit Unreachable-Anchor Fallback Policy (NEVER arbitrary teleport!)
-      if (shouldMove && (op.squadStuckAccumSec ?? 0) >= UNREACHABLE_STUCK_THRESHOLD_SEC) {
-        op.squadStuckAccumSec = 0;
-        op.stuckTimerSec = 0;
-        op.unreachableFallbackCount++;
-        // Choose deterministic lateral tangent + backoff recovery anchor so corners,
-        // stair rails, and rooftop edges clear cleanly without ever teleporting.
-        const invDist = 1 / Math.max(0.5, horizDist);
-        const fwdX = dx * invDist;
-        const fwdZ = dz * invDist;
-        const sideSign = op.unreachableFallbackCount % 2 === 0 ? 1 : -1;
-        const tangentX = -fwdZ * sideSign;
-        const tangentZ = fwdX * sideSign;
-        const backScale = stepRes.hitWall ? 1.8 : 0.7;
-        const sideScale = stepRes.hitWall ? 1.35 : 2.0;
-        op.recoveryAnchorX = op.position.x - fwdX * backScale + tangentX * sideScale;
-        op.recoveryAnchorY = op.position.y;
-        op.recoveryAnchorZ = op.position.z - fwdZ * backScale + tangentZ * sideScale;
-        op.recoveryHoldSec = 2.4;
-        op.state = 'RECOVER_UNREACHABLE';
-        this.emitCallout(
-          `${op.record.callsign}: Route blocked — holding nearest overwatch cover.`
-        );
-      }
-
-      if (tickDisp > maxDisplacementThisTick) {
-        maxDisplacementThisTick = tickDisp;
-      }
-
-      // Engage threats according to role utility & suppression discipline
-      const fired = this.tryOperatorFire(op, directive, params.enemies);
-      if (fired && (op.role === 'support' || directive.suppressFire)) {
-        friendlySuppressorActive = true;
-      }
-
-      this.syncOperatorRig(op, safeDt, params.enemies);
+  /**
+   * Phase 6 for a single operator. Helpers return true when they fully consumed the
+   * operator this tick, which mirrors the original early `continue`s exactly.
+   */
+  private executeOperatorMicroState(
+    op: FriendlyOperatorRuntime,
+    safeDt: number,
+    params: SquadUpdateParams,
+    tick: SquadTickScratch
+  ): void {
+    if (op.state === 'DOWNED' || op.state === 'MIA') {
+      this.syncOperatorRig(op, safeDt);
+      return;
     }
 
-    // 7. Update command beacons
-    this.visualSync.updateBeacons(this.beacons, safeDt);
+    const directive = op.lastDirective;
+    if (!directive) return;
 
-    const telemetrySnapshot: SquadTelemetryEventBatch = {
-      commandLatencySamplesMs: [...this.pendingTelemetry.commandLatencySamplesMs],
-      medicRevivesThisTick: this.pendingTelemetry.medicRevivesThisTick,
-      playerRevivesThisTick: this.pendingTelemetry.playerRevivesThisTick,
-      downedEventsThisTick: [...this.pendingTelemetry.downedEventsThisTick],
-      miaEventsThisTick: [...this.pendingTelemetry.miaEventsThisTick],
-      revivedEventsThisTick: [...this.pendingTelemetry.revivedEventsThisTick],
-    };
-    this.resetPendingTelemetry();
+    const arch = SQUAD_ARCHETYPE_FLYWEIGHTS[op.role];
+    const prevX = op.position.x;
+    const prevY = op.position.y;
+    const prevZ = op.position.z;
 
-    return {
-      fireRequests: this.fireRequestsScratch,
-      radioCallout: this.pendingCallout,
-      friendlySuppressorActive,
-      navSolvesThisTick,
-      maxDisplacementThisTick,
-      hudSummary: this.buildHudSummary(params.playerPos),
-      telemetryEvents: telemetrySnapshot,
-    };
+    if (this.syncMountedOperator(op, directive, params, safeDt)) return;
+    this.handleVehicleDismount(op, params);
+    this.computeOperatorGoal(op, directive, params);
+
+    const dx = this.goalScratch.x - op.position.x;
+    const dz = this.goalScratch.z - op.position.z;
+    const horizDist = Math.hypot(dx, dz);
+
+    if (this.tryTriageAction(op, directive, params, safeDt)) return;
+    if (this.tryVehicleBoarding(op, directive, params, safeDt)) return;
+
+    const stopRadius = directive.microState === 'HOLD_COVER' ? 1.0 : 1.35;
+    const shouldMove = horizDist > stopRadius;
+    const moveSpeed =
+      directive.microState === 'RESCUE_ALLY' ? arch.moveSpeedMps * 1.12 : arch.moveSpeedMps;
+
+    this.stepOperatorLocomotion(
+      op,
+      directive,
+      safeDt,
+      params,
+      prevX,
+      prevY,
+      prevZ,
+      dx,
+      dz,
+      horizDist,
+      moveSpeed,
+      shouldMove,
+      tick
+    );
+  }
+
+  /** Ride-along sync. Returns true when the operator stays mounted this tick. */
+  private syncMountedOperator(
+    op: FriendlyOperatorRuntime,
+    directive: OperatorTacticalDirective,
+    params: SquadUpdateParams,
+    safeDt: number
+  ): boolean {
+    if (directive.microState !== 'IN_VEHICLE' || !op.inVehicleId) return false;
+
+    // Vehicle mounted sync
+    if (directive.microState === 'IN_VEHICLE' && op.inVehicleId) {
+      const veh = params.vehicles.find((v) => v.id === op.inVehicleId);
+      if (veh && veh.alive) {
+        op.state = 'IN_VEHICLE';
+        op.position.set(veh.position.x, veh.position.y + 1.1, veh.position.z);
+        this.tryOperatorFire(op, directive, params.enemies);
+        this.syncOperatorRig(op, safeDt);
+        return true;
+      }
+      op.inVehicleId = null;
+      op.lastDirective = null;
+      op.state = 'EXECUTE_FORMATION';
+      op.squadStuckAccumSec = 0;
+      this.navScheduler.enqueue(op.id);
+      this.syncOperatorRig(op, safeDt);
+      return true;
+    }
+
+    return true;
+  }
+
+  /** EXIT_VEHICLE order. Falls through to normal locomotion in the same tick. */
+  private handleVehicleDismount(
+    op: FriendlyOperatorRuntime,
+    params: SquadUpdateParams
+  ): void {
+    // Dismount if ordered EXIT_VEHICLE
+    const opIntent = this.intentRouter.getActiveIntentForOperator(op.id);
+    if (opIntent?.order === 'EXIT_VEHICLE' && op.inVehicleId) {
+      const veh = params.vehicles.find((v) => v.id === op.inVehicleId);
+      const exitPos = veh?.releaseSeat(op.id, params.collision);
+      if (exitPos) {
+        op.position.set(exitPos.x, exitPos.y, exitPos.z);
+      }
+      op.inVehicleId = null;
+      op.state = 'EXECUTE_FORMATION';
+    }
+
+
+  }
+
+  /** Goal point before avoidance. Writes into goalScratch so this stays allocation-free. */
+  private computeOperatorGoal(
+    op: FriendlyOperatorRuntime,
+    directive: OperatorTacticalDirective,
+    params: SquadUpdateParams
+  ): void {
+    // Compute movement target (respecting active unreachable-anchor recovery hold)
+    let goalX = directive.targetPosX;
+    let goalZ = directive.targetPosZ;
+    if (op.recoveryHoldSec > 0) {
+      goalX = op.recoveryAnchorX;
+      goalZ = op.recoveryAnchorZ;
+    }
+
+    // Keep clear of player corridor & forward muzzle cone so companions never block shots or doors (TRN-43)
+    const distToPlayer = Math.hypot(
+      op.position.x - params.playerPos.x,
+      op.position.z - params.playerPos.z
+    );
+    if (distToPlayer < 1.25 && Math.abs(op.position.y - params.playerPos.y) < 1.5) {
+      const pushX = op.position.x - params.playerPos.x || 0.5;
+      const pushZ = op.position.z - params.playerPos.z || 0.5;
+      const pushLen = Math.max(0.01, Math.hypot(pushX, pushZ));
+      goalX = op.position.x + (pushX / pushLen) * 1.8;
+      goalZ = op.position.z + (pushZ / pushLen) * 1.8;
+    } else if (
+      directive.microState !== 'RESCUE_ALLY' &&
+      directive.microState !== 'STABILIZE_ALLY' &&
+      Math.abs(op.position.y - params.playerPos.y) < 1.8
+    ) {
+      const inMuzzleLane = computeCrossfireClearanceOffset({
+        playerX: params.playerPos.x,
+        playerZ: params.playerPos.z,
+        playerForwardX: params.playerForward.x,
+        playerForwardZ: params.playerForward.z,
+        operatorX: op.position.x,
+        operatorZ: op.position.z,
+        outOffset: this.crossfireOffsetScratch,
+      });
+      if (inMuzzleLane) {
+        goalX += this.crossfireOffsetScratch.x;
+        goalZ += this.crossfireOffsetScratch.z;
+      }
+    }
+
+    this.goalScratch.x = goalX;
+    this.goalScratch.z = goalZ;
+  }
+
+  /** Returns true when a rescue/stabilize channel consumed the tick. */
+  private tryTriageAction(
+    op: FriendlyOperatorRuntime,
+    directive: OperatorTacticalDirective,
+    params: SquadUpdateParams,
+    safeDt: number
+  ): boolean {
+    // Handle Medic Rescue or Non-Medic Stabilization when within triage range
+    if (
+      (directive.microState === 'RESCUE_ALLY' || directive.microState === 'STABILIZE_ALLY') &&
+      directive.rescueAllyId
+    ) {
+      const ally = this.operators.find((a) => a.id === directive.rescueAllyId);
+      if (ally && ally.state === 'DOWNED') {
+        const allyDist = op.position.distanceTo(ally.position);
+        if (allyDist <= 2.6) {
+          op.state = directive.microState;
+          ally.stabilizedTimerSec = Math.max(ally.stabilizedTimerSec, 0.5);
+
+          if (directive.microState === 'RESCUE_ALLY') {
+            const triageBonus = op.record.unlockedSpecializations.includes('combat_triage') ? 0.88 : 1.0;
+            const requiredSec = MEDIC_REVIVE_CHANNEL_SEC * triageBonus;
+            op.revivingTargetId = ally.id;
+            op.reviveChannelSec += safeDt;
+            if (op.reviveChannelSec >= requiredSec && op.reviveChargesRemaining > 0) {
+              op.reviveChargesRemaining--;
+              op.revivesThisOp++;
+              const hpFrac = op.record.unlockedSpecializations.includes('combat_triage') ? 0.65 : 0.55;
+              this.completeOperatorRevive(ally, hpFrac);
+              op.revivingTargetId = null;
+              op.reviveChannelSec = 0;
+              this.pendingTelemetry.medicRevivesThisTick += 1;
+              this.pendingTelemetry.revivedEventsThisTick.push({
+                operatorId: ally.id,
+                callsign: ally.record.callsign,
+                role: ally.role,
+                byMedic: true,
+                rescuerCallsign: op.record.callsign,
+              });
+              this.emitCallout(
+                `${op.record.callsign} revived ${ally.record.callsign}! (${op.reviveChargesRemaining} med charges left)`,
+                true
+              );
+            }
+          } else {
+            // Emergency Stabilization pauses bleedout for 10s while covering
+            ally.stabilizedTimerSec = Math.max(ally.stabilizedTimerSec, STABILIZE_DURATION_SEC);
+            this.emitCallout(
+              `${op.record.callsign} stabilized ${ally.record.callsign} — commander triage needed!`
+            );
+            this.tryOperatorFire(op, directive, params.enemies);
+          }
+          this.syncOperatorRig(op, safeDt, params.enemies);
+          return true;
+        }
+      }
+    }
+
+    return false;
+  }
+
+  /** Returns true when the operator boarded or transferred vehicles this tick. */
+  private tryVehicleBoarding(
+    op: FriendlyOperatorRuntime,
+    directive: OperatorTacticalDirective,
+    params: SquadUpdateParams,
+    safeDt: number
+  ): boolean {
+    // Handle Vehicle Boarding when close enough
+    if (directive.microState === 'BOARD_VEHICLE' && directive.boardVehicleId) {
+      const veh = params.vehicles.find((v) => v.id === directive.boardVehicleId);
+      if (veh && veh.alive && !veh.hostile && op.position.distanceTo(veh.position) <= 4.2) {
+        if (op.inVehicleId && op.inVehicleId !== veh.id) {
+          params.vehicles.find((v) => v.id === op.inVehicleId)?.releaseSeat(op.id, params.collision);
+          op.inVehicleId = null;
+        }
+        if (veh.tryBoardSeat(op.id)) {
+          op.inVehicleId = veh.id;
+          op.state = 'IN_VEHICLE';
+          op.position.set(veh.position.x, veh.position.y + 1.1, veh.position.z);
+          this.emitCallout(`${op.record.callsign} mounted vehicle.`);
+          this.syncOperatorRig(op, safeDt);
+          return true;
+        }
+      }
+    }
+
+    return false;
+  }
+
+  /** Locomotion, stuck/recovery policy, threat engagement, and rig sync. */
+  private stepOperatorLocomotion(
+    op: FriendlyOperatorRuntime,
+    directive: OperatorTacticalDirective,
+    safeDt: number,
+    params: SquadUpdateParams,
+    prevX: number,
+    prevY: number,
+    prevZ: number,
+    dx: number,
+    dz: number,
+    horizDist: number,
+    moveSpeed: number,
+    shouldMove: boolean,
+    tick: SquadTickScratch
+  ): void {
+    // Authoritative Stage 5A physics-compliant locomotion (continuous gravity, 3-ray whiskers, 3D separation)
+    const stepRes = stepEnemyLocomotion(
+      op,
+      dx,
+      dz,
+      moveSpeed,
+      shouldMove,
+      safeDt,
+      params.collision,
+      this.operators,
+      this.whiskerRayHitScratch,
+      this.moveResultScratch
+    );
+
+    if (directive.microState !== 'DOWNED' && directive.microState !== 'MIA') {
+      op.state = op.recoveryHoldSec > 0 ? 'RECOVER_UNREACHABLE' : directive.microState;
+    }
+
+    const tickDisp = Math.hypot(
+      op.position.x - prevX,
+      op.position.y - prevY,
+      op.position.z - prevZ
+    );
+    if (shouldMove && tickDisp < 0.12) {
+      op.squadStuckAccumSec = (op.squadStuckAccumSec ?? 0) + safeDt;
+    } else {
+      op.squadStuckAccumSec = 0;
+    }
+
+    // Explicit Unreachable-Anchor Fallback Policy (NEVER arbitrary teleport!)
+    if (shouldMove && (op.squadStuckAccumSec ?? 0) >= UNREACHABLE_STUCK_THRESHOLD_SEC) {
+      op.squadStuckAccumSec = 0;
+      op.stuckTimerSec = 0;
+      op.unreachableFallbackCount++;
+      // Choose deterministic lateral tangent + backoff recovery anchor so corners,
+      // stair rails, and rooftop edges clear cleanly without ever teleporting.
+      const invDist = 1 / Math.max(0.5, horizDist);
+      const fwdX = dx * invDist;
+      const fwdZ = dz * invDist;
+      const sideSign = op.unreachableFallbackCount % 2 === 0 ? 1 : -1;
+      const tangentX = -fwdZ * sideSign;
+      const tangentZ = fwdX * sideSign;
+      const backScale = stepRes.hitWall ? 1.8 : 0.7;
+      const sideScale = stepRes.hitWall ? 1.35 : 2.0;
+      op.recoveryAnchorX = op.position.x - fwdX * backScale + tangentX * sideScale;
+      op.recoveryAnchorY = op.position.y;
+      op.recoveryAnchorZ = op.position.z - fwdZ * backScale + tangentZ * sideScale;
+      op.recoveryHoldSec = 2.4;
+      op.state = 'RECOVER_UNREACHABLE';
+      this.emitCallout(
+        `${op.record.callsign}: Route blocked — holding nearest overwatch cover.`
+      );
+    }
+
+    if (tickDisp > tick.maxDisplacementThisTick) {
+      tick.maxDisplacementThisTick = tickDisp;
+    }
+
+    // Engage threats according to role utility & suppression discipline
+    const fired = this.tryOperatorFire(op, directive, params.enemies);
+    if (fired && (op.role === 'support' || directive.suppressFire)) {
+      tick.friendlySuppressorActive = true;
+    }
+
+    this.syncOperatorRig(op, safeDt, params.enemies);
   }
 
   private tryOperatorFire(
