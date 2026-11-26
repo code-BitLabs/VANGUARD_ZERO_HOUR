@@ -345,30 +345,7 @@ export class SimulationWorld implements IResettable {
     const tick = this.clock.tickIndex;
 
     // 2. Input Frame Normalization & Adaptation
-    let frame: PlayerInputFrame;
-    if (input && 'actionsHeldMask' in input && typeof input.actionsHeldMask === 'number') {
-      frame = input;
-      this.inputAdapter.setFrame(frame);
-    } else if (input && 'isActionHeld' in input) {
-      frame = this.inputRouter.sampleInputFrame(
-        tick,
-        input,
-        this.player.touchAimFrictionScale,
-        safeDt
-      );
-      this.inputAdapter.setFrame(frame);
-    } else {
-      frame = {
-        tick,
-        forward: 0,
-        right: 0,
-        lookYawDelta: 0,
-        lookPitchDelta: 0,
-        actionsHeldMask: 0,
-        actionsPressedMask: 0,
-      };
-      this.inputAdapter.setFrame(frame);
-    }
+    const frame = this.normalizeInputFrame(input, tick, safeDt);
 
     const inVehicle = this.vehicles.getPlayerVehicle() !== null;
     const weaponCfg = this.weapons.getActiveState().config;
@@ -377,12 +354,94 @@ export class SimulationWorld implements IResettable {
     this.collisionWorld.beginFrame(safeDt);
 
     // 4. Environmental Dynamics & Platforms
+    this.updateEnvironment(safeDt);
+
+    // 5. Player Kinematics, Stance & Vitals
+    const hadManualLookInput = this.updatePlayerAndCamera(safeDt, inVehicle, weaponCfg);
+
+    // 6. Vehicles & Roof Turrets
+    this.vehicles.update(
+      safeDt,
+      this.inputAdapter,
+      this.player,
+      this.camera,
+      this.collisionWorld,
+      this.roadWaypoints,
+      this.combatDamage.onTurretShotCheck,
+      this.combatDamage.onVehicleConvoyDestroyed,
+      75,
+      hadManualLookInput
+    );
+
+    // 7. Weapons, Projectiles & Ballistics
+    this.updateWeaponsAndProjectiles(safeDt, inVehicle);
+
+    // 8. AI & Air Combat Deterministic Strides
+    this.updateAiAndSquad(safeDt);
+
+    // 9. Explosives & Damage Resolution
+    this.updateExplosivesAndPickups(safeDt, inVehicle);
+
+    // Dynamic mission & encounter progression
+    this.advanceMissionAndEncounter(safeDt, inVehicle);
+
+    // 10. Post-Step Integrity & Cue Drainage
+    this.combatFeedback.flushFrameFeedback((headshot, kill, dmg, kind) => {
+      this.cueBuffer.pushUiHit(headshot, kill, dmg, kind);
+    });
+
+    return frame;
+  }
+
+  /** Stage 2: turn either a raw input frame or an input query port into the tick frame. */
+  private normalizeInputFrame(
+    input: PlayerInputFrame | InputQueryPort | undefined,
+    tick: number,
+    safeDt: number
+  ): PlayerInputFrame {
+    if (input && 'actionsHeldMask' in input && typeof input.actionsHeldMask === 'number') {
+      this.inputAdapter.setFrame(input);
+      return input;
+    }
+    if (input && 'isActionHeld' in input) {
+      const sampled = this.inputRouter.sampleInputFrame(
+        tick,
+        input,
+        this.player.touchAimFrictionScale,
+        safeDt
+      );
+      this.inputAdapter.setFrame(sampled);
+      return sampled;
+    }
+    const idle: PlayerInputFrame = {
+      tick,
+      forward: 0,
+      right: 0,
+      lookYawDelta: 0,
+      lookPitchDelta: 0,
+      actionsHeldMask: 0,
+      actionsPressedMask: 0,
+    };
+    this.inputAdapter.setFrame(idle);
+    return idle;
+  }
+
+  /** Stage 4: moving platforms and lift occupants. */
+  private updateEnvironment(safeDt: number): void {
+    // 4. Environmental Dynamics & Platforms
     if (this.cargoLifts.getLiftCount() > 0) {
       this._liftOccupantsScratch.length = 0;
       this.enemies.fillLiftOccupantProxies(this.player, this._liftOccupantsScratch);
       this.cargoLifts.updateFixed(safeDt, this._liftOccupantsScratch);
     }
+  }
 
+  /** Stage 5: player kinematics, stance, vitals and camera. Returns whether look was manual. */
+  private updatePlayerAndCamera(
+    safeDt: number,
+    inVehicle: boolean,
+    weaponCfg: { mobilityFactor: number; adsFov: number }
+  ): boolean {
     // 5. Player Kinematics, Stance & Vitals
     const hadManualLookInput = this.inputAdapter.hasPendingLookDelta();
     this.player.update(
@@ -404,20 +463,11 @@ export class SimulationWorld implements IResettable {
       );
     }
 
-    // 6. Vehicles & Roof Turrets
-    this.vehicles.update(
-      safeDt,
-      this.inputAdapter,
-      this.player,
-      this.camera,
-      this.collisionWorld,
-      this.roadWaypoints,
-      this.combatDamage.onTurretShotCheck,
-      this.combatDamage.onVehicleConvoyDestroyed,
-      75,
-      hadManualLookInput
-    );
+    return hadManualLookInput;
+  }
 
+  /** Stage 7: weapon firing, hitscan/lock targets, gunshot intel and projectiles. */
+  private updateWeaponsAndProjectiles(safeDt: number, inVehicle: boolean): void {
     // 7. Weapons, Projectiles & Ballistics
     const { hitscanTargets, lockCandidates } = this.combatDamage.collectFrameTargets();
     this._proxScratch.length = 0;
@@ -474,7 +524,10 @@ export class SimulationWorld implements IResettable {
       this.combatDamage.handleExplosionEvent,
       this._proxScratch
     );
+  }
 
+  /** Stage 8: enemy AI stride, air combat, and the friendly squad tick. */
+  private updateAiAndSquad(safeDt: number): void {
     // 8. AI & Air Combat Deterministic Strides
     this.enemies.update(
       safeDt,
@@ -539,7 +592,10 @@ export class SimulationWorld implements IResettable {
       this.latestSquadHudSummary = squadOut.hudSummary;
       this.friendlySuppressorActiveThisTick = squadOut.friendlySuppressorActive;
     }
+  }
 
+  /** Stage 9: explosives, health pickups and sustainment. */
+  private updateExplosivesAndPickups(safeDt: number, inVehicle: boolean): void {
     // 9. Explosives & Damage Resolution
     this.explosives.update(
       safeDt,
@@ -568,7 +624,10 @@ export class SimulationWorld implements IResettable {
       weapons: this.weapons,
       playerVehicle: this.vehicles.getPlayerVehicle(),
     } as any);
+  }
 
+  /** Mission and encounter progression, solo director, coordination and exposure telemetry. */
+  private advanceMissionAndEncounter(safeDt: number, inVehicle: boolean): void {
     // Dynamic mission & encounter progression
     if (this.missionDirector && this.activeMissionConfig) {
       const anyEnemyHasLos =
@@ -664,13 +723,6 @@ export class SimulationWorld implements IResettable {
         }
       }
     }
-
-    // 10. Post-Step Integrity & Cue Drainage
-    this.combatFeedback.flushFrameFeedback((headshot, kill, dmg, kind) => {
-      this.cueBuffer.pushUiHit(headshot, kill, dmg, kind);
-    });
-
-    return frame;
   }
 
   /**
