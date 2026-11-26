@@ -47,6 +47,18 @@ import type { Difficulty } from '@/src/schemas/common.schema';
 import type { SustainmentContext, SustainmentVehicleTarget } from '../interactables/SustainmentTypes';
 import type { VehicleEntity } from '../vehicles/VehicleManager';
 
+/**
+ * Pose of the authoritative camera after a fixed tick.
+ *
+ * Structurally identical to `CameraPoseSnapshot` in `src/engine/frame/applyCameraPose`, declared here
+ * because gameplay must not import the engine layer; the renderer consumes this read-only.
+ */
+export interface SimulationCameraPose {
+  position: THREE.Vector3;
+  quaternion: THREE.Quaternion;
+  fov: number;
+}
+
 export interface SimulationWorldDeps {
   readonly scene?: THREE.Scene;
   readonly viewModelScene?: THREE.Scene;
@@ -152,6 +164,18 @@ export class SimulationWorld implements IResettable {
   public readonly inputRouter = new InputActionRouter();
   public readonly inputAdapter = new InputFrameQueryAdapter();
   public baseFov = 75;
+
+  /** Authoritative pose produced by the fixed tick. The renderer consumes it read-only. */
+  public readonly cameraPose: SimulationCameraPose = {
+    position: new THREE.Vector3(),
+    quaternion: new THREE.Quaternion(),
+    fov: 75,
+  };
+  public readonly prevCameraPose: SimulationCameraPose = {
+    position: new THREE.Vector3(),
+    quaternion: new THREE.Quaternion(),
+    fov: 75,
+  };
   private workerBridge: WorkerBridge | null = null;
   private coverNodes: THREE.Vector3[] = [];
   private roadWaypoints: THREE.Vector3[] = [];
@@ -371,6 +395,10 @@ export class SimulationWorld implements IResettable {
       difficulty: config.difficulty,
     };
     this.baseFov = config.baseFov;
+    // Adopt the deployment FOV immediately: the rig would otherwise ease from the previous mission's
+    // field of view over several hundred ms, which reads as a zoom sweep on every mission load.
+    this.camera.fov = config.baseFov;
+    this.camera.updateProjectionMatrix();
     this.coverNodes = config.coverNodes;
     this.roadWaypoints = config.roadWaypoints;
     if (config.workerBridge) this.setWorkerBridge(config.workerBridge);
@@ -421,6 +449,10 @@ export class SimulationWorld implements IResettable {
     this.updateEnvironment(safeDt);
 
     // 5. Player Kinematics, Stance & Vitals
+    this.prevCameraPose.position.copy(this.cameraPose.position);
+    this.prevCameraPose.quaternion.copy(this.cameraPose.quaternion);
+    this.prevCameraPose.fov = this.cameraPose.fov;
+
     const hadManualLookInput = this.updatePlayerAndCamera(safeDt, inVehicle, weaponCfg);
 
     // 6. Vehicles & Roof Turrets
@@ -433,9 +465,15 @@ export class SimulationWorld implements IResettable {
       this.roadWaypoints,
       this.combatDamage.onTurretShotCheck,
       this.combatDamage.onVehicleConvoyDestroyed,
-      75,
+      this.baseFov,
       hadManualLookInput
     );
+
+    // The pose is authoritative only after BOTH camera writers have run: player rig when on foot,
+    // vehicle rig when mounted. Capturing earlier is what left the vehicle view frozen.
+    this.cameraPose.position.copy(this.camera.position);
+    this.cameraPose.quaternion.copy(this.camera.quaternion);
+    this.cameraPose.fov = this.camera.fov;
 
     // 7. Weapons, Projectiles & Ballistics
     this.updateWeaponsAndProjectiles(safeDt, inVehicle);
@@ -520,7 +558,7 @@ export class SimulationWorld implements IResettable {
     if (!inVehicle) {
       this.player.syncCamera(
         this.camera,
-        75,
+        this.baseFov,
         weaponCfg.adsFov,
         this.weapons.isAds,
         safeDt
