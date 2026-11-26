@@ -7,6 +7,7 @@ import {
 } from '@/src/physics/SpatialHash';
 import { WorkerBridge } from '@/src/workers/WorkerBridge';
 import { NAV_GRID_DEFAULTS } from '@/src/workers/navigationCore';
+import type { NavPortalInput } from '@/src/navigation/NavContracts';
 
 class TransferDetachingWorker {
   static instances: TransferDetachingWorker[] = [];
@@ -120,6 +121,34 @@ function coverBox(): SpatialAABB {
   };
 }
 
+function liftPortal(): NavPortalInput {
+  return {
+    portalId: 7,
+    portalKey: 'lift_a',
+    kind: 'cargo_lift',
+    fromSurfaceId: 0,
+    toSurfaceId: 1,
+    fromX: 20,
+    fromY: 0,
+    fromZ: 20,
+    toX: 20,
+    toY: 6,
+    toZ: 20,
+    fromFloorIndex: 0,
+    toFloorIndex: 1,
+    width: 2,
+    clearanceHeight: 2.5,
+    slopeDeg: 0,
+    baseCost: 1,
+    dynamicWaitCost: 0,
+    allowedProfilesMask: 0xffff,
+    maxConcurrentOccupants: 1,
+    activeOccupants: 0,
+    enabled: true,
+    bidirectional: true,
+  };
+}
+
 /** Cell whose centre is (1, 1) under the shared NAV grid defaults. */
 const COVERED_CELL_INDEX = 80 * NAV_GRID_DEFAULTS.width + 80;
 
@@ -217,6 +246,26 @@ describe('WorkerBridge retained collision topology', () => {
     expect(bridge.flushCollisionRegionUpdates(port)).toBe(true);
     expect(bridge.hasPendingCollisionRegionUpdate()).toBe(false);
     expect(recovered.posted.some((m) => m.type === 'update_cells')).toBe(true);
+    bridge.dispose();
+  });
+
+  it('replays a disabled portal to a recovered worker', async () => {
+    vi.stubGlobal('Worker', TransferDetachingWorker);
+    const port = new MutableBroadphase();
+    const bridge = new WorkerBridge(new ResourceManager(), 'mission:retained-portal');
+    bridge.uploadNavigationSurfaces(port, [], [liftPortal()]);
+
+    bridge.updatePortalState(7, false);
+
+    const first = TransferDetachingWorker.instances[0];
+    const recovered = await recoverWorker(bridge, first);
+    const replayed = recovered.posted.find((m) => m.type === 'init_navigation_surfaces');
+    expect(replayed).toBeDefined();
+    const portals: unknown = replayed?.portals;
+    expect(Array.isArray(portals)).toBe(true);
+    const replayedPortal = (portals as Array<Record<string, unknown>>)[0];
+    expect(replayedPortal.portalId).toBe(7);
+    expect(replayedPortal.enabled).toBe(false);
     bridge.dispose();
   });
 });

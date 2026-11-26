@@ -558,6 +558,18 @@ export class WorkerBridge {
       if (activeOccupants !== undefined) meta.activeOccupants = activeOccupants;
     }
 
+    // The retained array holds copies taken at upload time; without this a recovered worker is
+    // replayed the pre-change portal state (re-enabled lift, stale wait cost).
+    if (this.retainedNav) {
+      for (let i = 0; i < this.retainedNav.portals.length; i++) {
+        const retainedPortal = this.retainedNav.portals[i];
+        if (retainedPortal.portalId !== portalId) continue;
+        if (enabled !== undefined) retainedPortal.enabled = enabled;
+        if (dynamicWaitCost !== undefined) retainedPortal.dynamicWaitCost = dynamicWaitCost;
+        if (activeOccupants !== undefined) retainedPortal.activeOccupants = activeOccupants;
+      }
+    }
+
     if (this.synchronousMode && this.syncSolver) {
       this.syncSolver.updatePortalState(portalId, enabled, dynamicWaitCost, activeOccupants);
     }
