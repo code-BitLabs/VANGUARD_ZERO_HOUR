@@ -14,27 +14,9 @@ import { resetMobileControlSettingsToDefaults } from '@/src/ui/features/settings
 import { Button } from '@/src/ui/primitives/Button';
 import { Select, Slider, Switch } from '@/src/ui/primitives/Controls';
 import { TabsContent } from '@/src/ui/primitives/Tabs';
+import { KeybindConflictWarning } from '../KeybindConflictWarning';
+import { BINDING_LABELS } from '../keybindLabels';
 import { SettingRow } from '../SettingsComponents';
-
-export const BINDING_LABELS: Array<{ key: keyof ControlBindings; label: string }> = [
-  { key: 'forward', label: 'Move Forward / Vehicle Gas' },
-  { key: 'backward', label: 'Move Backward / Vehicle Brake & Reverse' },
-  { key: 'left', label: 'Strafe Left / Steer Left' },
-  { key: 'right', label: 'Strafe Right / Steer Right' },
-  { key: 'sprint', label: 'Sprint' },
-  { key: 'jump', label: 'Jump' },
-  { key: 'handbrake', label: 'Vehicle Handbrake / Drift' },
-  { key: 'crouch', label: 'Crouch / Slide' },
-  { key: 'reload', label: 'Reload' },
-  { key: 'interact', label: 'Interact / Enter & Exit Vehicle' },
-  { key: 'vehicleCamera', label: 'Cycle Vehicle Camera' },
-  { key: 'grenade', label: 'Throw Grenade' },
-  { key: 'fireMode', label: 'Cycle Fire Mode' },
-  { key: 'c4', label: 'Place / Detonate C4' },
-  { key: 'bombStrike', label: 'Call Bomb Strike ([Shift]+Cycle)' },
-  { key: 'strategicNuke', label: 'Strategic Strike Request' },
-  { key: 'tacticalOverview', label: 'Tactical Overview & Cursor Toggle' },
-];
 
 export interface SettingsControlsTabProps {
   isMobileControlsFirst: boolean;
@@ -352,6 +334,8 @@ export function SettingsControlsTab({
             </div>
           )}
         </div>
+
+        <KeybindConflictWarning bindings={input.bindings} />
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
           {BINDING_LABELS.map((item) => {
