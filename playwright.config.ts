@@ -38,8 +38,10 @@ export default defineConfig({
   webServer: {
     command: 'bun run preview -- --port 4173 --host 127.0.0.1',
     url: 'http://127.0.0.1:4173',
-    // A stale dist/ silently tests old code locally. CI always builds fresh (see verify.yml).
-    reuseExistingServer: !process.env.CI,
+    // Never reuse a running preview server. After `bun run build` rewrites dist/, a reused server
+    // keeps serving the previous chunk graph, and Playwright fails with mismatched/stale assets.
+    // That produced 4/9, 9/9 and 6/9 on consecutive runs of an unchanged tree.
+    reuseExistingServer: false,
     timeout: 30_000,
   },
 });
