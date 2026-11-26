@@ -1,9 +1,10 @@
 import { Check, Crosshair } from 'lucide-react';
-import { ATTACHMENT_BY_ID, DEFAULT_ROLE_LOADOUT_PRESETS, TACTICAL_EQUIPMENT_CATALOG } from '@/src/data/attachments';
+import { ATTACHMENT_BY_ID, TACTICAL_EQUIPMENT_CATALOG } from '@/src/data/attachments';
 import { SoloMissionPreparationSummary } from '@/src/campaign/DeploymentConfigValidator';
 import { DeploymentMode } from '@/src/schemas/campaign.schema';
 import { WeaponId } from '@/src/schemas/weapon.schema';
 import { useProgressionStore } from '@/src/stores/progressionStore';
+import { CommanderPresetStrip } from './CommanderPresetStrip';
 import {
   HEAVY_WEAPON_CANDIDATES,
   PRIMARY_WEAPON_CANDIDATES,
@@ -18,6 +19,7 @@ interface CommanderLoadoutSectionProps {
   missionRecommendationSummary: string | undefined;
   soloPreparation: SoloMissionPreparationSummary;
   onOpenWorkbench: (weaponId: WeaponId, slotLabel: string) => void;
+  presetFeedback: string | null;
   onPresetFeedback: (message: string | null) => void;
   onUiClick: () => void;
 }
@@ -28,31 +30,13 @@ export function CommanderLoadoutSection({
   missionRecommendationSummary,
   soloPreparation,
   onOpenWorkbench,
+  presetFeedback,
   onPresetFeedback,
   onUiClick,
 }: CommanderLoadoutSectionProps) {
   const loadout = useProgressionStore((s) => s.save.activeMissionLoadout);
   const weaponAttachments = useProgressionStore((s) => s.save.weaponAttachments);
   const updateMissionLoadout = useProgressionStore((s) => s.updateMissionLoadout);
-  const applyLoadoutPreset = useProgressionStore((s) => s.applyLoadoutPreset);
-
-  const handleApplyRoleLoadoutPreset = (presetId: string) => {
-    onUiClick();
-    const preset = DEFAULT_ROLE_LOADOUT_PRESETS.find((p) => p.id === presetId);
-    if (!preset) return;
-    if (deploymentMode === 'solo') {
-      // In Solo mode, update weapons & tactical equipment without overwriting the saved Fireteam roster
-      updateMissionLoadout({
-        primaryWeapon: preset.config.primaryWeapon,
-        secondaryWeapon: preset.config.secondaryWeapon,
-        heavyWeapon: preset.config.heavyWeapon,
-        tacticalEquipment: preset.config.tacticalEquipment,
-      });
-    } else {
-      applyLoadoutPreset(presetId);
-    }
-    onPresetFeedback(`Equipped ${preset.name} kit.`);
-  };
 
   const getWeaponAttachmentNames = (weaponId: WeaponId): string[] => {
     const equipped = weaponAttachments?.[weaponId] ?? {};
@@ -83,25 +67,25 @@ export function CommanderLoadoutSection({
           </div>
         </div>
 
-        {/* Non-blocking Role Kit Presets */}
-        <div className="flex flex-wrap gap-1">
-          {DEFAULT_ROLE_LOADOUT_PRESETS.map((preset) => (
-            <button
-              key={preset.id}
-              type="button"
-              data-testid={`loadout-preset-${preset.id}`}
-              onClick={() => handleApplyRoleLoadoutPreset(preset.id)}
-              className={
-                isCompactLandscape
-                  ? 'min-h-[28px] px-2 py-0.5 rounded-xs bg-[#141920] border border-zinc-800 hover:border-amber-400/70 font-mono text-[9px] uppercase text-zinc-300 hover:text-white cursor-pointer'
-                  : 'min-h-[44px] sm:min-h-[32px] px-2.5 py-1 rounded-xs bg-[#141920] border border-zinc-800 hover:border-amber-400/70 font-mono text-[10px] uppercase text-zinc-300 hover:text-white cursor-pointer'
-              }
-            >
-              {preset.name}
-            </button>
-          ))}
-        </div>
+        {/* Non-blocking Role Kit Presets + custom preset lifecycle */}
+        <CommanderPresetStrip
+          deploymentMode={deploymentMode}
+          isCompactLandscape={isCompactLandscape}
+          onPresetFeedback={onPresetFeedback}
+          onUiClick={onUiClick}
+        />
       </div>
+
+      {/* Solo has no fireteam section to host the shared feedback banner */}
+      {deploymentMode === 'solo' && presetFeedback && (
+        <div
+          data-testid="loadout-preset-feedback"
+          role="status"
+          className="bg-cyan-500/10 border border-cyan-500/30 rounded-xs px-2.5 py-1.5 font-mono text-[10.5px] text-cyan-200"
+        >
+          {presetFeedback}
+        </div>
+      )}
 
       {/* 3 Weapon Slots */}
       <div
