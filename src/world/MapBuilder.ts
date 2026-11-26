@@ -1,3 +1,10 @@
+/**
+ * Synchronous world construction for tests.
+ *
+ * Production uses `loadMapPopulator` in `MapBuilderAsync` so the per-map modules stay lazily imported and
+ * code-split. The populator *functions* are shared between both files; only the loading strategy differs.
+ * Adding a map therefore requires updating both switches — that is the one place they can drift.
+ */
 import * as THREE from 'three';
 import { AssetManager } from '@/src/core/AssetManager';
 import { ResourceManager } from '@/src/core/ResourceManager';
