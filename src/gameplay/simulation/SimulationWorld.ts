@@ -44,7 +44,8 @@ import type { WorkerBridge } from '@/src/workers/WorkerBridge';
 import type { FriendlyFireRequest } from '@/src/gameplay/squad/SquadTypes';
 import type { DeploymentMode } from '@/src/schemas/campaign.schema';
 import type { Difficulty } from '@/src/schemas/common.schema';
-import type { SustainmentContext } from '../interactables/SustainmentTypes';
+import type { SustainmentContext, SustainmentVehicleTarget } from '../interactables/SustainmentTypes';
+import type { VehicleEntity } from '../vehicles/VehicleManager';
 
 export interface SimulationWorldDeps {
   readonly scene?: THREE.Scene;
@@ -681,11 +682,52 @@ export class SimulationWorld implements IResettable {
       (msg) => this.cueBuffer.pushUiSubtitle(msg)
     );
 
-    this.sustainment.update(safeDt, {
+    // A partial context used to crash on channel completion (ctx.explosives) and silently forced every
+    // difficulty to 'normal'. Both failures are now impossible: either the provider builds it or this
+    // local builder produces every required field.
+    const sustainmentCtx = this.sustainmentContextProvider
+      ? this.sustainmentContextProvider()
+      : this.buildLocalSustainmentContext();
+    this.sustainment.update(safeDt, sustainmentCtx);
+  }
+
+  /**
+   * Complete, valid context for headless tests and any path that has not configured a provider.
+   * Production supplies `GameEngineSustainmentService.buildSustainmentContext` through
+   * `configureMission`, so this fallback never runs in the game.
+   */
+  private buildLocalSustainmentContext(): SustainmentContext {
+    const toTarget = (v: VehicleEntity | null): SustainmentVehicleTarget | null => {
+      if (!v) return null;
+      return {
+        id: v.id,
+        alive: v.alive,
+        hostile: v.hostile,
+        displayName: v.displayName,
+        health: v.health,
+        maxHealth: v.maxHealth,
+        speed: v.speed,
+        position: v.position,
+        turretAmmo: v.turretAmmo,
+        maxTurretAmmo: v.maxTurretAmmo,
+        lastDamagedAtSec: v.lastDamagedAtSec,
+        repairAndRearm: (hullFraction, turretAmmoFraction) =>
+          this.vehicles.repairAndRearmVehicle(v, hullFraction, turretAmmoFraction),
+      };
+    };
+
+    const playerVehicle = this.vehicles.getPlayerVehicle();
+    return {
       player: this.player,
       weapons: this.weapons,
-      playerVehicle: this.vehicles.getPlayerVehicle(),
-    } as any);
+      explosives: this.explosives,
+      playerVehicle: toTarget(playerVehicle),
+      nearbyFriendlyVehicle: playerVehicle
+        ? null
+        : toTarget(this.vehicles.getNearestFriendlyVehicle(this.player.position, 7.5)),
+      difficulty: this.config.difficulty ?? 'normal',
+      nowSec: this.clock.elapsedSec,
+    };
   }
 
   /** Mission and encounter progression, solo director, coordination and exposure telemetry. */
