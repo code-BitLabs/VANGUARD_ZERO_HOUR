@@ -10,6 +10,8 @@ import { BallisticSolver } from '@/src/gameplay/combat/BallisticSolver';
 import { CargoLiftManager } from '@/src/gameplay/interactables/CargoLiftManager';
 import { CombatDamageResolver } from '@/src/gameplay/combat/CombatDamageResolver';
 import type { MotionScaleSettings } from '@/src/gameplay/combat/CombatFeedbackDirector';
+import type { GameplayPreferences } from '@/src/gameplay/contracts/GameplayPorts';
+import { DEFAULT_GAMEPLAY_PREFERENCES } from '@/src/gameplay/contracts/GameplayPorts';
 import { CombatTelemetryRecorder } from '@/src/gameplay/combat/CombatTelemetryRecorder';
 import { DiagnosticRulesEngine } from '@/src/gameplay/diagnostics/DiagnosticRulesEngine';
 import {
@@ -172,6 +174,13 @@ export class GameEngine implements GameCommandPort {
     cameraShakeIntensity: 1,
     reducedMotion: false,
     screenShakeReduction: false,
+  };
+  private readonly _gameplayPreferencesScratch = {
+    holdToAds: true,
+    holdToSprint: false,
+    holdToCrouch: false,
+    autoReloadOnEmpty: true,
+    autoSwitchOnEmpty: false,
   };
   private readonly missionState = new MissionRuntimeState();
 
@@ -1038,6 +1047,23 @@ export class GameEngine implements GameCommandPort {
     return scratch;
   }
 
+  /**
+   * Allocation-free read of the gameplay control preferences, same shape as getMotionScaleSettings.
+   * The scratch object is reused every fixed step; gameplay never sees settingsStore.
+   */
+  private getGameplayPreferences(): GameplayPreferences {
+    const gameplay = this.stores.settings.gameplay;
+    const scratch = this._gameplayPreferencesScratch;
+    scratch.holdToAds = gameplay?.holdToAds ?? DEFAULT_GAMEPLAY_PREFERENCES.holdToAds;
+    scratch.holdToSprint = gameplay?.holdToSprint ?? DEFAULT_GAMEPLAY_PREFERENCES.holdToSprint;
+    scratch.holdToCrouch = gameplay?.holdToCrouch ?? DEFAULT_GAMEPLAY_PREFERENCES.holdToCrouch;
+    scratch.autoReloadOnEmpty =
+      gameplay?.autoReloadOnEmpty ?? DEFAULT_GAMEPLAY_PREFERENCES.autoReloadOnEmpty;
+    scratch.autoSwitchOnEmpty =
+      gameplay?.autoSwitchOnEmpty ?? DEFAULT_GAMEPLAY_PREFERENCES.autoSwitchOnEmpty;
+    return scratch;
+  }
+
   private onFixedStep = (dt: number): void => {
     this.frameOrchestrator.fixedStep(dt);
   };
@@ -1157,6 +1183,7 @@ export class GameEngine implements GameCommandPort {
       buildSustainmentContext: () => this.buildSustainmentContext(),
       isPlayerNearSupplySwapStation: () => this.isPlayerNearSupplySwapStation(),
       getMotionScaleSettings: () => this.getMotionScaleSettings(),
+      getGameplayPreferences: () => this.getGameplayPreferences(),
       getLatestSquadHudSummary: () => this.latestSquadHudSummary,
       getTouchAimFrictionScale: () => this.computeTouchAimFrictionScale(),
       completeMission: (victory) => this.completeMission(victory),

@@ -19,8 +19,12 @@ import type {
   InputQueryPort,
   WeaponProgressionPort,
   MotionScaleSettings,
+  GameplayPreferences,
 } from '@/src/gameplay/contracts/GameplayPorts';
-import { DEFAULT_MOTION_SCALE_SETTINGS } from '@/src/gameplay/contracts/GameplayPorts';
+import {
+  DEFAULT_GAMEPLAY_PREFERENCES,
+  DEFAULT_MOTION_SCALE_SETTINGS,
+} from '@/src/gameplay/contracts/GameplayPorts';
 import {
   isWeaponRelevantForCheckpointAmmoFloor,
   MissionCheckpointSnapshot,
@@ -65,6 +69,7 @@ export class WeaponSystem implements IResettable {
   private accumulatedSimTime = 0;
   private progressionPort?: WeaponProgressionPort;
   public motionSettings: MotionScaleSettings = DEFAULT_MOTION_SCALE_SETTINGS;
+  public preferences: GameplayPreferences = DEFAULT_GAMEPLAY_PREFERENCES;
 
   private readonly guidance: WeaponTargetingGuidance;
   private readonly animator = new WeaponViewModelAnimator();
@@ -80,6 +85,22 @@ export class WeaponSystem implements IResettable {
 
   public setMotionSettings(settings: MotionScaleSettings): void {
     this.motionSettings = settings;
+  }
+
+  /**
+   * Applied per fixed step by the frame orchestrator, mirroring setMotionSettings.
+   * A hold/toggle mode change invalidates the ADS latch: keeping it would re-enter ADS on the
+   * next tick after the player has already switched the control scheme.
+   *
+   * The engine hands over one reused scratch object, so the previous mode is tracked as its own
+   * field — comparing `this.preferences.holdToAds` would compare the scratch against itself.
+   */
+  public setPreferences(preferences: GameplayPreferences): void {
+    if (this.previousHoldToAds !== preferences.holdToAds) {
+      this.adsToggleLatched = false;
+    }
+    this.previousHoldToAds = preferences.holdToAds;
+    this.preferences = preferences;
   }
 
   private getProgressionSave(): Pick<ProgressionSave, 'weaponUpgrades' | 'weaponAttachments'> {
@@ -123,6 +144,15 @@ export class WeaponSystem implements IResettable {
 
   public isAds = false;
   public isScoped = false;
+  /**
+   * Toggle-mode ADS latch. Only meaningful when `holdToAds` is false.
+   * `adsPressSeenLastStep` collapses a single physical press to one toggle: `wasActionPressed`
+   * stays true for every fixed substep of one rendered frame, so without it a tap on a 30 fps
+   * frame (2 substeps) flips twice and ADS never engages.
+   */
+  private adsToggleLatched = false;
+  private adsPressSeenLastStep = false;
+  private previousHoldToAds: boolean = DEFAULT_GAMEPLAY_PREFERENCES.holdToAds;
   public shotsFired = 0;
   public shotsHit = 0;
   public readonly enemyZoneHits: Record<EnemyHitboxZone, number> = {
@@ -221,7 +251,13 @@ export class WeaponSystem implements IResettable {
     this.animator.reset();
     this.guidance.reset();
     this.viewPresenter?.reset();
+    this.clearAdsLatch();
     this.resetLoadout();
+  }
+
+  /** Drops toggle ADS intent so a stale latch cannot survive a state change. */
+  private clearAdsLatch(): void {
+    this.adsToggleLatched = false;
   }
 
   resetLoadout(preferredId: WeaponId = 'assault_rifle', carriedSlots?: readonly WeaponId[] | null): void {
@@ -440,6 +476,7 @@ export class WeaponSystem implements IResettable {
     this.postShotCycleSoundPlayed = true;
     this.audio.cancelReloadFoley();
     this.burstRemaining = 0;
+    this.clearAdsLatch();
     for (const st of this.weapons.values()) {
       st.fireCooldownSec = 0;
     }
@@ -540,6 +577,7 @@ export class WeaponSystem implements IResettable {
     this.animator.adsBlend = 0;
     this.isAds = false;
     this.isScoped = false;
+    this.clearAdsLatch();
     this.burstRemaining = 0;
     this.guidance.reset();
   }
@@ -635,6 +673,11 @@ export class WeaponSystem implements IResettable {
 
     this.tryShotgunReloadInterrupt(cfg, state, wantsFire, player);
     this.tryBeginReload(input, player, state, cfg);
+    if (this.tryAutoSwitchOnEmpty(input, player, state, inVehicle)) {
+      // The weapon, its state and its config all changed; finish the tick like a slot switch does.
+      this.updateViewModelTransform(dt, player, inVehicle);
+      return;
+    }
     this.tickReloadIfActive(dt, state, cfg);
     this.updateAdsState(input, player, cfg);
     this.guidance.update(dt, cfg, camera, lockCandidates);
@@ -662,6 +705,7 @@ export class WeaponSystem implements IResettable {
       this.burstRemaining = 0;
       this.isAds = false;
       this.isScoped = false;
+      this.clearAdsLatch();
       this.viewPresenter?.triggerMuzzleFlash(this.activeWeaponId, 0);
       return true;
     }
@@ -725,6 +769,7 @@ export class WeaponSystem implements IResettable {
     this.burstRemaining = 0;
     this.isAds = false;
     this.isScoped = false;
+    this.clearAdsLatch();
     this.viewPresenter?.triggerMuzzleFlash(this.activeWeaponId, 0);
     return true;
     return false;
@@ -839,14 +884,18 @@ export class WeaponSystem implements IResettable {
     state: WeaponRuntimeState,
     cfg: ResolvedWeaponProfile
   ): void {
-    // Reload trigger & stage-synchronized Foley state machine
+    // Reload trigger & stage-synchronized Foley state machine. The empty-chamber clause is opt-in
+    // (autoReloadOnEmpty); the explicit reload action always works.
+    const emptyChamberAuto =
+      this.preferences.autoReloadOnEmpty &&
+      state.ammoInMag === 0 &&
+      (input.isActionHeld('fire') || input.wasActionPressed('fire'));
     if (
       !this.isReloading &&
       this.equipTimer <= 0 &&
       state.ammoInMag < state.magSize &&
       state.reserveAmmo > 0 &&
-      (input.wasActionPressed('reload') ||
-        (state.ammoInMag === 0 && (input.isActionHeld('fire') || input.wasActionPressed('fire'))))
+      (input.wasActionPressed('reload') || emptyChamberAuto)
     ) {
       if (this.reload.begin(cfg, state.ammoInMag, state.magSize, state.reserveAmmo, this.equipTimer)) {
         this.burstRemaining = 0;
@@ -856,6 +905,45 @@ export class WeaponSystem implements IResettable {
       }
     }
 
+  }
+
+  /**
+   * Empty-magazine fallback: move to the next carried slot with usable ammo.
+   * Returns true when a switch happened. No candidate means nothing is touched at all, so a dry
+   * magazine cannot turn into a per-tick scan-and-alert loop.
+   */
+  private tryAutoSwitchOnEmpty(
+    input: InputQueryPort,
+    player: PlayerController,
+    state: WeaponRuntimeState,
+    inVehicle: boolean
+  ): boolean {
+    if (
+      !this.preferences.autoSwitchOnEmpty ||
+      state.ammoInMag > 0 ||
+      state.reserveAmmo > 0 ||
+      this.isReloading ||
+      this.equipTimer > 0 ||
+      player.isVaulting ||
+      inVehicle ||
+      !(input.isActionHeld('fire') || input.wasActionPressed('fire'))
+    ) {
+      return false;
+    }
+
+    const slots = this.getCarriedMissionSlots();
+    const activeIdx = slots.indexOf(this.activeWeaponId);
+    if (activeIdx < 0) return false;
+
+    for (let step = 1; step < slots.length; step++) {
+      const candidateId = slots[(activeIdx + step) % slots.length];
+      const candidate = this.weapons.get(candidateId);
+      if (!candidate || candidate.ammoInMag + candidate.reserveAmmo <= 0) continue;
+      this.selectWeapon(candidateId);
+      return true;
+    }
+
+    return false;
   }
 
   /** Advance the active reload stage machine. */
@@ -886,9 +974,23 @@ export class WeaponSystem implements IResettable {
     cfg: ResolvedWeaponProfile
   ): void {
     // ADS & Sniper Scope (entering ADS immediately cancels sprint in PlayerController; paused while vaulting)
-    this.isAds = input.isActionHeld('ads') && !this.isReloading && !player.isVaulting;
-    this.isScoped = this.isAds && cfg.hasOpticalScope;
+    const adsPressed = input.wasActionPressed('ads');
+    const freshAdsPress = adsPressed && !this.adsPressSeenLastStep;
+    this.adsPressSeenLastStep = adsPressed;
 
+    let wantsAds: boolean;
+    if (this.preferences.holdToAds) {
+      wantsAds = input.isActionHeld('ads');
+    } else {
+      if (freshAdsPress) {
+        this.adsToggleLatched = !this.adsToggleLatched;
+      }
+      wantsAds = this.adsToggleLatched;
+    }
+
+    // Gates run after the latch so a toggle during a reload still resolves once the reload ends.
+    this.isAds = wantsAds && !this.isReloading && !player.isVaulting;
+    this.isScoped = this.isAds && cfg.hasOpticalScope;
   }
 
   /** Gate and dispatch a shot. */

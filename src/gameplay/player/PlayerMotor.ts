@@ -2,6 +2,10 @@ import * as THREE from 'three';
 import { smoothstep01 } from '@/src/core/math/scalar';
 import type { InputQueryPort } from '@/src/gameplay/contracts/GameplayPorts';
 import {
+  DEFAULT_GAMEPLAY_PREFERENCES,
+  type GameplayPreferences,
+} from '@/src/gameplay/contracts/GameplayPorts';
+import {
   VAULT_CAPSULE_HEIGHT,
   VaultMode,
   VaultProbeResult,
@@ -62,6 +66,22 @@ export class PlayerMotor {
   public vaultProbeCooldownSec = 0;
   public ladderCooldownSec = 0;
   public ladderStepAccum = 0;
+
+  public preferences: GameplayPreferences = DEFAULT_GAMEPLAY_PREFERENCES;
+  /**
+   * Toggle-mode sprint latch (only read when `holdToSprint` is false).
+   * `sprintPressSeenLastStep` collapses one physical press to one flip: `wasActionPressed` stays
+   * true across every fixed substep of a rendered frame, so a tap on a 30 fps frame (2 substeps)
+   * would otherwise toggle twice.
+   */
+  private sprintToggleLatched = false;
+  private sprintPressSeenLastStep = false;
+  /** Held crouch was released; stand up as soon as the slide (if any) releases the stance. */
+  private crouchReleasePending = false;
+  private crouchHeldLastStep = false;
+  private crouchPressSeenLastStep = false;
+  private previousHoldToSprint: boolean = DEFAULT_GAMEPLAY_PREFERENCES.holdToSprint;
+  private previousHoldToCrouch: boolean = DEFAULT_GAMEPLAY_PREFERENCES.holdToCrouch;
 
   public readonly standingHeight = AGENT_TRAVERSAL_PROFILES.player.standingHeight;
   public readonly crouchedHeight = AGENT_TRAVERSAL_PROFILES.player.crouchedHeight;
@@ -138,6 +158,7 @@ export class PlayerMotor {
     this.vaultRollOffset = 0;
     this.accelState = 'IDLE';
     this.lastMoveResult = null;
+    this.clearInputLatches();
   }
 
   snapInterpolation(): void {
@@ -165,6 +186,35 @@ export class PlayerMotor {
     this.vaultRollOffset = 0;
     this.accelState = 'IDLE';
     this.lastMoveResult = null;
+    this.clearInputLatches();
+  }
+
+  setPreferences(preferences: GameplayPreferences): void {
+    // The engine reuses one scratch object, so the previous modes are kept as their own fields:
+    // comparing against `this.preferences` would compare the scratch object with itself.
+    if (this.previousHoldToSprint !== preferences.holdToSprint) {
+      this.sprintToggleLatched = false;
+    }
+    if (this.previousHoldToCrouch !== preferences.holdToCrouch) {
+      this.clearCrouchLatches();
+    }
+    this.previousHoldToSprint = preferences.holdToSprint;
+    this.previousHoldToCrouch = preferences.holdToCrouch;
+    this.preferences = preferences;
+  }
+
+  /**
+   * Drops hold/toggle intent. Called on respawn, reset and death so a latch captured before the
+   * state change can never drive movement the player never asked for in the new state.
+   */
+  clearInputLatches(): void {
+    this.sprintToggleLatched = false;
+    this.clearCrouchLatches();
+  }
+
+  private clearCrouchLatches(): void {
+    this.crouchReleasePending = false;
+    this.crouchHeldLastStep = false;
   }
 
   getActiveCapsuleDimensions(): { radius: number; height: number } {
@@ -666,20 +716,15 @@ export class PlayerMotor {
     collision: CollisionWorld,
     axes: { forward: number; right: number }
   ): void {
-    if (input.wasActionPressed('crouch')) {
+    const crouchHeld = input.isActionHeld('crouch');
+    const crouchPressed = input.wasActionPressed('crouch') && !this.crouchPressSeenLastStep;
+    this.crouchPressSeenLastStep = input.wasActionPressed('crouch');
+
+    if (this.preferences.holdToCrouch) {
+      this.updateHeldCrouch(crouchPressed, crouchHeld, collision, axes);
+    } else if (crouchPressed) {
       if (this.isSprinting && this.grounded && !this.isSliding) {
-        this.isSliding = true;
-        this.slideTimer = 0.62;
-        this.slideDir
-          .set(0, 0, 0)
-          .addScaledVector(this._fwd, axes.forward > 0.1 ? axes.forward : 1)
-          .addScaledVector(this._right, axes.right * 0.65);
-        if (this.slideDir.lengthSq() > 0.001) {
-          this.slideDir.normalize();
-        } else {
-          this.slideDir.copy(this._fwd);
-        }
-        this.isCrouching = true;
+        this.startSlide(axes);
       } else if (this.isCrouching) {
         if (collision.canStandUp(this.position, this.capsuleRadius, this.standingHeight, 'player')) {
           this.isCrouching = false;
@@ -688,6 +733,7 @@ export class PlayerMotor {
         this.isCrouching = true;
       }
     }
+    this.crouchHeldLastStep = crouchHeld;
 
     if (this.isSliding) {
       this.slideTimer -= dt;
@@ -699,6 +745,69 @@ export class PlayerMotor {
       }
     }
 
+  }
+
+  /**
+   * Hold-mode crouch: crouch while the key is down, stand on release only when the capsule fits.
+   * Releasing under a ceiling keeps the player crouched instead of teleporting the capsule up
+   * through the geometry.
+   */
+  private updateHeldCrouch(
+    crouchPressed: boolean,
+    crouchHeld: boolean,
+    collision: CollisionWorld,
+    axes: { forward: number; right: number }
+  ): void {
+    if (crouchPressed) {
+      this.crouchReleasePending = false;
+      if (this.isSprinting && this.grounded && !this.isSliding) {
+        this.startSlide(axes);
+      } else {
+        this.isCrouching = true;
+      }
+      return;
+    }
+
+    if (this.crouchHeldLastStep && !crouchHeld) {
+      this.crouchReleasePending = true;
+    }
+    if (crouchHeld) {
+      // Hold is authoritative. A sprint (or a jump) can stand the player up mid-hold; crouch
+      // again as soon as that is over instead of leaving a held key with a standing player.
+      if (!this.isSprinting && !this.isCrouching) this.isCrouching = true;
+      return;
+    }
+    if (!this.crouchReleasePending) return;
+
+    // A slide owns the stance until it ends; stand up on the first tick after it does.
+    if (this.isSliding) return;
+    if (this.isCrouching) {
+      this.isCrouching = !collision.canStandUp(
+        this.position,
+        this.capsuleRadius,
+        this.standingHeight,
+        'player'
+      );
+    }
+    // Stay armed while a ceiling still blocks the stand-up: a held crouch means "crouched only
+    // while held", so the player stands the moment the clearance returns.
+    this.crouchReleasePending = this.isCrouching;
+  }
+
+  /** Sprint-slide entry shared by both crouch modes. */
+  private startSlide(axes: { forward: number; right: number }): void {
+    this.isSliding = true;
+    this.slideTimer = 0.62;
+    this.slideDir
+      .set(0, 0, 0)
+      .addScaledVector(this._fwd, axes.forward > 0.1 ? axes.forward : 1)
+      .addScaledVector(this._right, axes.right * 0.65);
+    if (this.slideDir.lengthSq() > 0.001) {
+      this.slideDir.normalize();
+    } else {
+      this.slideDir.copy(this._fwd);
+    }
+    this.isCrouching = true;
   }
 
   /** Sprint intent, crouch blend, and the speed target for this tick. */
@@ -715,8 +824,25 @@ export class PlayerMotor {
       input.isActionHeld('ads') ||
       input.isActionHeld('fire') ||
       input.wasActionPressed('fire');
+
+    const sprintPressed = input.wasActionPressed('sprint');
+    const freshSprintPress = sprintPressed && !this.sprintPressSeenLastStep;
+    this.sprintPressSeenLastStep = sprintPressed;
+
+    let sprintIntent: boolean;
+    if (this.preferences.holdToSprint) {
+      sprintIntent = input.isActionHeld('sprint');
+    } else {
+      if (freshSprintPress) {
+        this.sprintToggleLatched = !this.sprintToggleLatched;
+      }
+      sprintIntent = this.sprintToggleLatched;
+    }
+
+    // Intent is filtered by every movement gate below: a latched toggle must never force a sprint
+    // that aiming, firing, sliding, or a blocked stand-up rejects. The latch itself survives.
     let wantsSprint =
-      input.isActionHeld('sprint') &&
+      sprintIntent &&
       axes.forward > 0.38 &&
       Math.abs(axes.right) <= axes.forward * 1.08 &&
       !isFiringOrAiming &&
