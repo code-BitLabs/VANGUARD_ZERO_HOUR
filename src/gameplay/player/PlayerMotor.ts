@@ -562,15 +562,7 @@ export class PlayerMotor {
     this.ladderCooldownSec = Math.max(0, this.ladderCooldownSec - dt);
 
     if (inVehicle) {
-      if (this.isVaulting) {
-        this.cancelVault(collision);
-      }
-      if (this.isClimbingLadder) {
-        this.dismountLadder(false);
-      }
-      this.canVault = false;
-      this.canClimbLadder = false;
-      this.currentSpeed = 0;
+      this.handleVehicleOccupancy(collision);
       return;
     }
 
@@ -578,13 +570,69 @@ export class PlayerMotor {
     this._fwd.set(-Math.sin(yaw), 0, -Math.cos(yaw));
     this._right.set(Math.cos(yaw), 0, -Math.sin(yaw));
 
+    if (this.tryClimbLadder(dt, input, collision, axes, pitch, onFootstep)) return;
+    if (this.tryVaultStep(dt, collision, axes, weaponMobilityFactor, onLandingImpact, onFootstep)) {
+      return;
+    }
+    if (this.tryEnterLadderFromWalk(collision, axes, onFootstep)) return;
+
+    this.updateCrouchAndSlide(dt, input, collision, axes);
+    const targetSpeed = this.updateSprintState(
+      dt,
+      input,
+      axes,
+      isAds,
+      weaponMobilityFactor,
+      collision
+    );
+    this.computeWishVector(axes);
+
+    if (this.updateVaultAndJump(dt, input, collision, axes, onFootstep)) return;
+
+    this.integrateMovement(dt, collision, targetSpeed, onLandingImpact, onFootstep, onStepUp);
+  }
+
+  /** Parked in a vehicle: cancel traversal states and hold still. */
+  private handleVehicleOccupancy(collision: CollisionWorld): void {
+    if (this.isVaulting) {
+      this.cancelVault(collision);
+    }
+    if (this.isClimbingLadder) {
+      this.dismountLadder(false);
+    }
+    this.canVault = false;
+    this.canClimbLadder = false;
+    this.currentSpeed = 0;
+  }
+
+  /** Climbing an attached ladder consumes the tick. */
+  private tryClimbLadder(
+    dt: number,
+    input: InputQueryPort,
+    collision: CollisionWorld,
+    axes: { forward: number; right: number },
+    pitch: number,
+    onFootstep: (volume: number) => void
+  ): boolean {
     if (this.isClimbingLadder) {
       this.canVault = false;
       this.canClimbLadder = false;
       this.stepLadderClimb(dt, input, collision, axes.forward, pitch, onFootstep);
-      return;
+      return true;
     }
 
+    return false;
+  }
+
+  /** An in-progress vault consumes the tick. */
+  private tryVaultStep(
+    dt: number,
+    collision: CollisionWorld,
+    axes: { forward: number; right: number },
+    weaponMobilityFactor: number,
+    onLandingImpact: (impactVy: number) => void,
+    onFootstep: (volume: number) => void
+  ): boolean {
     if (this.isVaulting) {
       this.stepVault(
         dt,
@@ -594,9 +642,18 @@ export class PlayerMotor {
         onLandingImpact,
         onFootstep
       );
-      return;
+      return true;
     }
 
+    return false;
+  }
+
+  /** Walking into a ladder bottom attaches to it (distinct from the public tryMountLadder). */
+  private tryEnterLadderFromWalk(
+    collision: CollisionWorld,
+    axes: { forward: number; right: number },
+    onFootstep: (volume: number) => void
+  ): boolean {
     const ladderCandidate =
       this.ladderCooldownSec <= 0
         ? collision.findMountableLadder(
@@ -617,9 +674,19 @@ export class PlayerMotor {
       !this.isSliding
     ) {
       this.attachToLadder(ladderCandidate.ladder, 'bottom', () => onFootstep(0.3));
-      return;
+      return true;
     }
 
+    return false;
+  }
+
+  /** Crouch toggle, sprint-slide entry, and slide expiry. */
+  private updateCrouchAndSlide(
+    dt: number,
+    input: InputQueryPort,
+    collision: CollisionWorld,
+    axes: { forward: number; right: number }
+  ): void {
     if (input.wasActionPressed('crouch')) {
       if (this.isSprinting && this.grounded && !this.isSliding) {
         this.isSliding = true;
@@ -653,6 +720,17 @@ export class PlayerMotor {
       }
     }
 
+  }
+
+  /** Sprint intent, crouch blend, and the speed target for this tick. */
+  private updateSprintState(
+    dt: number,
+    input: InputQueryPort,
+    axes: { forward: number; right: number },
+    isAds: boolean,
+    weaponMobilityFactor: number,
+    collision: CollisionWorld
+  ): number {
     const isFiringOrAiming =
       isAds ||
       input.isActionHeld('ads') ||
@@ -690,6 +768,11 @@ export class PlayerMotor {
             ? baseWalk * 0.65
             : baseWalk;
 
+    return targetSpeed;
+  }
+
+  /** Builds the horizontal wish direction (slide direction while sliding). */
+  private computeWishVector(axes: { forward: number; right: number }): void {
     if (this.isSliding) {
       this._wish
         .copy(this.slideDir)
@@ -706,6 +789,16 @@ export class PlayerMotor {
       }
     }
 
+  }
+
+  /** Vault probing plus the jump/vault decision. Returns true when a vault started. */
+  private updateVaultAndJump(
+    dt: number,
+    input: InputQueryPort,
+    collision: CollisionWorld,
+    axes: { forward: number; right: number },
+    onFootstep: (volume: number) => void
+  ): boolean {
     const wishMagHoriz = Math.hypot(this._wish.x, this._wish.z);
     const probeDirX = wishMagHoriz > 0.15 ? this._wish.x / wishMagHoriz : this._fwd.x;
     const probeDirZ = wishMagHoriz > 0.15 ? this._wish.z / wishMagHoriz : this._fwd.z;
@@ -753,7 +846,7 @@ export class PlayerMotor {
     if (jumpPressed) {
       if (this.canVault && hasForwardApproach && this._vaultProbeScratch.canVault) {
         this.startVault(this._vaultProbeScratch, probeDirX, probeDirZ, () => onFootstep(0.35));
-        return;
+        return true;
       }
       if (this.grounded) {
         if (collision.canStandUp(this.position, this.capsuleRadius, this.standingHeight + 0.05, 'player')) {
@@ -766,6 +859,18 @@ export class PlayerMotor {
       }
     }
 
+    return false;
+  }
+
+  /** Horizontal acceleration, gravity, capsule resolve, landing and state classification. */
+  private integrateMovement(
+    dt: number,
+    collision: CollisionWorld,
+    targetSpeed: number,
+    onLandingImpact: (impactVy: number) => void,
+    onFootstep: (volume: number) => void,
+    onStepUp: (stepDy: number) => void
+  ): void {
     const hasWish = this._wish.lengthSq() > 0.0001;
     const accel = this.grounded ? (hasWish ? 28 : 20) : 6;
     const prevHoriz = Math.hypot(this.velocity.x, this.velocity.z);
@@ -832,6 +937,5 @@ export class PlayerMotor {
       this.accelState = 'ACCELERATING';
     } else {
       this.accelState = 'CRUISE';
-    }
-  }
+    }  }
 }
