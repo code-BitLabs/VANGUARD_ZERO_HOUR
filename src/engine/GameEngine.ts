@@ -102,6 +102,7 @@ import { planMissionDeployment } from '@/src/engine/lifecycle/MissionDeploymentP
 import { MissionLoadCoordinator } from '@/src/engine/lifecycle/MissionLoadCoordinator';
 import { PerformanceGovernor } from '@/src/engine/telemetry/PerformanceGovernor';
 import { EnginePerfProbe } from '@/src/engine/telemetry/EnginePerfProbe';
+import { computeTouchAimFrictionScale } from '@/src/engine/input/touchAimFriction';
 import { PerformanceMonitor } from '@/src/engine/telemetry/PerformanceMonitor';
 import { PbrMaterialLibrary } from '@/src/core/resources/PbrMaterialLibrary';
 import { SpatialAcousticEngine } from '@/src/audio/SpatialAcousticEngine';
@@ -2375,36 +2376,15 @@ export class GameEngine implements GameCommandPort {
     const inputSettings = this.stores.settings.input;
     if (!inputSettings.mobileAimAssist) return 1.0;
     if (this.hudPublisher.resolveEffectiveDevice(this.input) !== 'touch') return 1.0;
-
     this.renderer.camera.getWorldDirection(this._aimAssistForward);
-    const camPos = this.renderer.camera.position;
-    const coneCosThreshold = Math.cos(0.115); // ~6.6 deg friction cone
-    let bestProximity = 0;
-
-    const units = this.enemies.getUnits();
-    for (let i = 0; i < units.length; i++) {
-      const u = units[i];
-      if (!u.alive || !u.hasLos) continue;
-      const dx = u.position.x - camPos.x;
-      const dy = u.position.y + 1.15 - camPos.y;
-      const dz = u.position.z - camPos.z;
-      const distSq = dx * dx + dy * dy + dz * dz;
-      if (distSq < 1.0 || distSq > 65 * 65) continue;
-      const invDist = 1 / Math.sqrt(distSq);
-      const dot =
-        (dx * this._aimAssistForward.x +
-          dy * this._aimAssistForward.y +
-          dz * this._aimAssistForward.z) *
-        invDist;
-      if (dot >= coneCosThreshold) {
-        const prox = (dot - coneCosThreshold) / (1 - coneCosThreshold);
-        if (prox > bestProximity) bestProximity = prox;
-      }
-    }
-
-    if (bestProximity <= 0) return 1.0;
-    const strength = Math.max(0.1, Math.min(0.75, inputSettings.mobileAimAssistStrength ?? 0.35));
-    return Math.max(0.55, Math.min(1.0, 1 - strength * 0.65 * bestProximity));
+    return computeTouchAimFrictionScale({
+      aimAssistEnabled: true,
+      aimAssistStrength: inputSettings.mobileAimAssistStrength ?? 0.35,
+      isTouchDevice: true,
+      cameraPos: this.renderer.camera.position,
+      cameraForward: this._aimAssistForward,
+      units: this.enemies.getUnits(),
+    });
   }
 
   private publishHudSnapshot = (): void => {
