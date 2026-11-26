@@ -88,6 +88,17 @@ export function SettingsGameplayTab() {
           onCheckedChange={(autoReloadOnEmpty) => updateGameplay({ autoReloadOnEmpty })}
         />
       </SettingRow>
+
+      <SettingRow
+        label="Auto-Switch When Fully Dry"
+        hint="When the magazine and reserve are both empty, switch to another weapon that still has ammunition."
+      >
+        <Switch
+          aria-label="Auto Switch When Dry"
+          checked={gameplay.autoSwitchOnEmpty}
+          onCheckedChange={(autoSwitchOnEmpty) => updateGameplay({ autoSwitchOnEmpty })}
+        />
+      </SettingRow>
     </TabsContent>
   );
 }
