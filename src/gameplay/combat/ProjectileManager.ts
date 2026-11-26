@@ -340,329 +340,433 @@ export class ProjectileManager implements IResettable {
       }
     });
 
-    const useProxSpatial = this.hasArmedProximityActive && proximityEntities.length > 16;
-    if (useProxSpatial) {
-      this.proxHead.fill(-1);
-      this.proxOverflow.length = 0;
-      if (this.proxNext.length < proximityEntities.length) {
-        this.proxNext = new Int32Array(Math.max(128, proximityEntities.length * 2));
-      }
-      for (let i = 0; i < proximityEntities.length; i++) {
-        const pos = proximityEntities[i].position;
-        const cx = Math.floor((pos.x + 160) * 0.25);
-        const cz = Math.floor((pos.z + 160) * 0.25);
-        if (cx < 0 || cx >= 80 || cz < 0 || cz >= 80) {
-          this.proxOverflow.push(i);
-          continue;
-        }
-        const cellIdx = cz * 80 + cx;
-        this.proxNext[i] = this.proxHead[cellIdx];
-        this.proxHead[cellIdx] = i;
-      }
-    }
+    const useProxSpatial = this.buildProximityGrid(proximityEntities);
 
-    // Substep clamped dt for frame-rate independent ballistics & homing across 30-144 FPS
-    const clampedTotal = Math.min(rawDt, 0.05);
+    // Substep clamped dt for frame-rate independent ballistics & homing across 30-144 FPS.
+    // Non-finite input falls back to 0 (no motion this tick) instead of poisoning p.life.
+    const clampedTotal = Number.isFinite(rawDt) ? Math.max(0, Math.min(rawDt, 0.05)) : 0;
     const subSteps = clampedTotal > 0.022 ? 2 : 1;
     const dt = clampedTotal / subSteps;
 
     for (let step = 0; step < subSteps; step++) {
       this.pool.forEachActive((p) => {
-        if (p.detonated) {
-          this.pool.release(p);
-          return;
+        this.advanceProjectile(
+          p,
+          dt,
+          clampedTotal,
+          step,
+          subSteps,
+          collision,
+          onExplode,
+          proximityEntities,
+          useProxSpatial
+        );
+      });
+    }
+  }
+
+  /** Builds the proximity hash grid. Returns whether the spatial path is in use. */
+  private buildProximityGrid(
+    proximityEntities: Array<{ position: THREE.Vector3; radius: number }>
+  ): boolean {
+    const useProxSpatial = this.hasArmedProximityActive && proximityEntities.length > 16;
+    if (!useProxSpatial) return false;
+    this.proxHead.fill(-1);
+    this.proxOverflow.length = 0;
+    if (this.proxNext.length < proximityEntities.length) {
+      this.proxNext = new Int32Array(Math.max(128, proximityEntities.length * 2));
+    }
+    for (let i = 0; i < proximityEntities.length; i++) {
+      const pos = proximityEntities[i].position;
+      const cx = Math.floor((pos.x + 160) * 0.25);
+      const cz = Math.floor((pos.z + 160) * 0.25);
+      if (cx < 0 || cx >= 80 || cz < 0 || cz >= 80) {
+        this.proxOverflow.push(i);
+        continue;
+      }
+      const cellIdx = cz * 80 + cx;
+      this.proxNext[i] = this.proxHead[cellIdx];
+      this.proxHead[cellIdx] = i;
+    }
+    return true;
+  }
+
+  /** One projectile integration step. Every early return mirrors a callback return. */
+  private advanceProjectile(
+    p: PooledProjectile,
+    dt: number,
+    clampedTotal: number,
+    step: number,
+    subSteps: number,
+    collision: CollisionWorld,
+    onExplode: (ev: ExplosionEvent) => void,
+    proximityEntities: Array<{ position: THREE.Vector3; radius: number }>,
+    useProxSpatial: boolean
+  ): void {
+    if (p.detonated) {
+      this.pool.release(p);
+      return;
+    }
+
+    p.life += dt;
+    if (p.life >= p.maxLife) {
+      if (p.profile.detonation.triggerMode === 'fuse' || p.fuseSec > 0) {
+        this.detonate(p, onExplode);
+      } else {
+        this.pool.release(p);
+      }
+      return;
+    }
+
+    const kin = p.profile.kinematics;
+    p.lastTurnRateDegPerSec = 0;
+    p.lastAccelMag = 0;
+
+    this.applyProjectileHoming(p, kin, dt);
+    this.applyProjectileKinematics(p, kin, dt);
+    if (this.tryClusterSplit(p, collision)) return;
+    if (this.integrateProjectileCollision(p, kin, dt, collision, onExplode)) return;
+    if (this.tryFuseDetonation(p, onExplode)) return;
+    if (this.tryProximityDetonation(p, kin, onExplode, proximityEntities, useProxSpatial)) {
+      return;
+    }
+    this.syncProjectileVisuals(p, clampedTotal, step, subSteps);
+  }
+
+  /** Phase 1: bounded angular homing for guided missiles and laser-guided bombs. */
+  private applyProjectileHoming(
+    p: PooledProjectile,
+    kin: PooledProjectile['profile']['kinematics'],
+    dt: number
+  ): void {
+    // 1. Bounded angular homing for guided missiles & laser-guided bombs
+    const targetVec =
+      p.homingTarget && p.homingTarget.alive
+        ? p.homingTarget.position
+        : p.targetPoint;
+
+    if (
+      targetVec &&
+      kin.maxTurnRateDegPerSec > 0 &&
+      p.trackingState !== 'evaded' &&
+      p.life >= p.profile.detonation.armingDelaySec
+    ) {
+      const speed = p.vel.length();
+      if (speed > 0.5) {
+        const distToTarget = this._desired.subVectors(targetVec, p.pos).length();
+        if (distToTarget < p.minTargetDist) {
+          p.minTargetDist = distToTarget;
         }
+        if (distToTarget > 0.2) {
+          this._desired.divideScalar(distToTarget);
+          this._prevDir.copy(p.vel).divideScalar(speed);
 
-        p.life += dt;
-        if (p.life >= p.maxLife) {
-          if (p.profile.detonation.triggerMode === 'fuse' || p.fuseSec > 0) {
-            this.detonate(p, onExplode);
-          } else {
-            this.pool.release(p);
-          }
-          return;
-        }
+          const dot = THREE.MathUtils.clamp(this._prevDir.dot(this._desired), -1, 1);
+          const angleRad = Math.acos(dot);
 
-        const kin = p.profile.kinematics;
-        p.lastTurnRateDegPerSec = 0;
-        p.lastAccelMag = 0;
+          // If inside 18m terminal zone and target broke sharply behind missile nose -> evaded!
+          if (p.minTargetDist < 18 && distToTarget > p.minTargetDist + 1.5 && dot < 0.25) {
+            p.trackingState = 'evaded';
+          } else if (angleRad > 0.0005) {
+            const maxTurnRad = THREE.MathUtils.degToRad(kin.maxTurnRateDegPerSec) * dt;
+            const appliedTurn = Math.min(angleRad, maxTurnRad);
+            p.lastTurnRateDegPerSec = THREE.MathUtils.radToDeg(appliedTurn / Math.max(dt, 0.0001));
 
-        // 1. Bounded angular homing for guided missiles & laser-guided bombs
-        const targetVec =
-          p.homingTarget && p.homingTarget.alive
-            ? p.homingTarget.position
-            : p.targetPoint;
-
-        if (
-          targetVec &&
-          kin.maxTurnRateDegPerSec > 0 &&
-          p.trackingState !== 'evaded' &&
-          p.life >= p.profile.detonation.armingDelaySec
-        ) {
-          const speed = p.vel.length();
-          if (speed > 0.5) {
-            const distToTarget = this._desired.subVectors(targetVec, p.pos).length();
-            if (distToTarget < p.minTargetDist) {
-              p.minTargetDist = distToTarget;
+            this._rotAxis.crossVectors(this._prevDir, this._desired);
+            if (this._rotAxis.lengthSq() > 1e-6) {
+              this._rotAxis.normalize();
+              this._prevDir.applyAxisAngle(this._rotAxis, appliedTurn).normalize();
+              p.vel.copy(this._prevDir).multiplyScalar(speed);
             }
-            if (distToTarget > 0.2) {
-              this._desired.divideScalar(distToTarget);
-              this._prevDir.copy(p.vel).divideScalar(speed);
-
-              const dot = THREE.MathUtils.clamp(this._prevDir.dot(this._desired), -1, 1);
-              const angleRad = Math.acos(dot);
-
-              // If inside 18m terminal zone and target broke sharply behind missile nose -> evaded!
-              if (p.minTargetDist < 18 && distToTarget > p.minTargetDist + 1.5 && dot < 0.25) {
-                p.trackingState = 'evaded';
-              } else if (angleRad > 0.0005) {
-                const maxTurnRad = THREE.MathUtils.degToRad(kin.maxTurnRateDegPerSec) * dt;
-                const appliedTurn = Math.min(angleRad, maxTurnRad);
-                p.lastTurnRateDegPerSec = THREE.MathUtils.radToDeg(appliedTurn / Math.max(dt, 0.0001));
-
-                this._rotAxis.crossVectors(this._prevDir, this._desired);
-                if (this._rotAxis.lengthSq() > 1e-6) {
-                  this._rotAxis.normalize();
-                  this._prevDir.applyAxisAngle(this._rotAxis, appliedTurn).normalize();
-                  p.vel.copy(this._prevDir).multiplyScalar(speed);
-                }
-              }
-            }
           }
         }
+      }
+    }
 
-        // 2. Motor thrust acceleration phase + aerodynamic drag + gravity drop
-        const curSpeed = p.vel.length();
-        if (curSpeed > 0.001) {
-          p.dir.copy(p.vel).divideScalar(curSpeed);
+  }
+
+  /** Phase 2: motor thrust, exponential drag, gravity and speed cap. */
+  private applyProjectileKinematics(
+    p: PooledProjectile,
+    kin: PooledProjectile['profile']['kinematics'],
+    dt: number
+  ): void {
+    // 2. Motor thrust acceleration phase + aerodynamic drag + gravity drop
+    const curSpeed = p.vel.length();
+    if (curSpeed > 0.001) {
+      p.dir.copy(p.vel).divideScalar(curSpeed);
+    }
+
+    if (p.boostRemainingSec > 0 && kin.acceleration > 0) {
+      const boostDt = Math.min(dt, p.boostRemainingSec);
+      p.boostRemainingSec -= boostDt;
+      p.vel.addScaledVector(p.dir, kin.acceleration * boostDt);
+      p.lastAccelMag = kin.acceleration;
+    }
+
+    // Exponential drag
+    if (kin.drag > 0) {
+      const dragFactor = Math.exp(-kin.drag * dt);
+      p.vel.multiplyScalar(dragFactor);
+    }
+
+    // Gravity
+    if (kin.gravityScale > 0) {
+      p.vel.y -= 9.81 * kin.gravityScale * dt;
+    }
+
+    // Speed cap enforcement
+    const newSpeed = p.vel.length();
+    if (newSpeed > kin.maxSpeed && kin.maxSpeed > 0) {
+      p.vel.multiplyScalar(kin.maxSpeed / newSpeed);
+    }
+
+  }
+
+  /** Phase 3: cluster munition altitude split. Returns true when the parent is consumed. */
+  private tryClusterSplit(p: PooledProjectile, collision: CollisionWorld): boolean {
+    // 3. Cluster munition altitude split
+    if (
+      p.profile.detonation.triggerMode === 'altitude_split' &&
+      !p.hasSplit &&
+      p.vel.y < -1.0
+    ) {
+      const groundY = collision.getGroundHeightAt(p.pos.x, p.pos.z);
+      if (p.pos.y - groundY <= p.profile.detonation.splitAltitudeMeters) {
+        p.hasSplit = true;
+        this.spawnClusterBomblets(p);
+        this.vfx.spawnExplosion(p.pos.x, p.pos.y, p.pos.z, 0.9);
+        this.pool.release(p);
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  /** Phase 4: swept collision, grenade reflection and floor containment. */
+  private integrateProjectileCollision(
+    p: PooledProjectile,
+    kin: PooledProjectile['profile']['kinematics'],
+    dt: number,
+    collision: CollisionWorld,
+    onExplode: (ev: ExplosionEvent) => void
+  ): boolean {
+    // Velocity is unchanged since phase 2, so this matches the pre-extraction value.
+    const newSpeed = p.vel.length();
+    // 4. Continuous Collision Detection (swept-sphere for fuse grenades, swept-ray for fast ordnance)
+    const stepDist = p.vel.length() * dt;
+    if (stepDist > 0.0001) {
+      this._dir.copy(p.vel).normalize();
+      const isFuseGrenade = p.profile.detonation.triggerMode === 'fuse' && p.fuseSec > 0;
+      const castRadius = isFuseGrenade ? Math.min(0.14, kin.collisionRadius) : 0;
+      const hitWorld =
+        castRadius > 0
+          ? collision.sweptSphereTest(
+              p.pos.x,
+              p.pos.y,
+              p.pos.z,
+              this._dir.x,
+              this._dir.y,
+              this._dir.z,
+              stepDist + 0.02,
+              castRadius,
+              PHYSICS_MASKS.PROJECTILE_SOLID,
+              this.rayHit
+            )
+          : collision.sweptSegmentTest(
+              p.pos.x,
+              p.pos.y,
+              p.pos.z,
+              this._dir.x,
+              this._dir.y,
+              this._dir.z,
+              stepDist + kin.collisionRadius,
+              PHYSICS_MASKS.PROJECTILE_SOLID,
+              this.rayHit
+            );
+
+      if (hitWorld) {
+        if (stepDist > 1.1) {
+          collision.recordTunnelingPrevented(
+            p.id,
+            this.rayHit.pointX,
+            this.rayHit.pointY,
+            this.rayHit.pointZ,
+            newSpeed,
+            this.rayHit.collider?.id ?? 'world'
+          );
         }
 
-        if (p.boostRemainingSec > 0 && kin.acceleration > 0) {
-          const boostDt = Math.min(dt, p.boostRemainingSec);
-          p.boostRemainingSec -= boostDt;
-          p.vel.addScaledVector(p.dir, kin.acceleration * boostDt);
-          p.lastAccelMag = kin.acceleration;
-        }
-
-        // Exponential drag
-        if (kin.drag > 0) {
-          const dragFactor = Math.exp(-kin.drag * dt);
-          p.vel.multiplyScalar(dragFactor);
-        }
-
-        // Gravity
-        if (kin.gravityScale > 0) {
-          p.vel.y -= 9.81 * kin.gravityScale * dt;
-        }
-
-        // Speed cap enforcement
-        const newSpeed = p.vel.length();
-        if (newSpeed > kin.maxSpeed && kin.maxSpeed > 0) {
-          p.vel.multiplyScalar(kin.maxSpeed / newSpeed);
-        }
-
-        // 3. Cluster munition altitude split
-        if (
-          p.profile.detonation.triggerMode === 'altitude_split' &&
-          !p.hasSplit &&
-          p.vel.y < -1.0
-        ) {
-          const groundY = collision.getGroundHeightAt(p.pos.x, p.pos.z);
-          if (p.pos.y - groundY <= p.profile.detonation.splitAltitudeMeters) {
-            p.hasSplit = true;
-            this.spawnClusterBomblets(p);
-            this.vfx.spawnExplosion(p.pos.x, p.pos.y, p.pos.z, 0.9);
-            this.pool.release(p);
-            return;
-          }
-        }
-
-        // 4. Continuous Collision Detection (swept-sphere for fuse grenades, swept-ray for fast ordnance)
-        const stepDist = p.vel.length() * dt;
-        if (stepDist > 0.0001) {
-          this._dir.copy(p.vel).normalize();
-          const isFuseGrenade = p.profile.detonation.triggerMode === 'fuse' && p.fuseSec > 0;
-          const castRadius = isFuseGrenade ? Math.min(0.14, kin.collisionRadius) : 0;
-          const hitWorld =
-            castRadius > 0
-              ? collision.sweptSphereTest(
-                  p.pos.x,
-                  p.pos.y,
-                  p.pos.z,
-                  this._dir.x,
-                  this._dir.y,
-                  this._dir.z,
-                  stepDist + 0.02,
-                  castRadius,
-                  PHYSICS_MASKS.PROJECTILE_SOLID,
-                  this.rayHit
-                )
-              : collision.sweptSegmentTest(
-                  p.pos.x,
-                  p.pos.y,
-                  p.pos.z,
-                  this._dir.x,
-                  this._dir.y,
-                  this._dir.z,
-                  stepDist + kin.collisionRadius,
-                  PHYSICS_MASKS.PROJECTILE_SOLID,
-                  this.rayHit
-                );
-
-          if (hitWorld) {
-            if (stepDist > 1.1) {
-              collision.recordTunnelingPrevented(
-                p.id,
-                this.rayHit.pointX,
-                this.rayHit.pointY,
-                this.rayHit.pointZ,
-                newSpeed,
-                this.rayHit.collider?.id ?? 'world'
-              );
-            }
-
-            if (isFuseGrenade) {
-              // 3D surface-normal reflection + tangential friction for grenades against walls, floors & sills
-              const pushOut = Math.max(0.08, castRadius + 0.01);
-              p.pos.set(
-                this.rayHit.pointX + this.rayHit.normalX * pushOut,
-                this.rayHit.pointY + this.rayHit.normalY * pushOut,
-                this.rayHit.pointZ + this.rayHit.normalZ * pushOut
-              );
-              const vn =
-                p.vel.x * this.rayHit.normalX +
-                p.vel.y * this.rayHit.normalY +
-                p.vel.z * this.rayHit.normalZ;
-              if (vn < 0) {
-                const bounceFactor = 1 + kin.restitution;
-                p.vel.x -= bounceFactor * vn * this.rayHit.normalX;
-                p.vel.y -= bounceFactor * vn * this.rayHit.normalY;
-                p.vel.z -= bounceFactor * vn * this.rayHit.normalZ;
-                // Apply tangential friction along surface plane
-                if (Math.abs(this.rayHit.normalY) > 0.65) {
-                  p.vel.x *= kin.friction;
-                  p.vel.z *= kin.friction;
-                } else {
-                  p.vel.y *= kin.friction;
-                }
-                if (Math.abs(p.vel.y) < 0.8 && this.rayHit.normalY > 0.7) {
-                  p.vel.y = 0;
-                }
-              }
+        if (isFuseGrenade) {
+          // 3D surface-normal reflection + tangential friction for grenades against walls, floors & sills
+          const pushOut = Math.max(0.08, castRadius + 0.01);
+          p.pos.set(
+            this.rayHit.pointX + this.rayHit.normalX * pushOut,
+            this.rayHit.pointY + this.rayHit.normalY * pushOut,
+            this.rayHit.pointZ + this.rayHit.normalZ * pushOut
+          );
+          const vn =
+            p.vel.x * this.rayHit.normalX +
+            p.vel.y * this.rayHit.normalY +
+            p.vel.z * this.rayHit.normalZ;
+          if (vn < 0) {
+            const bounceFactor = 1 + kin.restitution;
+            p.vel.x -= bounceFactor * vn * this.rayHit.normalX;
+            p.vel.y -= bounceFactor * vn * this.rayHit.normalY;
+            p.vel.z -= bounceFactor * vn * this.rayHit.normalZ;
+            // Apply tangential friction along surface plane
+            if (Math.abs(this.rayHit.normalY) > 0.65) {
+              p.vel.x *= kin.friction;
+              p.vel.z *= kin.friction;
             } else {
-              p.pos.set(this.rayHit.pointX, this.rayHit.pointY, this.rayHit.pointZ);
-              this.detonate(p, onExplode);
-              return;
+              p.vel.y *= kin.friction;
             }
-          } else {
-            p.pos.addScaledVector(p.vel, dt);
-          }
-
-          // Enforce world floor & perimeter boundary for fuse grenades
-          if (isFuseGrenade) {
-            const floorY = collision.getGroundHeightAt(p.pos.x, p.pos.z) + 0.14;
-            if (p.pos.y < floorY) {
-              p.pos.y = floorY;
-              if (p.vel.y < 0) {
-                p.vel.y = -p.vel.y * kin.restitution;
-                if (Math.abs(p.vel.y) < 0.8) p.vel.y = 0;
-                p.vel.x *= kin.friction;
-                p.vel.z *= kin.friction;
-              }
+            if (Math.abs(p.vel.y) < 0.8 && this.rayHit.normalY > 0.7) {
+              p.vel.y = 0;
             }
           }
-        }
-
-        // 5. Fuse countdown
-        if (p.profile.detonation.triggerMode === 'fuse' && p.fuseSec > 0 && p.life >= p.fuseSec) {
+        } else {
+          p.pos.set(this.rayHit.pointX, this.rayHit.pointY, this.rayHit.pointZ);
           this.detonate(p, onExplode);
-          return;
+          return true;
         }
+      } else {
+        p.pos.addScaledVector(p.vel, dt);
+      }
 
-        // 6. Proximity detonation for rockets/missiles/bombs near vehicles/air units/enemies
-        if (
-          p.profile.detonation.triggerMode !== 'fuse' &&
-          p.life >= p.profile.detonation.armingDelaySec
-        ) {
-          if (useProxSpatial) {
-            const pcx = Math.floor((p.pos.x + 160) * 0.25);
-            const pcz = Math.floor((p.pos.z + 160) * 0.25);
-            let hitProx = false;
-            if (pcx >= -1 && pcx <= 80 && pcz >= -1 && pcz <= 80) {
-              const minCx = Math.max(0, pcx - 1);
-              const maxCx = Math.min(79, pcx + 1);
-              const minCz = Math.max(0, pcz - 1);
-              const maxCz = Math.min(79, pcz + 1);
-              for (let gz = minCz; gz <= maxCz && !hitProx; gz++) {
-                const row = gz * 80;
-                for (let gx = minCx; gx <= maxCx; gx++) {
-                  let idx = this.proxHead[row + gx];
-                  while (idx !== -1) {
-                    const ent = proximityEntities[idx];
-                    const r = ent.radius + kin.collisionRadius;
-                    if (p.pos.distanceToSquared(ent.position) <= r * r) {
-                      hitProx = true;
-                      break;
-                    }
-                    idx = this.proxNext[idx];
-                  }
-                  if (hitProx) break;
-                }
-              }
-            }
-            if (!hitProx && this.proxOverflow.length > 0) {
-              for (let k = 0; k < this.proxOverflow.length; k++) {
-                const ent = proximityEntities[this.proxOverflow[k]];
+      // Enforce world floor & perimeter boundary for fuse grenades
+      if (isFuseGrenade) {
+        const floorY = collision.getGroundHeightAt(p.pos.x, p.pos.z) + 0.14;
+        if (p.pos.y < floorY) {
+          p.pos.y = floorY;
+          if (p.vel.y < 0) {
+            p.vel.y = -p.vel.y * kin.restitution;
+            if (Math.abs(p.vel.y) < 0.8) p.vel.y = 0;
+            p.vel.x *= kin.friction;
+            p.vel.z *= kin.friction;
+          }
+        }
+      }
+    }
+
+    return false;
+  }
+
+  /** Phase 5: fuse countdown. */
+  private tryFuseDetonation(
+    p: PooledProjectile,
+    onExplode: (ev: ExplosionEvent) => void
+  ): boolean {
+    // 5. Fuse countdown
+    if (p.profile.detonation.triggerMode === 'fuse' && p.fuseSec > 0 && p.life >= p.fuseSec) {
+      this.detonate(p, onExplode);
+      return true;
+    }
+
+    return false;
+  }
+
+  /** Phase 6: proximity detonation (spatial grid or linear scan). */
+  private tryProximityDetonation(
+    p: PooledProjectile,
+    kin: PooledProjectile['profile']['kinematics'],
+    onExplode: (ev: ExplosionEvent) => void,
+    proximityEntities: Array<{ position: THREE.Vector3; radius: number }>,
+    useProxSpatial: boolean
+  ): boolean {
+    // 6. Proximity detonation for rockets/missiles/bombs near vehicles/air units/enemies
+    if (
+      p.profile.detonation.triggerMode !== 'fuse' &&
+      p.life >= p.profile.detonation.armingDelaySec
+    ) {
+      if (useProxSpatial) {
+        const pcx = Math.floor((p.pos.x + 160) * 0.25);
+        const pcz = Math.floor((p.pos.z + 160) * 0.25);
+        let hitProx = false;
+        if (pcx >= -1 && pcx <= 80 && pcz >= -1 && pcz <= 80) {
+          const minCx = Math.max(0, pcx - 1);
+          const maxCx = Math.min(79, pcx + 1);
+          const minCz = Math.max(0, pcz - 1);
+          const maxCz = Math.min(79, pcz + 1);
+          for (let gz = minCz; gz <= maxCz && !hitProx; gz++) {
+            const row = gz * 80;
+            for (let gx = minCx; gx <= maxCx; gx++) {
+              let idx = this.proxHead[row + gx];
+              while (idx !== -1) {
+                const ent = proximityEntities[idx];
                 const r = ent.radius + kin.collisionRadius;
                 if (p.pos.distanceToSquared(ent.position) <= r * r) {
                   hitProx = true;
                   break;
                 }
+                idx = this.proxNext[idx];
               }
-            }
-            if (hitProx) {
-              this.detonate(p, onExplode);
-              return;
-            }
-          } else {
-            for (let i = 0; i < proximityEntities.length; i++) {
-              const ent = proximityEntities[i];
-              const r = ent.radius + kin.collisionRadius;
-              if (p.pos.distanceToSquared(ent.position) <= r * r) {
-                this.detonate(p, onExplode);
-                return;
-              }
+              if (hitProx) break;
             }
           }
         }
-
-        // Sync mesh & smoke exhaust on final substep
-        if (step === subSteps - 1) {
-          p.mesh.position.copy(p.pos);
-          if (p.vel.lengthSq() > 0.1) {
-            p.mesh.lookAt(p.pos.x + p.vel.x, p.pos.y + p.vel.y, p.pos.z + p.vel.z);
-          }
-
-          if (
-            p.kind === 'rocket' ||
-            p.kind === 'guided_missile' ||
-            p.kind === 'enemy_rocket' ||
-            p.profile.category === 'conventional_bomb' ||
-            p.kind === 'strategic_nuclear_weapon'
-          ) {
-            p.smokeAccum += clampedTotal;
-            if (p.smokeAccum >= 0.045) {
-              p.smokeAccum = 0;
-              this.vfx.spawnExhaustSmoke(
-                p.pos.x,
-                p.pos.y,
-                p.pos.z,
-                p.kind === 'strategic_nuclear_weapon' ? 2.0 : 0.9
-              );
+        if (!hitProx && this.proxOverflow.length > 0) {
+          for (let k = 0; k < this.proxOverflow.length; k++) {
+            const ent = proximityEntities[this.proxOverflow[k]];
+            const r = ent.radius + kin.collisionRadius;
+            if (p.pos.distanceToSquared(ent.position) <= r * r) {
+              hitProx = true;
+              break;
             }
           }
         }
-      });
+        if (hitProx) {
+          this.detonate(p, onExplode);
+          return true;
+        }
+      } else {
+        for (let i = 0; i < proximityEntities.length; i++) {
+          const ent = proximityEntities[i];
+          const r = ent.radius + kin.collisionRadius;
+          if (p.pos.distanceToSquared(ent.position) <= r * r) {
+            this.detonate(p, onExplode);
+            return true;
+          }
+        }
+      }
+    }
+
+    return false;
+  }
+
+  /** Final-substep mesh transform and exhaust smoke. */
+  private syncProjectileVisuals(
+    p: PooledProjectile,
+    clampedTotal: number,
+    step: number,
+    subSteps: number
+  ): void {
+    // Sync mesh & smoke exhaust on final substep
+    if (step === subSteps - 1) {
+      p.mesh.position.copy(p.pos);
+      if (p.vel.lengthSq() > 0.1) {
+        p.mesh.lookAt(p.pos.x + p.vel.x, p.pos.y + p.vel.y, p.pos.z + p.vel.z);
+      }
+
+      if (
+        p.kind === 'rocket' ||
+        p.kind === 'guided_missile' ||
+        p.kind === 'enemy_rocket' ||
+        p.profile.category === 'conventional_bomb' ||
+        p.kind === 'strategic_nuclear_weapon'
+      ) {
+        p.smokeAccum += clampedTotal;
+        if (p.smokeAccum >= 0.045) {
+          p.smokeAccum = 0;
+          this.vfx.spawnExhaustSmoke(
+            p.pos.x,
+            p.pos.y,
+            p.pos.z,
+            p.kind === 'strategic_nuclear_weapon' ? 2.0 : 0.9
+          );
+        }
+      }
     }
   }
 
