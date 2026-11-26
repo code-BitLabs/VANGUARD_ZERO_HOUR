@@ -92,8 +92,8 @@ describe('V1 Final Production Repairs & Stress Verification', () => {
     expect(selfHitRes.blockerId).toBe(apc.collider.id);
 
     // With ignoreColliderId = apc.collider.id, LOS ignores own hull AND keeps APC collider in SpatialHash
-    const removeSpy = vi.spyOn(collision.spatialHash, 'remove');
-    const insertSpy = vi.spyOn(collision.spatialHash, 'insert');
+    const removeSpy = vi.spyOn(collision.broadphase, 'remove');
+    const insertSpy = vi.spyOn(collision.broadphase, 'insert');
     const clearRes = ballistics.checkLineOfSight(
       apc.position.x,
       apc.position.y + 1.8,

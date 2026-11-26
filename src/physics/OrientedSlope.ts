@@ -1,3 +1,5 @@
+import { intersectLocalSlabs, localSlabHitScratch, SLOPE_SLAB_PARALLEL_EPSILON } from './broadphase/rayMath';
+
 export interface OrientedSlopeRegion {
   id: string;
   surfaceId: number;
@@ -396,81 +398,27 @@ export function intersectRayOrientedSlope(
   const hN = halfThick + radius;
   const hV = slope.halfWidth + radius;
 
-  let tmin = 0;
-  let tmax = maxDist;
-  let hitAxis = -1; // 0=U, 1=N, 2=V
-  let hitSign = 1;
-
-  // U slab
-  if (Math.abs(ldU) < 1e-8) {
-    if (loU < -hU || loU > hU) return false;
-  } else {
-    const inv = 1 / ldU;
-    let t1 = (-hU - loU) * inv;
-    let t2 = (hU - loU) * inv;
-    let s = -1;
-    if (t1 > t2) {
-      const tmp = t1;
-      t1 = t2;
-      t2 = tmp;
-      s = 1;
-    }
-    if (t1 > tmin) {
-      tmin = t1;
-      hitAxis = 0;
-      hitSign = s;
-    }
-    tmax = Math.min(tmax, t2);
-    if (tmin > tmax) return false;
+  if (
+    !intersectLocalSlabs(
+      loU,
+      loN,
+      loV,
+      ldU,
+      ldN,
+      ldV,
+      hU,
+      hN,
+      hV,
+      maxDist,
+      SLOPE_SLAB_PARALLEL_EPSILON
+    )
+  ) {
+    return false;
   }
 
-  // N slab
-  if (Math.abs(ldN) < 1e-8) {
-    if (loN < -hN || loN > hN) return false;
-  } else {
-    const inv = 1 / ldN;
-    let t1 = (-hN - loN) * inv;
-    let t2 = (hN - loN) * inv;
-    let s = -1;
-    if (t1 > t2) {
-      const tmp = t1;
-      t1 = t2;
-      t2 = tmp;
-      s = 1;
-    }
-    if (t1 > tmin) {
-      tmin = t1;
-      hitAxis = 1;
-      hitSign = s;
-    }
-    tmax = Math.min(tmax, t2);
-    if (tmin > tmax) return false;
-  }
-
-  // V slab
-  if (Math.abs(ldV) < 1e-8) {
-    if (loV < -hV || loV > hV) return false;
-  } else {
-    const inv = 1 / ldV;
-    let t1 = (-hV - loV) * inv;
-    let t2 = (hV - loV) * inv;
-    let s = -1;
-    if (t1 > t2) {
-      const tmp = t1;
-      t1 = t2;
-      t2 = tmp;
-      s = 1;
-    }
-    if (t1 > tmin) {
-      tmin = t1;
-      hitAxis = 2;
-      hitSign = s;
-    }
-    tmax = Math.min(tmax, t2);
-    if (tmin > tmax) return false;
-  }
-
-  if (tmin < 0 || tmin > maxDist) return false;
+  const tmin = localSlabHitScratch.distance;
+  const hitAxis = localSlabHitScratch.axis;
+  const hitSign = localSlabHitScratch.sign;
 
   // Map local hit normal back to world space
   let wnx = nx;

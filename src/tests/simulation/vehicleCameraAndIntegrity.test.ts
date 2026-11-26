@@ -227,7 +227,7 @@ describe('Vehicle Camera System, Rig Integrity, Grenade CCD & Destruction Parity
       collider: col,
     });
 
-    expect(collision.spatialHash.getBoxCount()).toBe(1);
+    expect(collision.broadphase.getBoxCount()).toBe(1);
 
     // Damage below 50% shrinks height to 65%
     destruction.applyDamage('sync_barrier_1', 60);
@@ -235,7 +235,7 @@ describe('Vehicle Camera System, Rig Integrity, Grenade CCD & Destruction Parity
 
     // Destroy removes from both SpatialHash and PhysicsWorld
     destruction.applyDamage('sync_barrier_1', 50);
-    expect(collision.spatialHash.getBoxCount()).toBe(0);
+    expect(collision.broadphase.getBoxCount()).toBe(0);
     expect(collision.physicsWorld.getStaticColliderIds()).not.toContain('sync_barrier_1');
   });
 

@@ -64,7 +64,7 @@ describe('Flight Physics, Gameplay Feel, Explosive Weapons & Advanced Diagnostic
     enemies = new EnemyManager(scene, resources, vfx, audio, projectiles, coordinator, undefined, telemetry);
     vehicles = new VehicleManager(scene, resources, vfx, audio, coordinator, undefined, telemetry);
     airCombat = new AirCombatManager(scene, resources, vfx, audio, coordinator, undefined, telemetry);
-    destruction = new DestructionSystem(collision.spatialHash, vfx, audio);
+    destruction = new DestructionSystem(collision.physicsWorld, vfx, audio);
     explosives = new ExplosiveManager(scene, resources, vfx, audio, projectiles, telemetry);
   });
 

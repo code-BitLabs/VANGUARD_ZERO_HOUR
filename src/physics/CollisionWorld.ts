@@ -23,7 +23,11 @@ import {
   LadderMountCandidate,
   LadderVolume,
 } from '@/src/physics/LadderVolume';
-import { COLLISION_LAYER, SpatialAABB, SpatialHash } from './SpatialHash';
+import {
+  COLLISION_LAYER,
+  SpatialAABB,
+  type SpatialBroadphasePort,
+} from './SpatialHash';
 
 export { createOrientedSlopeRegion, createLadderVolume };
 export type { OrientedSlopeRegion, LadderVolume, LadderMountCandidate };
@@ -99,8 +103,8 @@ export class CollisionWorld implements IColliderRegistry {
     return this._physicsWorld;
   }
 
-  public get spatialHash(): SpatialHash {
-    return this._physicsWorld.spatialHash;
+  public get broadphase(): SpatialBroadphasePort {
+    return this._physicsWorld.broadphase;
   }
 
   registerStaticCollider(box: SpatialAABB): void {
@@ -168,8 +172,8 @@ export class CollisionWorld implements IColliderRegistry {
     this._physicsWorld.addStaticCollider(box);
   }
 
-  getStaticBoxes(): SpatialAABB[] {
-    return this._physicsWorld.spatialHash.getAllBoxes();
+  getStaticBoxes(): readonly SpatialAABB[] {
+    return this._physicsWorld.broadphase.getAllBoxes();
   }
 
   addSlope(slope: SlopeRegion): void {

@@ -203,3 +203,74 @@ export function intersectRayBox(
   );
   return hit ? slabScratch.distance : null;
 }
+
+/** Ray/slab parallelism guard shared by oriented (tilted) region casts. */
+export const SLOPE_SLAB_PARALLEL_EPSILON = 1e-8;
+
+export interface LocalSlabHit {
+  distance: number;
+  axis: number;
+  sign: number;
+}
+
+export const localSlabHitScratch: LocalSlabHit = { distance: 0, axis: -1, sign: 1 };
+
+/**
+ * Origin-centred 3-slab test used by oriented (tilted) region raycasts.
+ * Returns entry distance, the dominant entry axis (0/1/2, -1 when starting inside)
+ * and the entry sign so the caller can map the hit normal back into world space.
+ */
+export function intersectLocalSlabs(
+  lox: number,
+  loy: number,
+  loz: number,
+  ldx: number,
+  ldy: number,
+  ldz: number,
+  hx: number,
+  hy: number,
+  hz: number,
+  maxDist: number,
+  epsilon: number,
+  out: LocalSlabHit = localSlabHitScratch
+): boolean {
+  let tmin = 0;
+  let tmax = maxDist;
+  let axis = -1;
+  let sign = 1;
+
+  for (let i = 0; i < 3; i++) {
+    const lo = i === 0 ? lox : i === 1 ? loy : loz;
+    const ld = i === 0 ? ldx : i === 1 ? ldy : ldz;
+    const h = i === 0 ? hx : i === 1 ? hy : hz;
+
+    if (Math.abs(ld) < epsilon) {
+      if (lo < -h || lo > h) return false;
+      continue;
+    }
+
+    const inv = 1 / ld;
+    let t1 = (-h - lo) * inv;
+    let t2 = (h - lo) * inv;
+    let s = -1;
+    if (t1 > t2) {
+      const tmp = t1;
+      t1 = t2;
+      t2 = tmp;
+      s = 1;
+    }
+    if (t1 > tmin) {
+      tmin = t1;
+      axis = i;
+      sign = s;
+    }
+    tmax = Math.min(tmax, t2);
+    if (tmin > tmax) return false;
+  }
+
+  if (tmin < 0 || tmin > maxDist) return false;
+  out.distance = tmin;
+  out.axis = axis;
+  out.sign = sign;
+  return true;
+}

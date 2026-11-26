@@ -86,7 +86,7 @@ describe('Mission 2 & Core Gameplay Abnormalities Regression Suite', () => {
     );
 
     // 1. Switchback watchtower guardrails exist on every desert watchtower top bridge & mid landing
-    const allColliders = collision.spatialHash.queryAABB(
+    const allColliders = collision.broadphase.queryAABB(
       -160,
       -160,
       160,

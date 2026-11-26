@@ -49,7 +49,7 @@ describe('Cross-Map Rooftop Standardization, Prop Clearance & Zero-Blink Combat 
       }
 
       // Every building staircase must have mid-landing & top-bridge safety guardrails
-      const allColliders = collision.spatialHash.queryAABB(
+      const allColliders = collision.broadphase.queryAABB(
         -160,
         -160,
         160,

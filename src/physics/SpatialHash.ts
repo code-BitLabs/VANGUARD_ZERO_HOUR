@@ -89,6 +89,8 @@ export interface SpatialBroadphasePort {
     layerMask: number,
     out: SpatialAABB[]
   ): SpatialAABB[];
+  getAllBoxes(): readonly SpatialAABB[];
+  getBoxCount(): number;
   clear(): void;
 }
 
@@ -276,7 +278,7 @@ export class SpatialHash implements SpatialBroadphasePort {
     return this.queryAABB(cxWorld - radius, czWorld - radius, cxWorld + radius, czWorld + radius, layerMask, out);
   }
 
-  getAllBoxes(): SpatialAABB[] {
+  getAllBoxes(): readonly SpatialAABB[] {
     const res: SpatialAABB[] = [];
     for (const entry of this.entries.values()) {
       res.push(entry.box);

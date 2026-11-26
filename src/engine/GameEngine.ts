@@ -1071,13 +1071,13 @@ export class GameEngine implements GameCommandPort {
       this.workerBridge?.dispose();
       this.workerBridge = new WorkerBridge(this.resourceManager, worldScope);
       this.workerBridge.uploadNavigationSurfaces(
-        this.collisionWorld.spatialHash,
+        this.collisionWorld.broadphase,
         this.worldData.elevatedSurfaces,
         this.worldData.navPortals,
         this.collisionWorld.getGroundHeightAt
       );
     } else {
-      this.workerBridge.flushCollisionRegionUpdates(this.collisionWorld.spatialHash);
+      this.workerBridge.flushCollisionRegionUpdates(this.collisionWorld.broadphase);
     }
     if (restoredCheckpoint) {
       this.cargoLiftManager.normalizeForCheckpoint();
@@ -2248,7 +2248,7 @@ export class GameEngine implements GameCommandPort {
 
   private onScheduleAI = (dt: number): void => {
     if (this.stores.ui.screen !== 'playing' || !this.activeScope || !this.workerBridge) return;
-    this.workerBridge.flushCollisionRegionUpdates(this.collisionWorld.spatialHash);
+    this.workerBridge.flushCollisionRegionUpdates(this.collisionWorld.broadphase);
     hardwareReadinessHarness.recordFrameTimeMs(dt * 1000);
   };
 

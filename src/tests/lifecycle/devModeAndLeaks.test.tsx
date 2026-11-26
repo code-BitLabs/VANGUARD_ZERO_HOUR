@@ -131,7 +131,7 @@ describe('Environment-Gated Dev Mode & Memory Leak Prevention', () => {
     const vfx = new VFXPool(scene, rm);
     const audio = new AudioManager(rm, SettingsBundleSchema.parse({}).audio);
     const cw = new CollisionWorld();
-    const destruction = new DestructionSystem(cw.spatialHash, vfx, audio);
+    const destruction = new DestructionSystem(cw.physicsWorld, vfx, audio);
 
     const originalMat = new THREE.MeshStandardMaterial({ color: 0xff0000 });
     const geo = new THREE.BoxGeometry(1, 1, 1);

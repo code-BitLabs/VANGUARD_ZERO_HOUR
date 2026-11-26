@@ -9,7 +9,12 @@ import {
   LadderMountCandidate,
   LadderVolume,
 } from '@/src/physics/LadderVolume';
-import { COLLISION_LAYER, SpatialAABB, SpatialHash } from '@/src/physics/SpatialHash';
+import {
+  COLLISION_LAYER,
+  SpatialAABB,
+  SpatialHash,
+  type SpatialBroadphasePort,
+} from '@/src/physics/SpatialHash';
 import {
   CircleBoxContact2D,
   CollisionSystem,
@@ -56,7 +61,13 @@ export class PhysicsWorld implements IColliderRegistry {
   public static readonly FIXED_TIMESTEP_SEC = 1 / 60;
   public static readonly DEFAULT_WORLD_BOUND = 106;
 
-  public readonly spatialHash = new SpatialHash(8);
+  private readonly _spatialHash = new SpatialHash(8);
+
+  /** Read-only broadphase view; colliders mutate only through this world's registry methods. */
+  get broadphase(): SpatialBroadphasePort {
+    return this._spatialHash;
+  }
+
   private readonly collisionSystem = new CollisionSystem();
   private readonly debugSystem = new PhysicsDebugSystem();
   private readonly responseSystem: CollisionResponseSystem;
@@ -149,7 +160,7 @@ export class PhysicsWorld implements IColliderRegistry {
     if (box.layer === 0) {
       this.debugSystem.invalidLayerMaskCount++;
     }
-    this.spatialHash.insert(box);
+    this._spatialHash.insert(box);
   }
 
   registerStaticCollider(box: SpatialAABB): void {
@@ -157,19 +168,19 @@ export class PhysicsWorld implements IColliderRegistry {
   }
 
   updateCollider(box: SpatialAABB): void {
-    this.spatialHash.update(box);
+    this._spatialHash.update(box);
   }
 
   removeCollider(boxOrId: SpatialAABB | string): boolean {
-    return this.spatialHash.remove(boxOrId);
+    return this._spatialHash.remove(boxOrId);
   }
 
   getStaticCollider(id: string): SpatialAABB | undefined {
-    return this.spatialHash.getBox(id);
+    return this._spatialHash.getBox(id);
   }
 
   getStaticColliderIds(): string[] {
-    return this.spatialHash.getAllBoxes().map((b) => b.id);
+    return this._spatialHash.getAllBoxes().map((b) => b.id);
   }
 
   private hashSlopeCell(cx: number, cz: number): number {
@@ -308,7 +319,7 @@ export class PhysicsWorld implements IColliderRegistry {
 
     // Check walkable static bridge/deck/floor slabs within wheel climb reach
     const queryR = 0.6;
-    const candidates = this.spatialHash.queryAABB(
+    const candidates = this._spatialHash.queryAABB(
       x - queryR,
       z - queryR,
       x + queryR,
@@ -352,7 +363,7 @@ export class PhysicsWorld implements IColliderRegistry {
       if (sh !== null && sh > bestY) {
         if (
           this.collisionSystem.hasVerticalCapsuleClearanceFast(
-            this.spatialHash,
+            this._spatialHash,
             x,
             sh,
             z,
@@ -367,7 +378,7 @@ export class PhysicsWorld implements IColliderRegistry {
     }
 
     const queryR = 0.42;
-    const candidates = this.spatialHash.queryAABB(
+    const candidates = this._spatialHash.queryAABB(
       x - queryR,
       z - queryR,
       x + queryR,
@@ -381,7 +392,7 @@ export class PhysicsWorld implements IColliderRegistry {
         if (this.collisionSystem.testCircleBox2D(x, z, 0.18, box, this._supportContact2D)) {
           if (
             this.collisionSystem.hasVerticalCapsuleClearanceFast(
-              this.spatialHash,
+              this._spatialHash,
               x,
               box.maxY,
               z,
@@ -442,7 +453,7 @@ export class PhysicsWorld implements IColliderRegistry {
     );
     return this.responseSystem.resolveCharacterCapsule(
       entityId,
-      this.spatialHash,
+      this._spatialHash,
       pos,
       vel,
       radius,
@@ -469,7 +480,7 @@ export class PhysicsWorld implements IColliderRegistry {
     layerMask: number = PHYSICS_MASKS.CHARACTER_SOLID
   ): boolean {
     const res = this.collisionSystem.hasVerticalCapsuleClearance(
-      this.spatialHash,
+      this._spatialHash,
       pos.x,
       pos.y,
       pos.z,
@@ -505,7 +516,7 @@ export class PhysicsWorld implements IColliderRegistry {
       this._slopeQueryScratch
     );
     return this.collisionSystem.probeVaultObstacle(
-      this.spatialHash,
+      this._spatialHash,
       pos.x,
       pos.y,
       pos.z,
@@ -548,7 +559,7 @@ export class PhysicsWorld implements IColliderRegistry {
     );
     return this.responseSystem.resolveVehicleMovement(
       vehicleId,
-      this.spatialHash,
+      this._spatialHash,
       pos,
       yaw,
       speed,
@@ -572,7 +583,7 @@ export class PhysicsWorld implements IColliderRegistry {
   getMaxObstacleHeightInArea(x: number, z: number, radius: number): number {
     let maxH = this.getGroundHeightAt(x, z);
     this._areaQueryScratch.length = 0;
-    const hits = this.spatialHash.queryAABB(
+    const hits = this._spatialHash.queryAABB(
       x - radius,
       z - radius,
       x + radius,
@@ -614,7 +625,7 @@ export class PhysicsWorld implements IColliderRegistry {
         : this._raySlopeScratch;
     if ((layerMask & COLLISION_LAYER.WORLD) === 0) nearbySlopes.length = 0;
     return this.collisionSystem.sweptCast(
-      this.spatialHash,
+      this._spatialHash,
       ox,
       oy,
       oz,
@@ -658,7 +669,7 @@ export class PhysicsWorld implements IColliderRegistry {
         : this._raySlopeScratch;
     if ((layerMask & COLLISION_LAYER.WORLD) === 0) nearbySlopes.length = 0;
     return this.collisionSystem.sweptCast(
-      this.spatialHash,
+      this._spatialHash,
       ox,
       oy,
       oz,
@@ -682,7 +693,7 @@ export class PhysicsWorld implements IColliderRegistry {
   buildDiagnosticsSnapshot(
     dynamicBodies: PhysicsBodyInspectorRow[]
   ): PhysicsWorldDiagnosticsSnapshot {
-    const allStatic = this.spatialHash.getAllBoxes();
+    const allStatic = this._spatialHash.getAllBoxes();
     const staticColliderBoxes: ColliderWireframeBox[] = [];
     const staticInspectorRows: PhysicsBodyInspectorRow[] = [];
 
@@ -846,7 +857,7 @@ export class PhysicsWorld implements IColliderRegistry {
   }
 
   clear(): void {
-    this.spatialHash.clear();
+    this._spatialHash.clear();
     this.slopes = [];
     this.slopeCells.clear();
     this.slopeVisitStamp.fill(0);

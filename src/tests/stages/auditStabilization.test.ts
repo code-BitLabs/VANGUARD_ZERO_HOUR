@@ -570,14 +570,14 @@ describe('Stage 10 Audit Stabilization Suite (AUD-01 .. AUD-12)', () => {
     bridge.scheduleCollisionRegionUpdate(8, 8, 10, 10);
     expect(bridge.hasPendingCollisionRegionUpdate()).toBe(true);
 
-    const flushed = bridge.flushCollisionRegionUpdates(collisionWorld.spatialHash);
+    const flushed = bridge.flushCollisionRegionUpdates(collisionWorld.broadphase);
     expect(flushed).toBe(true);
     expect(bridge.hasPendingCollisionRegionUpdate()).toBe(false);
     expect(postedMessages).toHaveLength(1);
     expect((postedMessages[0] as { type: string }).type).toBe('update_cells');
 
     // Second flush with no dirty region is a no-op
-    expect(bridge.flushCollisionRegionUpdates(collisionWorld.spatialHash)).toBe(false);
+    expect(bridge.flushCollisionRegionUpdates(collisionWorld.broadphase)).toBe(false);
     bridge.dispose();
   });
 
