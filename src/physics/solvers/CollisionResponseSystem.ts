@@ -493,39 +493,18 @@ export class CollisionResponseSystem {
 
     this.recordWallBlock(entityId, startX, startZ, pos, vel, res);
 
-    // 2.5 Generalized OrientedSlopeRegion underside ceiling clamping (only when tall enough to stand/jump underneath;
-    // never clamps pos.y below local terrain!)
     const localTerrainY = getTerrainHeightAt(pos.x, pos.z);
-    for (let i = 0; i < nearbySlopes.length; i++) {
-      const s = nearbySlopes[i];
-      if (!evaluateOrientedSlopeAt(s, pos.x, pos.y, pos.z, radius, height, stepHeight, this.slopeEvalScratch)) {
-        continue;
-      }
-      if (this.slopeEvalScratch.hitsUndersideCeiling) {
-        const ceilingY = this.slopeEvalScratch.bottomY;
-        const clampedY = ceilingY - height - 0.005;
-        if (clampedY >= localTerrainY - 0.02) {
-          const pen = pos.y + height - ceilingY;
-          pos.y = clampedY;
-          if (vel.y > 0) vel.y = 0;
-          res.hitCeiling = true;
-          res.lastBlockerId = s.id;
-          this.recordContact(
-            entityId,
-            s.id,
-            'stair_ramp',
-            pos.x,
-            ceilingY,
-            pos.z,
-            -this.slopeEvalScratch.normalX,
-            -this.slopeEvalScratch.normalY,
-            -this.slopeEvalScratch.normalZ,
-            Math.max(0.01, pen),
-            Math.abs(vel.y)
-          );
-        }
-      }
-    }
+    this.applySlopeCeilingClamp(
+      entityId,
+      nearbySlopes,
+      pos,
+      vel,
+      res,
+      radius,
+      height,
+      stepHeight,
+      localTerrainY
+    );
 
     // 3. Support standing on terrain, generalized oriented slopes, and headroom-verified elevated surfaces
     let supportSurfaceY = localTerrainY;
@@ -688,23 +667,17 @@ export class CollisionResponseSystem {
       }
     }
 
-    // 4. Speed-scaled downward stick tolerance so sprinting down 28° stairs stays smoothly grounded
-    let snapStickTolerance = 0.08;
-    if (slopeSupported && activeSlope && vel.y <= 0 && vel.y > -7.5) {
-      const hSpeed = Math.hypot(vel.x, vel.z);
-      const tanSlope = Math.tan((Math.min(55, activeSlope.maxSlopeDeg) * Math.PI) / 180);
-      snapStickTolerance = Math.max(0.32, Math.min(0.68, hSpeed * (1 / 60) * tanSlope + 0.28));
-    }
-
-    if (pos.y <= supportSurfaceY + snapStickTolerance && vel.y <= 0) {
-      pos.y = supportSurfaceY;
-      vel.y = 0;
-      res.grounded = true;
-      res.groundNormalX = groundNx;
-      res.groundNormalY = groundNy;
-      res.groundNormalZ = groundNz;
-      res.activeSlopeId = activeSlope ? activeSlope.id : null;
-    }
+    this.applyGroundingSnap(
+      pos,
+      vel,
+      res,
+      supportSurfaceY,
+      slopeSupported,
+      activeSlope,
+      groundNx,
+      groundNy,
+      groundNz
+    );
 
     return res.grounded;
   }
@@ -842,6 +815,60 @@ export class CollisionResponseSystem {
         0,
         res.wallNormalZ
       );
+    }
+
+  }
+
+  private applySlopeCeilingClamp(entityId: string, nearbySlopes: readonly OrientedSlopeRegion[], pos: THREE.Vector3, vel: THREE.Vector3, res: CharacterMoveResult, radius: number, height: number, stepHeight: number, localTerrainY: number): void {
+    for (let i = 0; i < nearbySlopes.length; i++) {
+      const s = nearbySlopes[i];
+      if (!evaluateOrientedSlopeAt(s, pos.x, pos.y, pos.z, radius, height, stepHeight, this.slopeEvalScratch)) {
+        continue;
+      }
+      if (this.slopeEvalScratch.hitsUndersideCeiling) {
+        const ceilingY = this.slopeEvalScratch.bottomY;
+        const clampedY = ceilingY - height - 0.005;
+        if (clampedY >= localTerrainY - 0.02) {
+          const pen = pos.y + height - ceilingY;
+          pos.y = clampedY;
+          if (vel.y > 0) vel.y = 0;
+          res.hitCeiling = true;
+          res.lastBlockerId = s.id;
+          this.recordContact(
+            entityId,
+            s.id,
+            'stair_ramp',
+            pos.x,
+            ceilingY,
+            pos.z,
+            -this.slopeEvalScratch.normalX,
+            -this.slopeEvalScratch.normalY,
+            -this.slopeEvalScratch.normalZ,
+            Math.max(0.01, pen),
+            Math.abs(vel.y)
+          );
+        }
+      }
+    }
+
+  }
+
+  private applyGroundingSnap(pos: THREE.Vector3, vel: THREE.Vector3, res: CharacterMoveResult, supportSurfaceY: number, slopeSupported: boolean, activeSlope: OrientedSlopeRegion | null, groundNx: number, groundNy: number, groundNz: number): void {
+    let snapStickTolerance = 0.08;
+    if (slopeSupported && activeSlope && vel.y <= 0 && vel.y > -7.5) {
+      const hSpeed = Math.hypot(vel.x, vel.z);
+      const tanSlope = Math.tan((Math.min(55, activeSlope.maxSlopeDeg) * Math.PI) / 180);
+      snapStickTolerance = Math.max(0.32, Math.min(0.68, hSpeed * (1 / 60) * tanSlope + 0.28));
+    }
+
+    if (pos.y <= supportSurfaceY + snapStickTolerance && vel.y <= 0) {
+      pos.y = supportSurfaceY;
+      vel.y = 0;
+      res.grounded = true;
+      res.groundNormalX = groundNx;
+      res.groundNormalY = groundNy;
+      res.groundNormalZ = groundNz;
+      res.activeSlopeId = activeSlope ? activeSlope.id : null;
     }
 
   }
