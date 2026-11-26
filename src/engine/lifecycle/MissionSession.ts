@@ -12,7 +12,6 @@ import { EnemyManager } from '@/src/gameplay/ai/EnemyManager';
 import { ExplosiveManager } from '@/src/gameplay/combat/ExplosiveManager';
 import { HealthPickupManager } from '@/src/gameplay/interactables/HealthPickupManager';
 import {
-  MissionAttemptContext,
   MissionCheckpointSnapshot,
   selectMissionCheckpointAnchor,
 } from '@/src/gameplay/missions/MissionCheckpoint';
@@ -25,7 +24,6 @@ import { WeaponSystem } from '@/src/gameplay/weapons/WeaponSystem';
 import { FriendlySquadManager } from '@/src/gameplay/squad/FriendlySquadManager';
 import { CollisionWorld } from '@/src/physics/CollisionWorld';
 import { Difficulty } from '@/src/schemas/common.schema';
-import { DeploymentMode } from '@/src/schemas/campaign.schema';
 import { MissionConfig } from '@/src/schemas/mission.schema';
 import { DestructionSystem } from '@/src/world/DestructionSystem';
 import { BuiltWorldData } from '@/src/world/MapBuilderAsync';
@@ -83,40 +81,14 @@ export interface InPlaceCheckpointResetContext {
  * Unifies active mission state, checkpoint snapshots, sub-8ms in-place resets,
  * worker task cancellation, and uniform world state clearing.
  */
+/**
+ * Mission-session operations: checkpoint capture, in-place reset and teardown.
+ *
+ * This class deliberately holds no mission state. `GameEngine` owns the authoritative mission
+ * fields; an earlier version declared a parallel copy here that nothing ever populated, which made
+ * `clearSession` look like it reset mission state when it did not.
+ */
 export class MissionSession {
-  public activeMission: MissionConfig | null = null;
-  public difficulty: Difficulty = 'normal';
-  public activeDeploymentMode: DeploymentMode = 'fireteam';
-  public activeScope: ResourceScope | null = null;
-  public activeEntityScope: ResourceScope | null = null;
-  public activeCheckpointSnapshot: MissionCheckpointSnapshot | null = null;
-  public attemptContext: MissionAttemptContext | null = null;
-  public activeOperationRunId: string | null = null;
-  public worldData: BuiltWorldData | null = null;
-
-  public beginMission(
-    mission: MissionConfig,
-    difficulty: Difficulty,
-    deploymentMode: DeploymentMode,
-    scope: ResourceScope,
-    entityScope: ResourceScope,
-    operationRunId: string
-  ): void {
-    this.activeMission = mission;
-    this.difficulty = difficulty;
-    this.activeDeploymentMode = deploymentMode;
-    this.activeScope = scope;
-    this.activeEntityScope = entityScope;
-    this.activeOperationRunId = operationRunId;
-    this.activeCheckpointSnapshot = null;
-    this.attemptContext = {
-      missionId: mission.id,
-      difficulty,
-      cumulativeElapsedSec: 0,
-      checkpointDeathsCount: 0,
-    };
-  }
-
   public invalidatePendingTasks(workerBridge: WorkerBridge | null): void {
     if (workerBridge) {
       workerBridge.invalidatePending?.();
@@ -158,7 +130,6 @@ export class MissionSession {
       simulationTick: ctx.simClock?.tickIndex,
       rngState: ctx.rng?.getState(),
     };
-    this.activeCheckpointSnapshot = snapshot;
     return snapshot;
   }
 
@@ -223,12 +194,5 @@ export class MissionSession {
       world.reset();
     }
     extraReset?.();
-    this.activeMission = null;
-    this.activeScope = null;
-    this.activeEntityScope = null;
-    this.activeCheckpointSnapshot = null;
-    this.attemptContext = null;
-    this.activeOperationRunId = null;
-    this.worldData = null;
   }
 }
