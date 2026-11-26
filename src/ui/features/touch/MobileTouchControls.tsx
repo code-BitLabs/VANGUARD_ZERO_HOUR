@@ -23,6 +23,14 @@ import {
   shouldEngageAutoSprint,
 } from './touchGestureMath';
 
+function isInteractiveTouchTarget(target: EventTarget | null): boolean {
+  return (
+    target instanceof Element &&
+    target.closest('button, a, input, select, textarea, [role="button"], [data-touch-interactive]') !==
+      null
+  );
+}
+
 interface MobileTouchControlsProps {
   inputManager: InputManager | null;
   hud: HudSnapshot;
@@ -72,7 +80,6 @@ export const MobileTouchControls = React.memo(function MobileTouchControls({
   const wheelDiscRef = useRef<HTMLDivElement | null>(null);
   const [stickActive, setStickActive] = useState(false);
   const [floatingOrigin, setFloatingOrigin] = useState<{ left: number; top: number } | null>(null);
-  const [stickOffset, setStickOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [sprintLocked, setSprintLocked] = useState(false);
   const sprintLockedRef = useRef(false);
   const [autoSprintEngaged, setAutoSprintEngaged] = useState(false);
@@ -119,6 +126,14 @@ export const MobileTouchControls = React.memo(function MobileTouchControls({
     adsToggledRef.current = adsToggled;
   }, [adsToggled]);
 
+  useEffect(() => {
+    if (touchAdsMode === 'toggle') return;
+    if (!adsToggledRef.current) return;
+    adsToggledRef.current = false;
+    setAdsToggled(false);
+    inputManagerRef.current?.setVirtualActionState('ads', false);
+  }, [touchAdsMode]);
+
   const lookPointerId = useRef<number | null>(null);
   const lookLastPos = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const fireLookPointerId = useRef<number | null>(null);
@@ -126,6 +141,7 @@ export const MobileTouchControls = React.memo(function MobileTouchControls({
   const fireLookLastPos = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const fireLookDragEngaged = useRef<boolean>(false);
 
+  const lastHandledMoveEvent = useRef<Event | null>(null);
   const heldButtonPointers = useRef<Map<number, ExtendedInputAction[]>>(new Map());
   const heldFireSides = useRef<Map<number, 'left' | 'right'>>(new Map());
   const [heldActionsUi, setHeldActionsUi] = useState<Set<ExtendedInputAction>>(new Set());
@@ -139,7 +155,6 @@ export const MobileTouchControls = React.memo(function MobileTouchControls({
   const vehPedalPointers = useRef<Map<number, 'gas' | 'brakeReverse' | 'handbrake'>>(new Map());
   const wheelPointerId = useRef<number | null>(null);
   const wheelCenterRef = useRef<{ x: number; y: number; radius: number }>({ x: 0, y: 0, radius: 56 });
-  const [wheelSteerNorm, setWheelSteerNorm] = useState(0);
   const [vehUiState, setVehUiState] = useState<{
     steerLeft: boolean;
     steerRight: boolean;
@@ -275,7 +290,6 @@ export const MobileTouchControls = React.memo(function MobileTouchControls({
     wheelPointerId.current = null;
     vehSteerPointers.current.clear();
     vehPedalPointers.current.clear();
-    setWheelSteerNorm(0);
     setVehUiState({
       steerLeft: false,
       steerRight: false,
@@ -285,7 +299,12 @@ export const MobileTouchControls = React.memo(function MobileTouchControls({
     });
     setStickActive(false);
     setFloatingOrigin(null);
-    setStickOffset({ x: 0, y: 0 });
+    if (stickThumbRef.current) {
+      stickThumbRef.current.style.transform = 'translate3d(0px, 0px, 0)';
+    }
+    if (wheelDiscRef.current) {
+      wheelDiscRef.current.style.transform = 'rotate(0deg)';
+    }
     setSprintLocked(false);
     sprintLockedRef.current = false;
     setAutoSprintEngaged(false);
@@ -349,7 +368,6 @@ export const MobileTouchControls = React.memo(function MobileTouchControls({
     if (stickThumbRef.current) {
       stickThumbRef.current.style.transform = 'translate3d(0px, 0px, 0)';
     }
-    setStickOffset({ x: 0, y: 0 });
     setAutoSprintEngaged(false);
     const im = inputManagerRef.current;
     im?.setVirtualMoveAxes(0, 0);
@@ -373,7 +391,6 @@ export const MobileTouchControls = React.memo(function MobileTouchControls({
     if (wheelDiscRef.current) {
       wheelDiscRef.current.style.transform = 'rotate(0deg)';
     }
-    setWheelSteerNorm(0);
     inputManagerRef.current?.setVirtualVehicleSteerAxis(0);
   }, []);
 
@@ -473,7 +490,6 @@ export const MobileTouchControls = React.memo(function MobileTouchControls({
       vehPedalPointers.current.clear();
       heldButtonPointers.current.clear();
       heldFireSides.current.clear();
-      setWheelSteerNorm(0);
       setVehUiState({
         steerLeft: false,
         steerRight: false,
@@ -483,7 +499,12 @@ export const MobileTouchControls = React.memo(function MobileTouchControls({
       });
       setStickActive(false);
       setFloatingOrigin(null);
-      setStickOffset({ x: 0, y: 0 });
+      if (stickThumbRef.current) {
+        stickThumbRef.current.style.transform = 'translate3d(0px, 0px, 0)';
+      }
+      if (wheelDiscRef.current) {
+        wheelDiscRef.current.style.transform = 'rotate(0deg)';
+      }
       setSprintLocked(false);
       sprintLockedRef.current = false;
       setAutoSprintEngaged(false);
@@ -497,6 +518,7 @@ export const MobileTouchControls = React.memo(function MobileTouchControls({
   // Global window pointer tracking + deduplicated TouchEvent fallback for mobile screen-edge gestures
   useEffect(() => {
     const onWindowPointerMove = (e: PointerEvent) => {
+      if (lastHandledMoveEvent.current === e) return;
       if (e.pointerId === stickPointerId.current) {
         applyStickPosition(e.clientX, e.clientY);
       } else if (e.pointerId === wheelPointerId.current) {
@@ -540,23 +562,27 @@ export const MobileTouchControls = React.memo(function MobileTouchControls({
 
     const rootEl = rootRef.current;
     const onRootTouchStart = (e: TouchEvent) => {
-      if (e.cancelable) {
+      const interactive = isInteractiveTouchTarget(e.target);
+      if (e.cancelable && !interactive) {
         e.preventDefault();
       }
-      // Record touch identifier for left-zone movement fallback in case browser fires premature pointercancel
-      if (!inVehicleRef.current && stickTouchFallbackId.current === null) {
-        for (let i = 0; i < e.changedTouches.length; i++) {
-          const t = e.changedTouches[i];
-          if (t.clientX <= window.innerWidth * 0.42) {
-            stickTouchFallbackId.current = t.identifier;
-            break;
-          }
+      if (interactive || inVehicleRef.current || stickTouchFallbackId.current !== null) return;
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        const t = e.changedTouches[i];
+        if (t.clientX <= window.innerWidth * 0.42) {
+          stickTouchFallbackId.current = t.identifier;
+          stickCenterRef.current = {
+            x: t.clientX,
+            y: t.clientY,
+            radius: Math.max(44, padSize * 0.44),
+          };
+          break;
         }
       }
     };
 
     const onRootTouchMove = (e: TouchEvent) => {
-      if (e.cancelable) {
+      if (e.cancelable && !isInteractiveTouchTarget(e.target)) {
         e.preventDefault();
       }
       // Compatibility fallback: only process TouchMove when PointerEvents dropped (stickPointerId === null)
@@ -585,7 +611,6 @@ export const MobileTouchControls = React.memo(function MobileTouchControls({
             if (stickPointerId.current === null) {
               setStickActive(false);
               setFloatingOrigin(null);
-              setStickOffset({ x: 0, y: 0 });
               setAutoSprintEngaged(false);
               inputManagerRef.current?.setVirtualMoveAxes(0, 0);
               if (!sprintLockedRef.current) {
@@ -641,7 +666,14 @@ export const MobileTouchControls = React.memo(function MobileTouchControls({
 
   const handleStickPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.stopPropagation();
-    if (e.pointerId === lookPointerId.current || heldButtonPointers.current.has(e.pointerId)) return;
+    if (
+      e.pointerId === lookPointerId.current ||
+      e.pointerId === wheelPointerId.current ||
+      heldButtonPointers.current.has(e.pointerId) ||
+      (stickPointerId.current !== null && stickPointerId.current !== e.pointerId)
+    ) {
+      return;
+    }
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
@@ -661,6 +693,7 @@ export const MobileTouchControls = React.memo(function MobileTouchControls({
   const handleLeftZonePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.stopPropagation();
     if (heldButtonPointers.current.has(e.pointerId)) return;
+    if (isInteractiveTouchTarget(e.target) && e.target !== e.currentTarget) return;
 
     // If left joystick is already held by another finger, route a second finger to camera look
     if (
@@ -698,7 +731,8 @@ export const MobileTouchControls = React.memo(function MobileTouchControls({
       setFloatingOrigin(null);
     } else {
       stickCenterRef.current = { x: e.clientX, y: e.clientY, radius };
-      setFloatingOrigin({ left: e.clientX - halfPad, top: e.clientY - halfPad });
+      const headerHeight = stickBaseRef.current?.offsetTop ?? 0;
+      setFloatingOrigin({ left: e.clientX - halfPad, top: e.clientY - halfPad - headerHeight });
     }
 
     stickPointerId.current = e.pointerId;
@@ -707,6 +741,7 @@ export const MobileTouchControls = React.memo(function MobileTouchControls({
   };
 
   const handleStickPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    lastHandledMoveEvent.current = e.nativeEvent;
     if (e.pointerId === stickPointerId.current) {
       e.stopPropagation();
       applyStickPosition(e.clientX, e.clientY);
@@ -753,6 +788,7 @@ export const MobileTouchControls = React.memo(function MobileTouchControls({
   };
 
   const handleLookPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    lastHandledMoveEvent.current = e.nativeEvent;
     if (lookPointerId.current !== e.pointerId) return;
     e.stopPropagation();
     moveLookByPointerId(e.pointerId, e.clientX, e.clientY);
@@ -817,6 +853,13 @@ export const MobileTouchControls = React.memo(function MobileTouchControls({
     dir: 'left' | 'right'
   ) => {
     e.stopPropagation();
+    if (
+      wheelPointerId.current === e.pointerId ||
+      vehSteerPointers.current.has(e.pointerId) ||
+      vehPedalPointers.current.has(e.pointerId)
+    ) {
+      return;
+    }
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
@@ -845,6 +888,13 @@ export const MobileTouchControls = React.memo(function MobileTouchControls({
     pedal: 'gas' | 'brakeReverse' | 'handbrake'
   ) => {
     e.stopPropagation();
+    if (
+      wheelPointerId.current === e.pointerId ||
+      vehSteerPointers.current.has(e.pointerId) ||
+      vehPedalPointers.current.has(e.pointerId)
+    ) {
+      return;
+    }
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
@@ -870,6 +920,13 @@ export const MobileTouchControls = React.memo(function MobileTouchControls({
 
   const handleWheelDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.stopPropagation();
+    if (
+      (wheelPointerId.current !== null && wheelPointerId.current !== e.pointerId) ||
+      vehSteerPointers.current.has(e.pointerId) ||
+      vehPedalPointers.current.has(e.pointerId)
+    ) {
+      return;
+    }
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
@@ -885,6 +942,7 @@ export const MobileTouchControls = React.memo(function MobileTouchControls({
   };
 
   const handleWheelMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    lastHandledMoveEvent.current = e.nativeEvent;
     if (wheelPointerId.current !== e.pointerId) return;
     e.stopPropagation();
     applyWheelPosition(e.clientX);
@@ -980,7 +1038,6 @@ export const MobileTouchControls = React.memo(function MobileTouchControls({
           hasSeenVehicleHint={hasSeenVehicleHint}
           markVehicleHintSeen={markVehicleHintSeen}
           wheelDiscRef={wheelDiscRef}
-          wheelSteerNorm={wheelSteerNorm}
           vehUiState={vehUiState}
           isFiring={isFiring}
           handleLookPointerDown={handleLookPointerDown}
@@ -1012,7 +1069,6 @@ export const MobileTouchControls = React.memo(function MobileTouchControls({
             padSize={padSize}
             knobSize={knobSize}
             floatingOrigin={floatingOrigin}
-            stickOffset={stickOffset}
             stickActive={stickActive}
             autoSprintEngaged={autoSprintEngaged}
             sprintLocked={sprintLocked}

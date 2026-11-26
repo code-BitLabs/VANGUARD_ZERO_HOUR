@@ -18,7 +18,6 @@ export interface MobileVehicleControlsOverlayProps {
   hasSeenVehicleHint: boolean;
   markVehicleHintSeen: () => void;
   wheelDiscRef: React.RefObject<HTMLDivElement | null>;
-  wheelSteerNorm: number;
   vehUiState: {
     steerLeft: boolean;
     steerRight: boolean;
@@ -49,7 +48,6 @@ export const MobileVehicleControlsOverlay: React.FC<MobileVehicleControlsOverlay
     hasSeenVehicleHint,
     markVehicleHintSeen,
     wheelDiscRef,
-    wheelSteerNorm,
     vehUiState,
     isFiring,
     handleLookPointerDown,
@@ -98,6 +96,11 @@ export const MobileVehicleControlsOverlay: React.FC<MobileVehicleControlsOverlay
             <button
               type="button"
               data-testid="dismiss-vehicle-hint"
+              data-touch-interactive
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                markVehicleHintSeen();
+              }}
               onClick={(e) => {
                 e.stopPropagation();
                 markVehicleHintSeen();
@@ -132,9 +135,8 @@ export const MobileVehicleControlsOverlay: React.FC<MobileVehicleControlsOverlay
           >
             <div
               ref={wheelDiscRef}
-              style={{
-                transform: `rotate(${Math.round(wheelSteerNorm * 65)}deg)`,
-              }}
+              data-testid="touch-wheel-disc"
+              data-touch-interactive
               className="w-[82%] h-[82%] rounded-full border-4 border-zinc-200/75 flex items-center justify-center transition-transform duration-75"
             >
               <Disc className="w-7 h-7 text-amber-400" />

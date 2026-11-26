@@ -13,6 +13,7 @@ import { CollisionWorld } from '@/src/physics/CollisionWorld';
 import { AudioSettingsSchema } from '@/src/schemas/settings.schema';
 import { gameSessionStore } from '@/src/stores/gameSessionStore';
 import { settingsStore } from '@/src/stores/settingsStore';
+import { missionSelectionStore } from '@/src/stores/missionSelectionStore';
 import { SettingsPanel } from '@/src/ui/features/settings/SettingsPanel';
 import { GameHUD } from '@/src/ui/features/hud/GameHUD';
 import { computeMobileHudLayout } from '@/src/ui/features/hud/mobileHudLayoutEngine';
@@ -575,6 +576,108 @@ describe('PUBG-Style Mobile Multitouch Controls, 360° Movement & Camera Look', 
     expect(input.getMoveAxes()).toEqual({ forward: 0, right: 0 });
     expect(input.wasActionPressed('interact')).toBe(false);
 
+    rm.disposeAll();
+  });
+});
+
+describe('Mobile touch pointer arbitration invariants', () => {
+  afterEach(() => {
+    cleanup();
+    settingsStore.getState().resetDefaults();
+    missionSelectionStore.setState({ hasSeenVehicleControlHint: true });
+  });
+
+  it('dismisses the vehicle control hint immediately from a pointer press', () => {
+    const rm = new ResourceManager();
+    const input = new InputManager(rm, settingsStore.getState().input);
+    missionSelectionStore.setState({ hasSeenVehicleControlHint: false });
+    const hud = { ...gameSessionStore.getState().hud, inVehicle: true };
+
+    render(<MobileTouchControls inputManager={input} hud={hud} />);
+    const dismiss = screen.getByTestId('dismiss-vehicle-hint');
+    fireEvent.pointerDown(dismiss, makePointerEventInit(9, 420, 80));
+
+    expect(missionSelectionStore.getState().hasSeenVehicleControlHint).toBe(true);
+    rm.disposeAll();
+  });
+
+  it('never turns an interactive button touch into left-zone movement', () => {
+    const rm = new ResourceManager();
+    const input = new InputManager(rm, settingsStore.getState().input);
+    const hud = { ...gameSessionStore.getState().hud, inVehicle: false, health: 100 };
+
+    render(<MobileTouchControls inputManager={input} hud={hud} />);
+    const root = screen.getByTestId('mobile-touch-controls');
+    const fireBtn = screen.getByTestId('touch-btn-fire');
+
+    const startNotPrevented = fireEvent.touchStart(fireBtn, {
+      cancelable: true,
+      changedTouches: [{ identifier: 5, clientX: 120, clientY: 300, target: fireBtn }],
+    });
+    expect(startNotPrevented).toBe(true);
+
+    fireEvent.touchMove(root, {
+      cancelable: true,
+      changedTouches: [{ identifier: 5, clientX: 120, clientY: 320 }],
+    });
+
+    expect(input.getMoveAxes()).toEqual({ forward: 0, right: 0 });
+    rm.disposeAll();
+  });
+
+  it('keeps the stick transform through re-renders and resets it on release', () => {
+    const rm = new ResourceManager();
+    const input = new InputManager(rm, settingsStore.getState().input);
+    const hud = { ...gameSessionStore.getState().hud, inVehicle: false, health: 100 };
+
+    render(<MobileTouchControls inputManager={input} hud={hud} />);
+    const stick = screen.getByTestId('touch-move-stick');
+    const thumb = screen.getByTestId('touch-stick-thumb');
+    mockStickRect(stick);
+
+    fireEvent.pointerDown(stick, makePointerEventInit(1, 98, 292));
+    fireEvent.pointerMove(stick, makePointerEventInit(1, 98, 232));
+    expect(thumb.style.transform).toContain('translate3d');
+    expect(thumb.style.transform).not.toBe('translate3d(0px, 0px, 0)');
+
+    fireEvent.pointerUp(stick, makePointerEventInit(1, 98, 232));
+    expect(thumb.style.transform).toContain('translate3d(0px, 0px, 0');
+    rm.disposeAll();
+  });
+
+  it('refuses a second finger stealing an active stick pointer', () => {
+    const rm = new ResourceManager();
+    const input = new InputManager(rm, settingsStore.getState().input);
+    const hud = { ...gameSessionStore.getState().hud, inVehicle: false, health: 100 };
+
+    render(<MobileTouchControls inputManager={input} hud={hud} />);
+    const stick = screen.getByTestId('touch-move-stick');
+    mockStickRect(stick);
+
+    fireEvent.pointerDown(stick, makePointerEventInit(1, 98, 292));
+    fireEvent.pointerDown(stick, makePointerEventInit(2, 40, 232));
+    fireEvent.pointerMove(window, makePointerEventInit(2, 40, 200));
+
+    expect(input.getMoveAxes()).toEqual({ forward: 0, right: 0 });
+
+    fireEvent.pointerMove(stick, makePointerEventInit(1, 98, 232));
+    expect(input.getMoveAxes().forward).toBeGreaterThan(0.9);
+    rm.disposeAll();
+  });
+
+  it('clears a latched ADS toggle when the mode switches to hold', () => {
+    const rm = new ResourceManager();
+    settingsStore.getState().updateInput({ touchAdsMode: 'toggle' });
+    const input = new InputManager(rm, settingsStore.getState().input);
+    const hud = { ...gameSessionStore.getState().hud, inVehicle: false, health: 100 };
+
+    const { rerender } = render(<MobileTouchControls inputManager={input} hud={hud} />);
+    fireEvent.pointerDown(screen.getByTestId('touch-btn-ads'), makePointerEventInit(3, 700, 300));
+    expect(input.isActionHeld('ads')).toBe(true);
+
+    settingsStore.getState().updateInput({ touchAdsMode: 'hold' });
+    rerender(<MobileTouchControls inputManager={input} hud={hud} />);
+    expect(input.isActionHeld('ads')).toBe(false);
     rm.disposeAll();
   });
 });

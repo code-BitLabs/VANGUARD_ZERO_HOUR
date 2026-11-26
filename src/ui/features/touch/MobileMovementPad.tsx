@@ -13,7 +13,6 @@ export interface MobileMovementPadProps {
   padSize: number;
   knobSize: number;
   floatingOrigin: { left: number; top: number } | null;
-  stickOffset: { x: number; y: number };
   stickActive: boolean;
   autoSprintEngaged: boolean;
   sprintLocked: boolean;
@@ -35,7 +34,6 @@ export const MobileMovementPad: React.FC<MobileMovementPadProps> = React.memo(
     padSize,
     knobSize,
     floatingOrigin,
-    stickOffset,
     stickActive,
     autoSprintEngaged,
     sprintLocked,
@@ -135,10 +133,10 @@ export const MobileMovementPad: React.FC<MobileMovementPadProps> = React.memo(
             <div className="absolute inset-4 rounded-full border border-white/10 pointer-events-none" />
             <div
               ref={stickThumbRef}
+              data-testid="touch-stick-thumb"
               style={{
                 width: `${knobSize}px`,
                 height: `${knobSize}px`,
-                transform: `translate3d(${stickOffset.x}px, ${stickOffset.y}px, 0)`,
               }}
               className={`rounded-full border pointer-events-none ${
                 stickActive
