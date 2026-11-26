@@ -149,7 +149,7 @@ export default function App() {
         try {
           const { GameEngine: EngineCtor } = await import('@/src/engine/GameEngine');
           if (cancelled || !canvasContainerRef.current) return null;
-          const engine = new EngineCtor(canvasContainerRef.current);
+          const engine = EngineCtor.create(canvasContainerRef.current);
           mountedEngine = engine;
           engineRef.current = engine;
           setActiveEngine(engine);

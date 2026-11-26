@@ -12,14 +12,11 @@ import {
 import { WEAPON_BY_ID } from '@/src/data/weapons';
 import { VFXPool } from '@/src/effects/VFXPool';
 import { AirCombatManager } from '@/src/gameplay/vehicles/AirCombatManager';
-import { BallisticSolver, SOLID_OBSTRUCTION_MASK } from '@/src/gameplay/combat/BallisticSolver';
+import { BallisticSolver } from '@/src/gameplay/combat/BallisticSolver';
 import { CargoLiftManager } from '@/src/gameplay/interactables/CargoLiftManager';
 import { CombatDamageResolver } from '@/src/gameplay/combat/CombatDamageResolver';
 import { CombatEngagementCoordinator } from '@/src/gameplay/combat/CombatEngagementCoordinator';
-import {
-  CombatFeedbackDirector,
-  MotionScaleSettings,
-} from '@/src/gameplay/combat/CombatFeedbackDirector';
+import type { MotionScaleSettings } from '@/src/gameplay/combat/CombatFeedbackDirector';
 import { CombatTelemetryRecorder } from '@/src/gameplay/combat/CombatTelemetryRecorder';
 import { DiagnosticRulesEngine } from '@/src/gameplay/diagnostics/DiagnosticRulesEngine';
 import {
@@ -105,6 +102,10 @@ import { MissionOptionalObjectiveReporter } from '@/src/engine/missions/MissionO
 import { createRenderingStack } from '@/src/engine/composition/createRenderingStack';
 import { createInputAudioStack } from '@/src/engine/composition/createInputAudioStack';
 import { createSimulationStack } from '@/src/engine/composition/createSimulationStack';
+import { createMissionRuntimeStack } from '@/src/engine/composition/createMissionRuntimeStack';
+import { createCombatWiringStack } from '@/src/engine/composition/createCombatWiringStack';
+import { createInputRoutingStack } from '@/src/engine/composition/createInputRoutingStack';
+import { createFrameStack } from '@/src/engine/composition/createFrameStack';
 import type { PointerLockPausePolicy } from '@/src/engine/input/PointerLockPausePolicy';
 import { ContextLossCoordinator } from '@/src/engine/composition/ContextLossCoordinator';
 import { PlayerDownedCoordinator } from '@/src/engine/lifecycle/PlayerDownedCoordinator';
@@ -221,7 +222,6 @@ export class GameEngine implements GameCommandPort {
   private get healthPickups(): HealthPickupManager { return this.world.healthPickups; }
   private get sustainment(): SustainmentEconomyManager { return this.world.sustainment; }
   private get friendlySquad(): FriendlySquadManager { return this.world.friendlySquad; }
-  private get combatFeedback(): CombatFeedbackDirector { return this.world.combatFeedback; }
   private get combatDamage(): CombatDamageResolver { return this.world.combatDamage; }
   private get cargoLiftManager(): CargoLiftManager { return this.world.cargoLifts; }
   public get simClock(): SimulationClock {
@@ -251,7 +251,15 @@ export class GameEngine implements GameCommandPort {
 
 
 
-  constructor(container: HTMLElement) {
+  /**
+   * Composition-root entry point. Construction of every subsystem lives in
+   * `src/engine/composition/*`; the facade only holds the assembled result.
+   */
+  static create(container: HTMLElement): GameEngine {
+    return new GameEngine(container);
+  }
+
+  private constructor(container: HTMLElement) {
     const audioSettings = this.stores.audioSettings;
 
     const rendering = createRenderingStack({
@@ -328,57 +336,39 @@ export class GameEngine implements GameCommandPort {
         this.missionDirector?.showSubtitle(message, durationSec),
     });
 
-    this.destruction.setOnColliderRegionChanged((box) => {
-      this.workerBridge?.scheduleCollisionRegionUpdate(
-        box.minX - 1,
-        box.minZ - 1,
-        box.maxX + 1,
-        box.maxZ + 1
-      );
-    });
-    this.player.onHealthRegenerated = (amt) => {
-      this.telemetry.recordHealthRegenerated(amt);
-    };
-    this.weapons.setCombatVfxHooks({
-      onMuzzleFired: (_weaponId, muzzleWorld, dir, right, isLauncher) => {
-        this.battlefieldVfx.emitEffect('barrel_smoke', muzzleWorld, dir, isLauncher ? 1.35 : 0.65);
-        if (!isLauncher) {
-          this.battlefieldVfx.emitEffect('shell_casings', muzzleWorld, right, 1.0);
-        }
+    const combatWiring = createCombatWiringStack({
+      systems: this.world,
+      audio: this.audio,
+      renderer: this.renderer,
+      vfx: this.vfx,
+      battlefieldVfx: this.battlefieldVfx,
+      surfaceDecals: this.surfaceDecals,
+      monitor: this.monitor,
+      impactPresentation: this.impactPresentation,
+      optionalObjectives: this.optionalObjectives,
+      occlusionHit: this._audioOcclusionRayHit,
+      scheduleCollisionRegionUpdate: (box) => this.workerBridge?.scheduleCollisionRegionUpdate(
+        box.minX,
+        box.minZ,
+        box.maxX,
+        box.maxZ
+      ),
+      getMissionDirector: () => this.missionDirector,
+      getActiveScope: () => this.activeEntityScope ?? this.activeScope,
+      getDifficulty: () => this.stores.mission.difficulty,
+      getMotionScaleSettings: () => this.getMotionScaleSettings(),
+      onHitFeedback: (isHead, killed, dmg, hitKind) => {
+        this.stores.session.triggerHit(isHead, killed, dmg, hitKind);
       },
-      onWorldImpact: (origin, dir, point, normal, distance, colliderId) => {
-        this.impactPresentation.emitWorldImpact(origin, dir, point, normal, distance, colliderId);
+      onKillFeed: (entry) => {
+        this.stores.session.pushKillFeed(entry);
+      },
+      onWeaponKill: (weaponId) => {
+        this.weaponKillsMap[weaponId] = (this.weaponKillsMap[weaponId] ?? 0) + 1;
       },
     });
-    this.enemies.setOnObjectAddedToScene((obj) => this.renderer.registerObjectForShadows(obj));
-    this.airCombat.setOnObjectAddedToScene((obj) => this.renderer.registerObjectForShadows(obj));
-    this.combatFeedback.settingsQuery = () => this.getMotionScaleSettings();
-    this.ballistics.onPlayerNearMiss = (passPoint, intensity) => {
-      this.combatFeedback.notifyNearMissPass(passPoint, intensity);
-    };
-    this.destruction.setOnEntityStateChanged((id) => {
-      this.surfaceDecals.clearDecalsForDestructible(id);
-    });
-    this.audioAdapter = new AudioPresentationAdapter(this.audio);
-    this.audio.setSpatialOcclusionProbe((lx, ly, lz, sx, sy, sz) => {
-      const dx = sx - lx;
-      const dy = sy - ly;
-      const dz = sz - lz;
-      const dist = Math.hypot(dx, dy, dz);
-      if (dist < 2.2) return false;
-      const inv = 1 / dist;
-      return this.collisionWorld.sweptSegmentTest(
-        lx,
-        ly,
-        lz,
-        dx * inv,
-        dy * inv,
-        dz * inv,
-        Math.max(0.5, dist - 0.65),
-        SOLID_OBSTRUCTION_MASK,
-        this._audioOcclusionRayHit
-      );
-    });
+    this.audioAdapter = combatWiring.audioAdapter;
+
     this.perfProbe.registerWindowApi(
       () => ({
         screen: this.stores.ui.screen,
@@ -409,74 +399,36 @@ export class GameEngine implements GameCommandPort {
       })
     );
 
-    this.combatDamage.configure({
-      audio: this.audio,
-      vfx: this.vfx,
-      collisionWorld: this.collisionWorld,
-      player: this.player,
-      weapons: this.weapons,
-      enemies: this.enemies,
-      vehicles: this.vehicles,
-      airCombat: this.airCombat,
-      explosives: this.explosives,
-      destruction: this.destruction,
-      healthPickups: this.healthPickups,
-      sustainment: this.sustainment,
-      monitor: this.monitor,
-      telemetry: this.telemetry,
-      feedbackDirector: this.combatFeedback,
-      simClock: this.simClock,
-      onEnemyImpactVfx: (point, hitKind) => {
-        this.impactPresentation.emitEnemyImpact(point, hitKind);
-      },
-      getMissionDirector: () => this.missionDirector,
-      getActiveScope: () => this.activeEntityScope ?? this.activeScope,
-      getDifficulty: () => this.stores.mission.difficulty,
-      onHitFeedback: (isHead, killed, dmg, hitKind) => {
-        this.stores.session.triggerHit(isHead, killed, dmg, hitKind);
-      },
-      onKillFeed: (entry) => {
-        this.stores.session.pushKillFeed(entry);
-      },
-      getMotionScaleSettings: () => this.getMotionScaleSettings(),
-      onWeaponKill: (weaponId) => {
-        this.weaponKillsMap[weaponId] = (this.weaponKillsMap[weaponId] ?? 0) + 1;
-      },
-      onNonObjectiveDestructibleDestroyed: (id, kind) => {
-        this.optionalObjectives.onNonObjectiveDestructibleDestroyed(id, kind);
-      },
-      onHostileVehicleDestroyed: (veh) => {
-        this.optionalObjectives.onHostileVehicleDestroyed(veh);
-      },
-      onExplosionVfx: (x, y, z, radius) => {
-        this.impactPresentation.emitExplosionVfx(x, y, z, radius);
-      },
-    });
     this.cargoLiftManager.onPortalStateChange((u) => {
-      this.workerBridge?.updatePortalState(u.portalId, u.enabled, u.dynamicWaitCostSec, u.activeOccupants);
+      this.workerBridge?.updatePortalState(
+        u.portalId,
+        u.enabled,
+        u.dynamicWaitCostSec,
+        u.activeOccupants
+      );
     });
 
-    this.actionRouter = new GameEngineActionRouter({
+    const inputRouting = createInputRoutingStack({
+      systems: this.world,
       input: this.input,
-      player: this.player,
-      vehicles: this.vehicles,
-      weapons: this.weapons,
-      explosives: this.explosives,
       audio: this.audio,
       camera: this.renderer.camera,
-      collisionWorld: this.collisionWorld,
+      playtestTracker: this.playtestTracker,
+      squadDialogue: this.squadDialogue,
+      soloDirector: this.soloDirector,
+      hudPublisher: this.hudPublisher,
       isScreenPlaying: () => this.stores.ui.screen === 'playing',
       getMissionDirector: () => this.missionDirector,
       getActiveMission: () => this.activeMission,
       getDeploymentMode: () => this.activeDeploymentMode,
       getEntityScope: () => this.activeEntityScope ?? this.activeScope,
-      isDeveloperMode: () => isDeveloperModeActiveForSetting(this.stores.settings.developer.devModeEnabled),
+      isDeveloperMode: () =>
+        isDeveloperModeActiveForSetting(this.stores.settings.developer.devModeEnabled),
       isSandboxAuthorized: () =>
         isDeveloperModeActiveForSetting(this.stores.settings.developer.devModeEnabled) &&
         this.stores.settings.developer.sandboxOrdnanceAuthorized,
       getRequisitionPoints: () => this.stores.progression.save.requisitionPoints,
       spendRequisition: (cost) => this.stores.progression.spendRequisition(cost),
-      isDowned: () => this.downedCoordinator.isDowned,
       triggerSoloRecovery: () => this.triggerSoloSelfRecovery(),
       tryContextualInteract: () => this.tryContextualInteract(),
       showAlert: (message, durationSec) => this.missionDirector?.showAlert(message, durationSec),
@@ -485,42 +437,43 @@ export class GameEngine implements GameCommandPort {
       },
       getHitscanTargets: () => this.combatDamage.collectFrameTargets().hitscanTargets,
       onWeaponDestructibleHit: this.combatDamage.onWeaponApplyDestructionDamage,
-      enemies: this.enemies,
-      friendlySquad: this.friendlySquad,
-      telemetry: this.telemetry,
-      playtestTracker: this.playtestTracker,
-      squadDialogue: this.squadDialogue,
-    });
-    this.downedCoordinator = new PlayerDownedCoordinator({
-      player: this.player,
-      camera: this.renderer.camera,
-      hudPublisher: this.hudPublisher,
-      telemetry: this.telemetry,
-      playtestTracker: this.playtestTracker,
-      soloDirector: this.soloDirector,
-      input: this.input,
       releasePointerLock: () => this.releasePointerLockForDebug(),
-      getMissionDirector: () => this.missionDirector,
-      getDeploymentMode: () => this.activeDeploymentMode,
       getModifierEffects: () => this.activeModifierEffects,
       getCheckpointSnapshot: () => this.activeCheckpointSnapshot,
       onDefeated: () => this.completeMission(false),
     });
-    this.loop = new GameLoop({
-      sampleInput: this.onSampleInput,
-      fixedStep: this.onFixedStep,
-      scheduleAI: this.onScheduleAI,
-      endSubsteps: this.onEndSubsteps,
-      updateAnimationAndVfx: this.onUpdateVfx,
-      updateAudio: this.onUpdateAudio,
-      render: this.onRender,
-      publishUiSnapshot: this.publishHudSnapshot,
-      onFrameMeasured: this.onFrameMeasured,
-    });
-    this.contextLoss.bind({
-      loop: this.loop,
+    this.actionRouter = inputRouting.actionRouter;
+    this.downedCoordinator = inputRouting.downedCoordinator;
+    const frame = createFrameStack({
+      callbacks: {
+        sampleInput: this.onSampleInput,
+        fixedStep: this.onFixedStep,
+        scheduleAI: this.onScheduleAI,
+        endSubsteps: this.onEndSubsteps,
+        updateAnimationAndVfx: this.onUpdateVfx,
+        updateAudio: this.onUpdateAudio,
+        render: this.onRender,
+        publishUiSnapshot: this.publishHudSnapshot,
+        onFrameMeasured: this.onFrameMeasured,
+      },
+      systems: this.world,
+      renderer: this.renderer,
+      resources: this.resourceManager,
+      assetManager: this.assetManager,
+      governor: this.governor,
+      pbrLibrary: this.pbrLibrary,
+      spatialAcoustics: this.spatialAcoustics,
+      battlefieldVfx: this.battlefieldVfx,
+      surfaceDecals: this.surfaceDecals,
+      vfx: this.vfx,
+      debugRenderer: this.debugRenderer,
+      monitor: this.monitor,
+      rulesEngine: this.rulesEngine,
+      chunkManager: this.chunkManager,
       input: this.input,
       audio: this.audio,
+      contextLoss: this.contextLoss,
+      getGraphics: () => this.stores.settings.graphics,
       ui: this.stores.ui,
       markTexturesNeedUpdate: () => {
         this.assetManager.markTexturesNeedUpdate();
@@ -529,116 +482,40 @@ export class GameEngine implements GameCommandPort {
         this.battlefieldVfx.markTexturesNeedUpdate();
         this.vfx.markTexturesNeedUpdate();
       },
-    });
-    this.graphicsCoordinator = new GraphicsAdaptiveCoordinator({
-      renderer: this.renderer,
-      governor: this.governor,
-      assetManager: this.assetManager,
-      battlefieldVfx: this.battlefieldVfx,
-      surfaceDecals: this.surfaceDecals,
-      vfx: this.vfx,
-      loop: this.loop,
       getLights: () => this.lights,
-    });
-    this.graphicsCoordinator.initializeInitialProfile();
-    const resolvedSettings = this.stores.settings;
-    this.loop.setFpsCap(resolvedSettings.graphics.fpsCap);
-    this.loop.setSoftwareGlPacing(this.renderer.isSoftwareGl);
-    if (this.renderer.isSoftwareGl) {
-      this.loop.setSoftwareGlSyncContext(this.renderer.renderer.getContext());
-    }
-
-    this.telemetryPublisher = new DebugTelemetryPublisher({
-      renderer: this.renderer,
-      resourceManager: this.resourceManager,
-      monitor: this.monitor,
-      telemetry: this.telemetry,
-      rulesEngine: this.rulesEngine,
-      coordinator: this.coordinator,
-      debugRenderer: this.debugRenderer,
-      collisionWorld: this.collisionWorld,
-      player: this.player,
-      weapons: this.weapons,
-      enemies: this.enemies,
-      vehicles: this.vehicles,
-      airCombat: this.airCombat,
-      projectiles: this.projectiles,
-      explosives: this.explosives,
-      vfx: this.vfx,
-      audio: this.audio,
-    });
-    this.missionLoader = new MissionLifecycleLoader({
-      renderer: this.renderer,
-      assetManager: this.assetManager,
-      resourceManager: this.resourceManager,
-      collisionWorld: this.collisionWorld,
-      chunkManager: this.chunkManager,
-      destruction: this.destruction,
-      vehicles: this.vehicles,
-      pbrLibrary: this.pbrLibrary,
-      surfaceDecals: this.surfaceDecals,
-      battlefieldVfx: this.battlefieldVfx,
-      spatialAcoustics: this.spatialAcoustics,
-      governor: this.governor,
       setLoadProgress: (progress) => this.stores.session.setLoadProgress(progress),
-      getGraphicsSettings: () => this.stores.settings.graphics,
     });
+    this.loop = frame.loop;
+    this.graphicsCoordinator = frame.graphicsCoordinator;
+    this.telemetryPublisher = frame.telemetryPublisher;
+    this.missionLoader = frame.missionLoader;
 
-    this.sustainmentService = new GameEngineSustainmentService({
-      player: this.player,
-      weapons: this.weapons,
-      explosives: this.explosives,
-      vehicles: this.vehicles,
-      telemetry: this.telemetry,
+    const missionRuntime = createMissionRuntimeStack({
+      systems: this.world,
+      encounterDirector: this.encounterDirector,
       audio: this.audio,
       renderer: this.renderer,
       hudPublisher: this.hudPublisher,
-      coordinator: this.coordinator,
       soloDirector: this.soloDirector,
+      playtestTracker: this.playtestTracker,
+      vfx: this.vfx,
+      loop: this.loop,
+      input: this.input,
+      graphicsCoordinator: this.graphicsCoordinator,
+      spatialAcoustics: this.spatialAcoustics,
+      resources: this.resourceManager,
       getActiveMission: () => this.activeMission,
+      getMissionDirector: () => this.missionDirector,
+      getWorldData: () => this.worldData,
       getDeploymentMode: () => this.activeDeploymentMode,
       getDifficulty: () => this.stores.mission.difficulty,
       getActiveModifierEffects: () => this.activeModifierEffects,
-      isDownedActive: () => this.downedCoordinator.isDowned,
-      setDownedActive: (d) => {
-        this.downedCoordinator.forceState(d, this.downedCoordinator.timerSec);
-      },
-      setDownedTimerSec: (t) => {
-        this.downedCoordinator.forceState(this.downedCoordinator.isDowned, t);
-      },
-      getMissionDirector: () => this.missionDirector,
-      onStateChanged: () => {
-        this.publishHudSnapshot();
-      },
-    });
-
-    this.interactionService = new GameContextualInteractionService({
-      getWorldData: () => this.worldData,
-      getMissionDirector: () => this.missionDirector,
-      getActiveMission: () => this.activeMission,
-      sustainment: this.sustainment,
-      sustainmentService: this.sustainmentService,
-      player: this.player,
-      weapons: this.weapons,
-      vehicles: this.vehicles,
-      destruction: this.destruction,
-      combatDamage: this.combatDamage,
-      vfx: this.vfx,
-      audio: this.audio,
-      cargoLiftManager: this.cargoLiftManager,
-      collisionWorld: this.collisionWorld,
-    });
-
-    this.debriefCoordinator = new GameEngineDebriefCoordinator({
-      getActiveMission: () => this.activeMission,
-      getMissionDirector: () => this.missionDirector,
-      getAttemptContext: () => this.attemptContext,
-      getDeploymentMode: () => this.activeDeploymentMode,
+      getActiveModifiers: () => this.activeModifiers,
       getActiveOperationRunId: () => this.activeOperationRunId,
       getWeaponKillsMap: () => this.weaponKillsMap,
-      getActiveModifiers: () => this.activeModifiers,
-      getActiveModifierEffects: () => this.activeModifierEffects,
+      getAttemptContext: () => this.attemptContext,
       getActiveCheckpointSnapshot: () => this.activeCheckpointSnapshot,
+      isDownedActive: () => this.downedCoordinator.isDowned,
       setDownedActive: (d) => {
         this.downedCoordinator.forceState(d, this.downedCoordinator.timerSec);
       },
@@ -648,29 +525,11 @@ export class GameEngine implements GameCommandPort {
       setPendingDefeatPayload: (p) => {
         this.pendingDefeatPayload = p;
       },
-      telemetry: this.telemetry,
-      weapons: this.weapons,
-      encounterDirector: this.encounterDirector,
-      friendlySquad: this.friendlySquad,
-      playtestTracker: this.playtestTracker,
-      audio: this.audio,
-      loop: this.loop,
-      input: this.input,
-      hudPublisher: this.hudPublisher,
-      coordinator: this.coordinator,
-      onMissionEndedLifecycle: () => {
+      publishHudSnapshot: () => this.publishHudSnapshot(),
+      sendMissionEndedLifecycle: () => {
         this.lifecycle.send({ type: 'MISSION_ENDED' });
       },
-    });
-
-    this.settingsCoordinator = new GameEngineSettingsCoordinator({
-      input: this.input,
-      graphicsCoordinator: this.graphicsCoordinator,
-      audio: this.audio,
-      spatialAcoustics: this.spatialAcoustics,
-      loop: this.loop,
-      resourceManager: this.resourceManager,
-      releasePointerLockForDebug: () => {
+      releasePointerLock: () => {
         this.releasePointerLockForDebug();
       },
       requestPointerLock: () => {
@@ -680,8 +539,10 @@ export class GameEngine implements GameCommandPort {
         this.pauseMission();
       },
     });
-
-    this.settingsCoordinator.bindReactiveSettings();
+    this.sustainmentService = missionRuntime.sustainmentService;
+    this.interactionService = missionRuntime.interactionService;
+    this.debriefCoordinator = missionRuntime.debriefCoordinator;
+    this.settingsCoordinator = missionRuntime.settingsCoordinator;
 
     this.lifecycle.start();
     this.lifecycle.send({ type: 'READY' });
