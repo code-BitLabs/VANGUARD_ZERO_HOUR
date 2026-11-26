@@ -255,8 +255,13 @@ export class BattlefieldVfxSystem implements IResettable {
     direction: THREE.Vector3 = this._tmpUpAxis,
     intensity = 1.0
   ): void {
+    // Guard: a non-finite intensity would make every burst count NaN and silently suppress the
+    // effect. Fall back to full strength instead of dropping the visual entirely.
+    const safeIntensity = Number.isFinite(intensity) ? Math.max(0, Math.min(4, intensity)) : 1.0;
+    const density = Number.isFinite(this.densityScale) ? this.densityScale : 1.0;
     const dir = this._tmpEmitDir.copy(direction).normalize();
-    const scaledCount = (base: number) => Math.max(1, Math.round(base * intensity * this.densityScale));
+    const scaledCount = (base: number) =>
+      Math.max(1, Math.round(base * safeIntensity * density));
 
     switch (type) {
       case 'muzzle_flash':
@@ -462,6 +467,12 @@ export class BattlefieldVfxSystem implements IResettable {
           colorHex: 0xdbeafe,
         });
         break;
+      default: {
+        // Exhaustiveness guard: adding a BattlefieldVfxType without a case is a compile error here,
+        // instead of a silent no-op at runtime.
+        const unhandled: never = type;
+        void unhandled;
+      }
     }
   }
 

@@ -168,6 +168,7 @@ export class WorkerBridge {
     recoveries: 0,
     staleResponses: 0,
     rejectedPayloads: 0,
+    workerErrors: 0,
   };
   private static readonly TIMEOUTS_BEFORE_RECOVERY = 3;
   private static readonly REQUEST_TIMEOUT_MS = 250;
@@ -398,6 +399,7 @@ export class WorkerBridge {
     recoveries: number;
     staleResponses: number;
     rejectedPayloads: number;
+    workerErrors: number;
     pendingJobs: number;
   } {
     return {
@@ -408,6 +410,7 @@ export class WorkerBridge {
       recoveries: this.bridgeDiagnostics.recoveries,
       staleResponses: this.bridgeDiagnostics.staleResponses,
       rejectedPayloads: this.bridgeDiagnostics.rejectedPayloads,
+      workerErrors: this.bridgeDiagnostics.workerErrors,
       pendingJobs: this.pendingResolvers.size,
     };
   }
@@ -1152,12 +1155,14 @@ export class WorkerBridge {
     const pending = this.pendingResolvers.get(response.jobId);
 
     if (response.type === 'worker_error') {
+      // Worker-reported failure is not staleness: keeping them separate lets diagnostics tell a
+      // crashed/misbehaving worker from a response rejected by a newer job generation.
+      this.bridgeDiagnostics.workerErrors++;
       if (pending) {
         clearTimeout(pending.timerId);
         this.pendingResolvers.delete(response.jobId);
         this.rejectPending(pending);
       }
-      this.bridgeDiagnostics.staleResponses++;
       return;
     }
 
@@ -1171,13 +1176,15 @@ export class WorkerBridge {
       return;
     }
 
+    if (!pending) {
+      // A reply for a job nobody is waiting on (timed out, superseded or disposed) proves nothing
+      // about health: treating it as a liveness signal would mask a dead worker.
+      return;
+    }
+
     this.consecutiveTimeouts = 0;
     this.workerRecoveryAttempts = 0;
     if (this.worker) this.healthy = true;
-
-    if (!pending) {
-      return;
-    }
 
     clearTimeout(pending.timerId);
     this.pendingResolvers.delete(response.jobId);
