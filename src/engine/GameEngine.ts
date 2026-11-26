@@ -101,6 +101,7 @@ import { PerformanceGovernor } from '@/src/engine/telemetry/PerformanceGovernor'
 import { EnginePerfProbe } from '@/src/engine/telemetry/EnginePerfProbe';
 import { computeTouchAimFrictionScale } from '@/src/engine/input/touchAimFriction';
 import { ImpactPresentationService } from '@/src/engine/composition/ImpactPresentationService';
+import { MissionOptionalObjectiveReporter } from '@/src/engine/missions/MissionOptionalObjectiveReporter';
 import { createRenderingStack } from '@/src/engine/composition/createRenderingStack';
 import { createInputAudioStack } from '@/src/engine/composition/createInputAudioStack';
 import { createSimulationStack } from '@/src/engine/composition/createSimulationStack';
@@ -196,6 +197,7 @@ export class GameEngine implements GameCommandPort {
   private readonly battlefieldVfx: BattlefieldVfxSystem;
   private readonly surfaceDecals: SurfaceDecalManager;
   private readonly impactPresentation: ImpactPresentationService;
+  private readonly optionalObjectives: MissionOptionalObjectiveReporter;
   private missionEnhancement: MissionEnhancementHandle | null = null;
 
   private readonly graphicsCoordinator: GraphicsAdaptiveCoordinator;
@@ -315,6 +317,16 @@ export class GameEngine implements GameCommandPort {
       enemies: this.enemies,
       getWorldData: () => this.worldData,
     });
+    this.optionalObjectives = new MissionOptionalObjectiveReporter({
+      getActiveMissionId: () => this.activeMission?.id ?? null,
+      encounter: this.encounterDirector,
+      addScore: (points) => {
+        if (this.missionDirector) this.missionDirector.score += points;
+      },
+      showAlert: (message, durationSec) => this.missionDirector?.showAlert(message, durationSec),
+      showSubtitle: (message, durationSec) =>
+        this.missionDirector?.showSubtitle(message, durationSec),
+    });
 
     this.destruction.setOnColliderRegionChanged((box) => {
       this.workerBridge?.scheduleCollisionRegionUpdate(
@@ -431,40 +443,10 @@ export class GameEngine implements GameCommandPort {
         this.weaponKillsMap[weaponId] = (this.weaponKillsMap[weaponId] ?? 0) + 1;
       },
       onNonObjectiveDestructibleDestroyed: (id, kind) => {
-        if (kind === 'searchlight_tower' && this.encounterDirector.markSearchlightDestroyed(id)) {
-          if (this.missionDirector) {
-            this.missionDirector.score += 150;
-          }
-          if (this.encounterDirector.areAllSearchlightsDisabled()) {
-            if (this.encounterDirector.recordOptionalObjectiveCompleted('m3_blackout_searchlights')) {
-              if (this.missionDirector) {
-                this.missionDirector.score += 350;
-                this.missionDirector.showAlert('OPTIONAL COMPLETE: NIGHT SEARCHLIGHTS BLACKED OUT (+350)', 3.2);
-                this.missionDirector.showSubtitle('OVERWATCH: Both searchlight towers neutralized — night cover secured.', 3.4);
-              }
-            }
-          } else {
-            this.missionDirector?.showAlert('SEARCHLIGHT TOWER DESTROYED (+150)', 2.0);
-          }
-        }
+        this.optionalObjectives.onNonObjectiveDestructibleDestroyed(id, kind);
       },
       onHostileVehicleDestroyed: (veh) => {
-        if (!this.activeMission) return;
-        if (this.activeMission.id === 1 && !veh.isConvoyTarget) {
-          if (this.encounterDirector.recordOptionalObjectiveCompleted('m1_urban_technical')) {
-            if (this.missionDirector) {
-              this.missionDirector.score += 300;
-              this.missionDirector.showAlert('OPTIONAL COMPLETE: URBAN TECHNICAL NEUTRALIZED (+300)', 2.8);
-            }
-          }
-        } else if (this.activeMission.id === 5 && !veh.isConvoyTarget) {
-          if (this.encounterDirector.recordOptionalObjectiveCompleted('m5_foundry_armor')) {
-            if (this.missionDirector) {
-              this.missionDirector.score += 350;
-              this.missionDirector.showAlert('OPTIONAL COMPLETE: FOUNDRY ARMOR DESTROYED (+350)', 2.8);
-            }
-          }
-        }
+        this.optionalObjectives.onHostileVehicleDestroyed(veh);
       },
       onExplosionVfx: (x, y, z, radius) => {
         this.impactPresentation.emitExplosionVfx(x, y, z, radius);
