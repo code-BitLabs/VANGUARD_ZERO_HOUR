@@ -413,7 +413,10 @@ export class GameEngine implements GameCommandPort {
       releasePointerLock: () => this.releasePointerLockForDebug(),
       getModifierEffects: () => this.missionState.modifierEffects,
       getCheckpointSnapshot: () => this.activeCheckpointSnapshot,
-      onDefeated: () => this.completeMission(false),
+      onDefeated: () => {
+        this.missionDirector?.recordDefeat();
+        this.completeMission(false);
+      },
     });
     this.actionRouter = inputRouting.actionRouter;
     this.downedCoordinator = inputRouting.downedCoordinator;
