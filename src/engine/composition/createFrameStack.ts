@@ -27,6 +27,7 @@ import type { PresentationResources } from '@/src/engine/contracts/PresentationR
 export interface FrameCallbacks {
   sampleInput(): void;
   fixedStep(fixedDt: number): void;
+  endSubstep(): void;
   scheduleAI(fixedDt: number): void;
   endSubsteps(): void;
   updateAnimationAndVfx(dt: number): void;
@@ -34,6 +35,7 @@ export interface FrameCallbacks {
   render(dt: number, alpha: number): void;
   publishUiSnapshot(): void;
   onFrameMeasured(frameMs: number, rawDt: number): void;
+  onFrameError(error: unknown): void;
 }
 
 export interface FrameStackDeps extends PresentationResources {
