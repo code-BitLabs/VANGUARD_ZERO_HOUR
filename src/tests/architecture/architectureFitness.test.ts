@@ -595,9 +595,11 @@ describe('Architecture Fitness Gates (Rules A, A2, B, C, E, F)', () => {
 
   it('Rule N: swallow-only catch blocks may not increase (ratchet)', () => {
     // A catch whose body is empty (comments do not count) discards the failure: the player sees nothing and
-    // the team cannot diagnose it. 76 such sites remain; the count may only go down. Lowering it requires a
-    // real handler (log, rethrow, fallback, telemetry) - never deleting the catch itself.
-    const BASELINE = 76; // measured at 2026-11-27; may only decrease
+    // the team cannot diagnose it. 27 such sites remain; the count may only go down. Lowering it requires a
+    // real handler (log, rethrow, fallback, telemetry) - never deleting the catch itself. Best-effort
+    // failures that are genuinely non-fatal go through `ignoreSafely` (src/core/safeIgnore.ts), which
+    // counts them per scope and reports each scope once in a dev build.
+    const BASELINE = 27; // measured at 2026-11-27; may only decrease
     const EMPTY_CATCH_RE = /catch\s*(?:\([^)]*\))?\s*\{([^}]*)\}/g;
     let swallowed = 0;
 

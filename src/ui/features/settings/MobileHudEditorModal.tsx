@@ -14,6 +14,7 @@ import {
   Target,
   User,
 } from 'lucide-react';
+import { ignoreSafely } from '@/src/core/safeIgnore';
 import {
   cloneControlLayoutMap,
   cloneVehicleControlLayoutMap,
@@ -576,8 +577,8 @@ export function MobileHudEditorModal({ onClose }: { onClose: () => void }) {
                   e.stopPropagation();
                   try {
                     e.currentTarget.setPointerCapture(e.pointerId);
-                  } catch {
-                    // Ignore
+                  } catch (error) {
+                    ignoreSafely('hud-editor:infantry-capture', error);
                   }
                   setSelectedId(ctrl.id);
                   setDraggingId(ctrl.id);
@@ -585,13 +586,17 @@ export function MobileHudEditorModal({ onClose }: { onClose: () => void }) {
                 onPointerUp={(e) => {
                   try {
                     e.currentTarget.releasePointerCapture(e.pointerId);
-                  } catch {}
+                  } catch (error) {
+                    ignoreSafely('hud-editor:infantry-release', error);
+                  }
                   setDraggingId(null);
                 }}
                 onPointerCancel={(e) => {
                   try {
                     e.currentTarget.releasePointerCapture(e.pointerId);
-                  } catch {}
+                  } catch (error) {
+                    ignoreSafely('hud-editor:infantry-release', error);
+                  }
                   setDraggingId(null);
                 }}
                 style={{
@@ -642,8 +647,8 @@ export function MobileHudEditorModal({ onClose }: { onClose: () => void }) {
                   e.stopPropagation();
                   try {
                     e.currentTarget.setPointerCapture(e.pointerId);
-                  } catch {
-                    // Ignore
+                  } catch (error) {
+                    ignoreSafely('hud-editor:vehicle-capture', error);
                   }
                   setSelectedVehId(ctrl.id);
                   setDraggingVehId(ctrl.id);
@@ -651,13 +656,17 @@ export function MobileHudEditorModal({ onClose }: { onClose: () => void }) {
                 onPointerUp={(e) => {
                   try {
                     e.currentTarget.releasePointerCapture(e.pointerId);
-                  } catch {}
+                  } catch (error) {
+                    ignoreSafely('hud-editor:vehicle-release', error);
+                  }
                   setDraggingVehId(null);
                 }}
                 onPointerCancel={(e) => {
                   try {
                     e.currentTarget.releasePointerCapture(e.pointerId);
-                  } catch {}
+                  } catch (error) {
+                    ignoreSafely('hud-editor:vehicle-release', error);
+                  }
                   setDraggingVehId(null);
                 }}
                 style={{

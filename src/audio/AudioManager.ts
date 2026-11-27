@@ -1,4 +1,5 @@
 import { ResourceManager } from '@/src/core/ResourceManager';
+import { ignoreSafely } from '@/src/core/safeIgnore';
 import { AudioSettings, AudioSettingsSchema } from '@/src/schemas/settings.schema';
 import { WeaponId } from '@/src/schemas/weapon.schema';
 import { MusicMood } from './MusicCatalog';
@@ -172,7 +173,9 @@ export class AudioManager {
   public unlock(): void {
     if (this.unlocked) {
       if (this.ctx && this.ctx.state === 'suspended') {
-        void this.ctx.resume().catch(() => {});
+        void this.ctx.resume().catch((error: unknown) =>
+          ignoreSafely('audio:unlock-resume', error)
+        );
       }
       return;
     }
@@ -203,8 +206,8 @@ export class AudioManager {
       this.applySettings(this.settings);
       this.unlocked = true;
       this.schedulePrewarm();
-    } catch {
-      // Headless / blocked audio gracefully falls back to silent no-op
+    } catch (error) {
+      ignoreSafely('audio:unlock', error);
     }
   }
 
@@ -393,12 +396,12 @@ export class AudioManager {
           osc.disconnect();
           bandpass.disconnect();
           env.disconnect();
-        } catch {
-          // already disconnected
+        } catch (error) {
+          ignoreSafely('audio:radio-voice-cleanup', error);
         }
       };
-    } catch {
-      // ignore audio graph errors on suspended/headless contexts
+    } catch (error) {
+      ignoreSafely('audio:radio-voice-graph', error);
     }
   }
 
@@ -556,19 +559,19 @@ export class AudioManager {
       cleaned = true;
       try {
         src.disconnect();
-      } catch {
-        // already disconnected
+      } catch (error) {
+        ignoreSafely('audio:voice-teardown-src', error);
       }
       try {
         gain.disconnect();
-      } catch {
-        // already disconnected
+      } catch (error) {
+        ignoreSafely('audio:voice-teardown-gain', error);
       }
       if (reverbSendGain) {
         try {
           reverbSendGain.disconnect();
-        } catch {
-          // already disconnected
+        } catch (error) {
+          ignoreSafely('audio:voice-teardown-reverb', error);
         }
       }
     };
@@ -583,8 +586,8 @@ export class AudioManager {
       stop: () => {
         try {
           src.stop();
-        } catch {
-          // already stopped
+        } catch (error) {
+          ignoreSafely('audio:voice-stop', error);
         }
         disconnectNodes();
       },
@@ -706,31 +709,31 @@ export class AudioManager {
       cleaned = true;
       try {
         src.disconnect();
-      } catch {
-        // already disconnected
+      } catch (error) {
+        ignoreSafely('audio:spatial-teardown-src', error);
       }
       if (occlusionFilter) {
         try {
           occlusionFilter.disconnect();
-        } catch {
-          // already disconnected
+        } catch (error) {
+          ignoreSafely('audio:spatial-teardown-occlusion', error);
         }
       }
       try {
         panner.disconnect();
-      } catch {
-        // already disconnected
+      } catch (error) {
+        ignoreSafely('audio:spatial-teardown-panner', error);
       }
       try {
         gain.disconnect();
-      } catch {
-        // already disconnected
+      } catch (error) {
+        ignoreSafely('audio:spatial-teardown-gain', error);
       }
       if (reverbSendGain) {
         try {
           reverbSendGain.disconnect();
-        } catch {
-          // already disconnected
+        } catch (error) {
+          ignoreSafely('audio:spatial-teardown-reverb', error);
         }
       }
     };
@@ -745,8 +748,8 @@ export class AudioManager {
       stop: () => {
         try {
           src.stop();
-        } catch {
-          // already stopped
+        } catch (error) {
+          ignoreSafely('audio:spatial-voice-stop', error);
         }
         disconnectNodes();
       },
@@ -837,8 +840,8 @@ export class AudioManager {
         src.disconnect();
         filter.disconnect();
         subGain.disconnect();
-      } catch {
-        // ignore
+      } catch (error) {
+        ignoreSafely('audio:ambience-stop', error);
       }
     };
 
@@ -860,7 +863,9 @@ export class AudioManager {
     this.musicController.suspendForLifecycle();
     this.applySettings(this.settings);
     if (this.ctx) {
-      void this.ctx.suspend().catch(() => {});
+      void this.ctx.suspend().catch((error: unknown) =>
+        ignoreSafely('audio:suspend', error)
+      );
     }
   }
 
@@ -868,7 +873,9 @@ export class AudioManager {
     this.suspendedByLifecycle = false;
     this.applySettings(this.settings);
     if (this.ctx) {
-      void this.ctx.resume().catch(() => {});
+      void this.ctx.resume().catch((error: unknown) =>
+        ignoreSafely('audio:resume', error)
+      );
     }
     void this.musicController.resumeFromLifecycle();
   }
@@ -886,8 +893,8 @@ export class AudioManager {
       this.reverbNode?.disconnect();
       this.reverbReturnGain?.disconnect();
       this.dialogueGain?.disconnect();
-    } catch {
-      // ignore
+    } catch (error) {
+      ignoreSafely('audio:dispose-teardown', error);
     }
     this.reverbNode = null;
     this.reverbReturnGain = null;
@@ -897,7 +904,9 @@ export class AudioManager {
     this.musicGain = null;
     this.ambienceGain = null;
     if (this.ctx) {
-      void this.ctx.close().catch(() => {});
+      void this.ctx.close().catch((error: unknown) =>
+        ignoreSafely('audio:dispose-close', error)
+      );
       this.ctx = null;
     }
     this.unlocked = false;

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ignoreSafely } from '@/src/core/safeIgnore';
 import { ExtendedInputAction, InputManager } from '@/src/engine/input/InputManager';
 import { HudSnapshot, SquadCommandSource, SquadOrderType } from '@/src/schemas/events.schema';
 import { useMissionSelectionStore } from '@/src/stores/missionSelectionStore';
@@ -458,8 +459,8 @@ export const MobileTouchControls = React.memo(function MobileTouchControls({
     }
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
-    } catch {
-      // Synthetic pointer events in tests may not support pointer capture
+    } catch (error) {
+      ignoreSafely('touch:stick-capture', error);
     }
     const rect = e.currentTarget.getBoundingClientRect();
     const radius = Math.max(44, Math.min(rect.width || padSize, rect.height || padSize) * 0.44);
@@ -485,8 +486,8 @@ export const MobileTouchControls = React.memo(function MobileTouchControls({
     ) {
       try {
         e.currentTarget.setPointerCapture(e.pointerId);
-      } catch {
-        // Ignore
+      } catch (error) {
+        ignoreSafely('touch:look-capture', error);
       }
       startLookGesture(e.pointerId, e.clientX, e.clientY);
       return;
@@ -495,8 +496,8 @@ export const MobileTouchControls = React.memo(function MobileTouchControls({
     if (e.pointerId === lookPointerId.current) return;
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
-    } catch {
-      // Ignore synthetic pointer capture limitations
+    } catch (error) {
+      ignoreSafely('touch:look-capture', error);
     }
     const halfPad = padSize / 2;
     const radius = Math.max(44, padSize * 0.44);
@@ -540,8 +541,8 @@ export const MobileTouchControls = React.memo(function MobileTouchControls({
         if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
           e.currentTarget.releasePointerCapture(e.pointerId);
         }
-      } catch {
-        // Ignore
+      } catch (error) {
+        ignoreSafely('touch:stick-release', error);
       }
       endStickByPointerId(e.pointerId);
     } else if (e.pointerId === lookPointerId.current) {
@@ -563,8 +564,8 @@ export const MobileTouchControls = React.memo(function MobileTouchControls({
     }
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
-    } catch {
-      // Ignore
+    } catch (error) {
+      ignoreSafely('touch:look-capture', error);
     }
     startLookGesture(e.pointerId, e.clientX, e.clientY);
   };
@@ -583,8 +584,8 @@ export const MobileTouchControls = React.memo(function MobileTouchControls({
       if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
         e.currentTarget.releasePointerCapture(e.pointerId);
       }
-    } catch {
-      // Ignore
+    } catch (error) {
+      ignoreSafely('touch:look-release', error);
     }
     endLookByPointerId(e.pointerId);
   };
@@ -597,8 +598,8 @@ export const MobileTouchControls = React.memo(function MobileTouchControls({
     e.stopPropagation();
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
-    } catch {
-      // Ignore
+    } catch (error) {
+      ignoreSafely('touch:action-capture', error);
     }
     heldButtonPointers.current.set(e.pointerId, actions);
     if (fireSide) {
@@ -620,8 +621,8 @@ export const MobileTouchControls = React.memo(function MobileTouchControls({
       if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
         e.currentTarget.releasePointerCapture(e.pointerId);
       }
-    } catch {
-      // Ignore
+    } catch (error) {
+      ignoreSafely('touch:action-release', error);
     }
     endHoldByPointerId(e.pointerId);
   };
@@ -641,8 +642,8 @@ export const MobileTouchControls = React.memo(function MobileTouchControls({
     }
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
-    } catch {
-      // Ignore
+    } catch (error) {
+      ignoreSafely('touch:vehicle-steer-capture', error);
     }
     vehSteerPointers.current.set(e.pointerId, dir);
     syncVehicleControlsToEngine();
@@ -655,8 +656,8 @@ export const MobileTouchControls = React.memo(function MobileTouchControls({
       if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
         e.currentTarget.releasePointerCapture(e.pointerId);
       }
-    } catch {
-      // Ignore
+    } catch (error) {
+      ignoreSafely('touch:vehicle-steer-release', error);
     }
     vehSteerPointers.current.delete(e.pointerId);
     syncVehicleControlsToEngine();
@@ -676,8 +677,8 @@ export const MobileTouchControls = React.memo(function MobileTouchControls({
     }
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
-    } catch {
-      // Ignore
+    } catch (error) {
+      ignoreSafely('touch:vehicle-pedal-capture', error);
     }
     vehPedalPointers.current.set(e.pointerId, pedal);
     syncVehicleControlsToEngine();
@@ -690,8 +691,8 @@ export const MobileTouchControls = React.memo(function MobileTouchControls({
       if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
         e.currentTarget.releasePointerCapture(e.pointerId);
       }
-    } catch {
-      // Ignore
+    } catch (error) {
+      ignoreSafely('touch:vehicle-pedal-release', error);
     }
     vehPedalPointers.current.delete(e.pointerId);
     syncVehicleControlsToEngine();
@@ -708,8 +709,8 @@ export const MobileTouchControls = React.memo(function MobileTouchControls({
     }
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
-    } catch {
-      // Ignore
+    } catch (error) {
+      ignoreSafely('touch:wheel-capture', error);
     }
     const rect = e.currentTarget.getBoundingClientRect();
     const cx = rect.width > 0 ? rect.left + rect.width / 2 : vehicleLayout.controls.veh_steer_left.centerX;
@@ -734,8 +735,8 @@ export const MobileTouchControls = React.memo(function MobileTouchControls({
       if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
         e.currentTarget.releasePointerCapture(e.pointerId);
       }
-    } catch {
-      // Ignore
+    } catch (error) {
+      ignoreSafely('touch:wheel-release', error);
     }
     endWheelByPointerId(e.pointerId);
   };
