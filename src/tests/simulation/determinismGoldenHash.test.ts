@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ACTION_BITS } from '@/src/gameplay/simulation/InputCommandLog';
+import type { SimulationRng } from '@/src/gameplay/simulation/SimulationRng';
 import type { SimulationWorld } from '@/src/gameplay/simulation/SimulationWorld';
 import { createTestWorld } from '@/src/tests/harnesses/createTestWorld';
 import type { PlayerInputFrame } from '@/src/gameplay/contracts/SimulationContracts';
@@ -18,8 +19,15 @@ import type { PlayerInputFrame } from '@/src/gameplay/contracts/SimulationContra
 const FIXED_DT = 1 / 60;
 const TICKS = 240;
 const SEED = 20261127;
-/** Recorded from this scripted run. Update only for an intentional gameplay change. */
-const GOLDEN_FIXED_TICK_HASH = 2_951_946_762;
+/**
+ * Recorded from this scripted run.
+ *
+ * Previous value (before AI-RNG hash coverage): 2_951_946_762.
+ * The change to 3_193_520_456 is hash *coverage*, not gameplay: `computeStateHash()` now also
+ * observes the AI/ballistic generator and the world-derived weapon, enemy and air child streams.
+ * No seed, draw count, AI decision or gameplay rule changed.
+ */
+const GOLDEN_FIXED_TICK_HASH = 3_193_520_456;
 /** The single tick whose input is altered in the divergence case (normally holding forward). */
 const DIVERGING_TICK = 15;
 
@@ -111,6 +119,30 @@ describe('Authoritative simulation determinism', () => {
 
     expect(diverged.clock.tickIndex).toBe(baseline.clock.tickIndex);
     expect(diverged.computeStateHash()).not.toBe(baseline.computeStateHash());
+  });
+
+  it('observes a draw from the AI generator even when no hashed gameplay field changes', () => {
+    // The AI/sensory/ballistic draws use `BallisticSolver.rng`, a generator separate from the world
+    // RNG. One extra draw there can change a shot without moving any value this hash already covers,
+    // which is exactly how lane W3 moved and added a draw while the golden pin stayed green.
+    const world = makeWorld();
+    const before = world.computeStateHash();
+    world.ballistics.rng.next();
+    expect(world.computeStateHash()).not.toBe(before);
+  });
+
+  it('observes a draw from every independent simulation stream', () => {
+    // These streams are constant-seeded (1337 / 777 / 42) and independent of the parent state, so
+    // hashing the world RNG alone does not cover weapon recoil, enemy decisions, or air-combat
+    // jitter. Constant seeding means they are deterministic across runs but do not vary with the
+    // world seed — a separate pre-existing property, not something this hash can fix.
+    const world = makeWorld();
+    const streams: SimulationRng[] = [world.weapons.rng, world.enemies.rng, world.airCombat.rng];
+    for (const stream of streams) {
+      const before = world.computeStateHash();
+      stream.next();
+      expect(world.computeStateHash()).not.toBe(before);
+    }
   });
 
   it('does not return the untouched starting hash after simulating', () => {

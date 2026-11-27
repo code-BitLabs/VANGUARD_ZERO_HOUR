@@ -1035,6 +1035,17 @@ export class SimulationWorld implements IResettable {
     hashInt(this.clock.tickIndex);
     hashInt(this.rng.getState());
 
+    // Separate generator streams do not advance the world RNG, so hashing it alone leaves AI and
+    // weapon randomness unprotected: a reordered or added draw there changes combat outcomes without
+    // touching any field below. The AI/sensory/ballistic draws live on `ballistics.rng`; weapons,
+    // enemies and air combat each own an independent stream. Those three are constant-seeded
+    // (1337 / 777 / 42), so they are deterministic but not controlled by the world seed — hashing
+    // them covers draw order, not seed variation.
+    hashInt(this.ballistics.rng.getState());
+    hashInt(this.weapons.rng.getState());
+    hashInt(this.enemies.rng.getState());
+    hashInt(this.airCombat.rng.getState());
+
     // Player state
     hashFloat(this.player.position.x);
     hashFloat(this.player.position.y);
