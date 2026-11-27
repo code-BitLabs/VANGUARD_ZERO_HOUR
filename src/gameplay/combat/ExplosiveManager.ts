@@ -378,15 +378,20 @@ export class ExplosiveManager implements IResettable {
   /**
    * Handles [C] press/release: places C4 when aiming at valid surface <=4.5m & slots remain;
    * otherwise (or when forceDetonate is true) triggers staggered remote detonation of all deployed C4.
+   *
+   * `actorAlive` is the boundary guard: a downed/dead actor can never plant or detonate ordnance,
+   * regardless of which layer dispatches the action.
    */
   handleC4Action(
     camera: THREE.PerspectiveCamera,
     collision: CollisionWorld,
     vehicles: VehicleManager,
     scope: ResourceScope | null,
+    actorAlive: boolean,
     forceDetonate = false,
     onAlert?: (text: string, durationSec?: number) => void
   ): 'placed' | 'detonating' | 'noop' {
+    if (!actorAlive) return 'noop';
     const activeCount = this.getActiveC4Count();
     if (!forceDetonate && this.c4Inventory > 0 && activeCount < ExplosiveManager.MAX_DEPLOYED_C4) {
       if (!this.previewValid) {
@@ -526,8 +531,10 @@ export class ExplosiveManager implements IResettable {
     spendRequisition: (amount: number) => boolean,
     sandboxAuthorized: boolean,
     scope: ResourceScope | null,
+    actorAlive: boolean,
     onAlert?: (text: string, durationSec?: number) => void
   ): boolean {
+    if (!actorAlive) return false;
     const bombId = this.getSelectedBombId();
     const prof = EXPLOSIVE_BY_ID[bombId];
 
@@ -563,8 +570,10 @@ export class ExplosiveManager implements IResettable {
     collision: CollisionWorld,
     requisitionPoints: number,
     sandboxAuthorized: boolean,
+    actorAlive: boolean,
     onAlert?: (text: string, durationSec?: number) => void
   ): boolean {
+    if (!actorAlive) return false;
     if (this.nukeUsed) {
       onAlert?.('TRIDENT-X ALREADY DEPLOYED THIS MISSION (MAX 1 PER MISSION)', 2.4);
       return false;
@@ -595,8 +604,10 @@ export class ExplosiveManager implements IResettable {
     spendRequisition: (amount: number) => boolean,
     sandboxAuthorized: boolean,
     scope: ResourceScope | null,
+    actorAlive: boolean,
     onAlert?: (text: string, durationSec?: number) => void
   ): boolean {
+    if (!actorAlive) return false;
     if (this.nukePendingConfirmSec <= 0 || this.nukeUsed) return false;
     const cost = EXPLOSIVE_BY_ID.strategic_nuclear_weapon.requisitionCost;
     if (!sandboxAuthorized && !spendRequisition(cost)) {

@@ -253,7 +253,7 @@ describe('Flight Physics, Gameplay Feel, Explosive Weapons & Advanced Diagnostic
     explosives.resupplyC4(4);
     for (let i = 0; i < 5; i++) {
       explosives.updatePreview(cam, collision, false);
-      explosives.handleC4Action(cam, collision, vehicles, 'mission:1');
+      explosives.handleC4Action(cam, collision, vehicles, 'mission:1', true);
     }
 
     // Max 4 deployed even if 5 attempts made
@@ -295,10 +295,10 @@ describe('Flight Physics, Gameplay Feel, Explosive Weapons & Advanced Diagnostic
     cam.updateMatrixWorld();
 
     // Denied if requisition insufficient and sandbox disabled
-    expect(explosives.requestStrategicNuke(cam, collision, 200, false)).toBe(false);
+    expect(explosives.requestStrategicNuke(cam, collision, 200, false, true)).toBe(false);
 
     // Step 1: Request with sufficient REQ
-    expect(explosives.requestStrategicNuke(cam, collision, 2000, false)).toBe(true);
+    expect(explosives.requestStrategicNuke(cam, collision, 2000, false, true)).toBe(true);
     expect(explosives.getOrdnanceHud(player.position, 2000, false).nukePendingConfirmSec).toBeGreaterThan(0);
 
     // Step 2: Confirm launch
@@ -309,14 +309,15 @@ describe('Flight Physics, Gameplay Feel, Explosive Weapons & Advanced Diagnostic
         return true;
       },
       false,
-      'mission:1'
+      'mission:1',
+      true
     );
     expect(confirmed).toBe(true);
     expect(spent).toBe(1500);
     expect(explosives.getTelemetrySummary().nukeUsed).toBe(true);
 
     // Cannot request a second time in same mission
-    expect(explosives.requestStrategicNuke(cam, collision, 5000, true)).toBe(false);
+    expect(explosives.requestStrategicNuke(cam, collision, 5000, true, true)).toBe(false);
 
     // Advance countdown + projectile descent until strategic detonation creates Fallout Zone
     const cb = makeCallbacks();
@@ -538,5 +539,40 @@ describe('Flight Physics, Gameplay Feel, Explosive Weapons & Advanced Diagnostic
     const damageTaken = startVitals - (player.health + player.armor);
     expect(damageTaken).toBeGreaterThan(0);
     expect(damageTaken).toBeLessThanOrEqual(28.01);
+  });
+
+  it('refuses C4, bomb strikes and strategic nukes when the acting player is not alive', () => {
+    collision.addStaticBox({
+      id: 'downed_wall',
+      minX: -5,
+      minY: 0,
+      minZ: -3,
+      maxX: 5,
+      maxY: 6,
+      maxZ: -2,
+      layer: COLLISION_LAYER.WORLD,
+    });
+    const cam = new THREE.PerspectiveCamera(75, 16 / 9, 0.1, 300);
+    cam.position.set(0, 1.6, 0);
+    cam.lookAt(0, 1.6, -2);
+    cam.updateMatrixWorld();
+
+    explosives.resupplyC4(2);
+    explosives.updatePreview(cam, collision, false);
+    const inventoryBefore = explosives.getC4Inventory();
+    expect(explosives.handleC4Action(cam, collision, vehicles, 'mission:1', false)).toBe('noop');
+    expect(explosives.getActiveC4Count()).toBe(0);
+    expect(explosives.getC4Inventory()).toBe(inventoryBefore);
+
+    expect(
+      explosives.callBombStrike(cam, collision, () => true, true, 'mission:1', false)
+    ).toBe(false);
+    expect(explosives.getTelemetrySummary().bombStrikesCalled).toBe(0);
+
+    expect(explosives.requestStrategicNuke(cam, collision, 5000, true, false)).toBe(false);
+    expect(explosives.getOrdnanceHud(player.position, 5000, true).nukePendingConfirmSec).toBe(0);
+
+    expect(explosives.confirmStrategicNuke(() => true, true, 'mission:1', false)).toBe(false);
+    expect(explosives.getTelemetrySummary().nukeUsed).toBe(false);
   });
 });
