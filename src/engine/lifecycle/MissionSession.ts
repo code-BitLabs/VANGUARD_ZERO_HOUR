@@ -130,6 +130,7 @@ export class MissionSession {
       simulationTick: ctx.simClock?.tickIndex,
       rngState: ctx.rng?.getState(),
       randomStreams: this.captureRandomStreams(ctx),
+      enemySpawnSequence: ctx.enemies.getSpawnSequence(),
     };
     return snapshot;
   }
@@ -190,7 +191,9 @@ export class MissionSession {
     if (ctx.simClock && ctx.snapshot?.simulationTick !== undefined) {
       ctx.simClock.reset(ctx.snapshot.simulationTick);
     }
-    // The shared restore helper keeps this path and the full-rebuild path on the same rule.
+    // The shared restore helper keeps this path and the full-rebuild path on the same rule. The
+    // spawn counter is *not* restored here: it is only meaningful once the attempt has been
+    // repopulated, so `CheckpointRestorer` applies it after the deployment has spawned.
     applyCheckpointRandomState(
       {
         world: ctx.rng,

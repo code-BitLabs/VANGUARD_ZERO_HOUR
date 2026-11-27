@@ -552,6 +552,10 @@ export class AirCombatManager implements IResettable {
 
   clear(): void {
     this.units = [];
+    // Per-mission counter, not application state: `seq` also seeds each unit's initial grace timer
+    // and fire timer, so leaving it monotonic made a second deployment's aircraft open fire on a
+    // different schedule than the first for the same mission and seed.
+    this.seq = 0;
     for (let i = 0; i < this._hitscanPool.length; i++) {
       this._hitscanPool[i].unit = null;
       this._hitscanPool[i].cb = null;

@@ -124,6 +124,19 @@ export class WeaponBallisticsCoordinator {
     private readonly projectiles: ProjectileManager
   ) {}
 
+  /**
+   * Returns the recoil/spread stream to its construction seed.
+   *
+   * `WeaponSystem` hands this coordinator a generator once, at construction, and keeps using it after
+   * `WeaponSystem.update` adopts the world stream for its own recoil state — so this is a stream no
+   * `SimulationWorld.resetRandomStreams()` entry reaches. Without the reset a mission inherits the
+   * previous mission's draw position, which moves the first shot's yaw drift and can change what the
+   * shot hits.
+   */
+  public resetRandomState(): void {
+    this.rng.resetToInitialSeed();
+  }
+
   public fireShot(ctx: FireShotContext): FireShotResult {
     const cfg = ctx.config;
     const animProf = WEAPON_ANIM_PROFILES[cfg.id];

@@ -49,8 +49,14 @@ function mapArchetypeToWeapon(archetype: EnemyArchetype, index: number): EnemyWe
 
 /**
  * Builds fully-formed hostile units (placement, rig acquisition, loadout, per-unit state) and
- * returns them for the manager to register. Unit identity counters live here so wave numbering
- * and `enemy_N` ids stay monotonic across mission restarts; registration stays with the registry.
+ * returns them for the manager to register. Unit identity counters live here; registration stays
+ * with the registry.
+ *
+ * Both counters are **mission-scoped, not application-scoped**. `seq` is simulation-visible beyond
+ * the id: the patrol yaw, `deathFallSign` and `flankParity` of every unit are derived from it, so a
+ * counter that carried across missions (or across a checkpoint restart) spawned the second run's
+ * units with the first run's facing and behaviour. It is therefore reset on mission teardown
+ * (`resetMissionCounters`) and rewound with the checkpoint (`restoreSequence`).
  */
 export class EnemyUnitSpawner {
   private seq = 0;
@@ -260,8 +266,35 @@ export class EnemyUnitSpawner {
     return spawned;
   }
 
-  /** Resets wave numbering only; unit ids stay monotonic so stale telemetry/paths never alias. */
-  resetWaveNumbering(): void {
+  /**
+   * Resets both per-mission identity counters.
+   *
+   * Called from `EnemyManager.clear()`, the teardown every mission transition funnels through, so a
+   * reused application-lifetime spawner numbers a mission's units exactly as a freshly constructed
+   * one would. Safe because `clear()` has already emptied the registry and every id the counter
+   * could collide with is gone.
+   */
+  resetMissionCounters(): void {
+    this.seq = 0;
     this.waveSeq = 0;
+  }
+
+  /** Sequence the next unit id will use; also the source of its spawn facing and behaviour parity. */
+  getSequence(): number {
+    return this.seq;
+  }
+
+  /**
+   * Rewinds the sequence to a checkpoint's value.
+   *
+   * Monotonic in one direction only: it never moves the counter *below* a value this deployment has
+   * already emitted. Both restart paths redeploy the attempt before the restore runs, so the clamp is
+   * what guarantees the next spawn cannot reuse a live `enemy_N` id. In practice the checkpoint was
+   * captured in an attempt that had spawned every wave the redeploy spawns, so the restored value is
+   * the higher one and the restore is exact.
+   */
+  restoreSequence(sequence: number): void {
+    if (!Number.isFinite(sequence)) return;
+    this.seq = Math.max(this.seq, Math.trunc(sequence));
   }
 }

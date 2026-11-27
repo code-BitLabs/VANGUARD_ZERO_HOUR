@@ -1095,6 +1095,10 @@ export class VehicleManager implements IResettable {
     }
     this._lockSlots.clear();
     this._blipPool.length = 0;
+    // Per-mission counter, not application state: `spawnSeq` derives each hostile vehicle's initial
+    // grace, turret cooldown and avoidance steer direction, so leaving it monotonic made a second
+    // deployment's vehicles behave differently on the same mission and seed.
+    this.seq = 0;
   }
 
   getPhysicsInspectorRows(): PhysicsBodyInspectorRow[] {

@@ -552,6 +552,10 @@ export class PlayerController implements IResettable {
     this.resetAcousticState();
     this.motor.reset();
     this.cameraRig.reset();
+    // The camera spring/shake stream is per-mission like every other simulation stream: the camera
+    // pose it jitters feeds the aim ray, so inheriting the previous mission's draw position made the
+    // first shots of the next mission (or of a restarted attempt) land elsewhere.
+    this.rng.resetToInitialSeed();
     // Same rationale as spawn(): a rebuilt world restarts the telemetry sequence at 0.
     this.appliedExplosionIds.clear();
     this.lastShotIdApplied = -1;
