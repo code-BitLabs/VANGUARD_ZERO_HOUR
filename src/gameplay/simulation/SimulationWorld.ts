@@ -1100,10 +1100,15 @@ export class SimulationWorld implements IResettable {
    * The world stream (`this.rng`) is deliberately excluded: its seed is mission-dependent
    * (`1337 + mission.id`) and the deployment reseeds it before `reset()` runs. Resetting it here
    * would overwrite the seed for the mission that is about to load.
+   *
+   * `weapons.rng` has to be checked rather than assumed: `WeaponSystem.update` adopts the rng the
+   * world injects, and the world injects `this.rng`, so from the first tick on the two are the same
+   * object. Rewinding it then rewound the world stream itself and discarded the seed the deployment
+   * had just written — every mission after the first silently started at the construction seed.
    */
   public resetRandomStreams(): void {
     this.ballistics.rng.resetToInitialSeed();
-    this.weapons.rng.resetToInitialSeed();
+    if (this.weapons.rng !== this.rng) this.weapons.rng.resetToInitialSeed();
     this.enemies.rng.resetToInitialSeed();
     this.airCombat.rng.resetToInitialSeed();
   }

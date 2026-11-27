@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { getMissionById } from '@/src/data/missions';
+import type { SimulationWorld } from '@/src/gameplay/simulation/SimulationWorld';
 import { buildComposedWorld } from '@/src/tests/composition/SimulationCompositionHarness';
 import { independentStreamStates, runMissionSegment } from './soak/missionCycling';
 import { runSoak } from './soak/runSoak';
@@ -83,6 +85,34 @@ describe('long-run soak of the composed world', () => {
   );
 
   /**
+   * R39's teardown fix rewound `weapons.rng`, but `WeaponSystem.update` adopts the world stream on
+   * the first tick, so `weapons.rng` and `rng` become one object. Rewinding it therefore rewound the
+   * world stream too and discarded the mission seed `GameEngine.startMission` writes *immediately
+   * before* the unload — every mission after the first started at the construction seed instead of
+   * `1337 + mission.id`, which is what the `resetRandomStreams` contract promises.
+   */
+  it('keeps the mission seed the deployment writes when the unload rewinds application-lifetime streams', () => {
+    const composed = buildComposedWorld({ deploymentMode: 'fireteam' });
+    const world = composed.world;
+    try {
+      // One mission segment first: `weapons.rng` only becomes the world stream after a tick, and the
+      // defect only exists once they are the same object.
+      runMissionSegment(world, 2, 30);
+      expect(world.weapons.rng).toBe(world.rng);
+
+      for (const missionId of [2, 3, 4]) {
+        const seed = 1337 + getMissionById(missionId).id;
+        // `GameEngine.startMission` order: seed, then unload (which is `world.reset()`).
+        world.rng.setSeed(seed);
+        world.reset();
+        expect(world.rng.getState()).toBe(seed);
+      }
+    } finally {
+      composed.dispose();
+    }
+  });
+
+  /**
    * KNOWN DEFECT (found by this soak, not fixed here — its fix changes spawn facing, and therefore
    * the pinned golden replay hash, which is a gameplay-visible change outside this lane):
    *
@@ -102,7 +132,7 @@ describe('long-run soak of the composed world', () => {
    */
   it.skip('replays a mission bit-identically after an in-place restart', () => {
     const composed = buildComposedWorld({ deploymentMode: 'fireteam' });
-    const world = composed.world;
+    const world: SimulationWorld = composed.world;
     try {
       const first = runMissionSegment(world, 3, 300);
       runMissionSegment(world, 2, 240);
