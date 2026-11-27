@@ -223,6 +223,8 @@ export class CheckpointRestorer {
       projectiles: deps.systems.projectiles,
       explosives: deps.systems.explosives,
       enemies: deps.systems.enemies,
+      weapons: deps.systems.weapons,
+      ballistics: deps.systems.ballistics,
       vehicles: deps.systems.vehicles,
       airCombat: deps.systems.airCombat,
       healthPickups: deps.systems.healthPickups,

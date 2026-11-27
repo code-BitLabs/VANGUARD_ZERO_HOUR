@@ -32,7 +32,11 @@ function makeCaptureContext(overrides: Partial<CheckpointCaptureContext> = {}) {
         activeWeaponId: 'rifle',
         weaponAmmoState: {},
       }),
+      rng: { getState: () => 5555 },
     },
+    enemies: { rng: { getState: () => 6666 } },
+    airCombat: { rng: { getState: () => 7777 } },
+    ballistics: { rng: { getState: () => 8888 } },
     explosives: { getC4Inventory: () => 1 },
     sustainment: { captureSnapshot: () => ({ stations: [] }) },
     disableCheckpoints: false,
@@ -54,6 +58,12 @@ describe('MissionSession', () => {
     expect(snapshot?.scoreAtCheckpoint).toBe(500);
     expect(snapshot?.simulationTick).toBe(42);
     expect(snapshot?.rngState).toBe(1234);
+    expect(snapshot?.randomStreams).toEqual({
+      ballistics: 8888,
+      weapons: 5555,
+      enemies: 6666,
+      airCombat: 7777,
+    });
   });
 
   it('returns no snapshot when checkpoints are disabled by modifiers', () => {

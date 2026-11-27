@@ -1094,6 +1094,25 @@ export class SimulationWorld implements IResettable {
     return hash >>> 0;
   }
 
+  /**
+   * Returns every independent simulation stream to the seed it was constructed with.
+   *
+   * The managers that own these streams are application-lifetime: they survive a mission unload,
+   * so without this the next mission inherits the previous mission's draw position and its recoil,
+   * AI decisions and air jitter depend on how long the previous mission ran. Called from `reset()`,
+   * the one teardown path every mission transition funnels through.
+   *
+   * The world stream (`this.rng`) is deliberately excluded: its seed is mission-dependent
+   * (`1337 + mission.id`) and the deployment reseeds it before `reset()` runs. Resetting it here
+   * would overwrite the seed for the mission that is about to load.
+   */
+  public resetRandomStreams(): void {
+    this.ballistics.rng.resetToInitialSeed();
+    this.weapons.rng.resetToInitialSeed();
+    this.enemies.rng.resetToInitialSeed();
+    this.airCombat.rng.resetToInitialSeed();
+  }
+
   public reset(): void {
     // Mission teardown must keep the *live* deployment context: an in-place reset that hard-coded
     // the solo director off silently disabled solo adaptation and restored mission 1 / 'normal'
@@ -1108,6 +1127,10 @@ export class SimulationWorld implements IResettable {
     for (let i = 0; i < this.resettables.length; i++) {
       this.resettables[i].reset();
     }
+    // The managers above reset their gameplay state but not their random streams: those are
+    // application-lifetime, so a mission transition must rewind them explicitly or mission 2 starts
+    // mid-history.
+    this.resetRandomStreams();
     this.encounterDirector.reset(1);
     this.soloDirector.reset(soloActive, missionId, difficulty);
     this.probeCounters.reset();
