@@ -592,4 +592,24 @@ describe('Architecture Fitness Gates (Rules A, A2, B, C, E, F)', () => {
     const BASELINE = 162; // measured 2026-11-26; may only decrease
     expect(zeroCaller).toBeLessThanOrEqual(BASELINE);
   });
+
+  it('Rule N: swallow-only catch blocks may not increase (ratchet)', () => {
+    // A catch whose body is empty (comments do not count) discards the failure: the player sees nothing and
+    // the team cannot diagnose it. 76 such sites remain; the count may only go down. Lowering it requires a
+    // real handler (log, rethrow, fallback, telemetry) - never deleting the catch itself.
+    const BASELINE = 76; // measured at 2026-11-27; may only decrease
+    const EMPTY_CATCH_RE = /catch\s*(?:\([^)]*\))?\s*\{([^}]*)\}/g;
+    let swallowed = 0;
+
+    for (const file of absFiles) {
+      const rel = toRel(file);
+      if (rel.includes('/tests/')) continue;
+      const content = fs.readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
+      for (const match of content.matchAll(EMPTY_CATCH_RE)) {
+        if (match[1].trim() === '') swallowed++;
+      }
+    }
+
+    expect(swallowed).toBeLessThanOrEqual(BASELINE);
+  });
 });

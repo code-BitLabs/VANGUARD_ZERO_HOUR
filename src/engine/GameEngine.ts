@@ -303,8 +303,7 @@ export class GameEngine implements GameCommandPort {
         weaponAttachments: this.stores.progression.save.weaponAttachments,
       }),
       spendRequisition: (cost) => this.stores.progression.spendRequisition(cost),
-      getUpgradeLevel: (wId, stat) =>
-        this.stores.progression.getUpgradeLevel(wId as any, stat as any),
+      getUpgradeLevel: (wId, stat) => this.stores.progression.getUpgradeLevel(wId, stat),
     });
     this.impactPresentation = new ImpactPresentationService({
       collisionWorld: this.collisionWorld,

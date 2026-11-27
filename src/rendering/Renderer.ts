@@ -368,7 +368,11 @@ export class EngineRenderer {
       'webglcontextrestored',
       () => {
         const gl = this.renderer.getContext() as WebGL2RenderingContext;
-        this.gpuTimerExt = gl?.getExtension?.('EXT_disjoint_timer_query_webgl2') as any ?? null;
+        const timerExt = gl?.getExtension?.('EXT_disjoint_timer_query_webgl2') as {
+          TIME_ELAPSED_EXT: number;
+          GPU_DISJOINT_EXT: number;
+        } | null;
+        this.gpuTimerExt = timerExt ?? null;
         this.pendingGpuQueries.length = 0;
         this.buildEnvironment();
         if (!this.isSoftwareGl) {
