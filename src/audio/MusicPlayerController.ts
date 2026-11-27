@@ -6,6 +6,7 @@ import {
   MusicTrackMetadata,
 } from './MusicCatalog';
 import { MusicSynthWorkerClient } from './MusicSynthWorkerClient';
+import { ignoreSafely } from '@/src/core/safeIgnore';
 
 export type MusicRepeatMode = 'all' | 'one' | 'off';
 
@@ -260,8 +261,9 @@ export class MusicPlayerController {
       if (this.ctx.state === 'suspended') {
         try {
           await this.ctx.resume();
-        } catch {
-          // Browser autoplay policy may hold context suspended until user gesture
+        } catch (error) {
+          // Autoplay policy can hold the context suspended until the next user gesture.
+          ignoreSafely('music:resume-context', error);
         }
       }
       if (epoch !== this.playbackEpoch) return false;
@@ -432,14 +434,14 @@ export class MusicPlayerController {
       src.onended = null;
       try {
         src.stop();
-      } catch {
-        // already stopped
+      } catch (error) {
+        ignoreSafely('music:source-stop', error);
       }
       try {
         src.disconnect();
         trackGain.disconnect();
-      } catch {
-        // already disconnected
+      } catch (error) {
+        ignoreSafely('music:source-teardown', error);
       }
     };
 
@@ -823,8 +825,8 @@ export class MusicPlayerController {
     this.synthWorker.dispose();
     try {
       this.duckGainNode?.disconnect();
-    } catch {
-      // Already disconnected
+    } catch (error) {
+      ignoreSafely('music:dispose-teardown', error);
     }
     this.duckGainNode = null;
     this.outputNode = null;

@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { ignoreSafely } from '@/src/core/safeIgnore';
 import { Car, Maximize2, User } from 'lucide-react';import { TouchControlId, VehicleTouchControlId } from '@/src/schemas/settings.schema';
 import { useSettingsStore } from '@/src/stores/settingsStore';
 import {
@@ -223,21 +224,25 @@ export function MobileControlLayoutPreview({
                     e.stopPropagation();
                     try {
                       e.currentTarget.setPointerCapture(e.pointerId);
-                    } catch {
-                      // Ignore
+                    } catch (error) {
+                      ignoreSafely('hud-preview:infantry-capture', error);
                     }
                     setDraggingInfantryId(ctrl.id);
                   }}
                   onPointerUp={(e) => {
                     try {
                       e.currentTarget.releasePointerCapture(e.pointerId);
-                    } catch {}
+                    } catch (error) {
+                      ignoreSafely('hud-preview:infantry-release', error);
+                    }
                     setDraggingInfantryId(null);
                   }}
                   onPointerCancel={(e) => {
                     try {
                       e.currentTarget.releasePointerCapture(e.pointerId);
-                    } catch {}
+                    } catch (error) {
+                      ignoreSafely('hud-preview:infantry-release', error);
+                    }
                     setDraggingInfantryId(null);
                   }}
                   style={{
@@ -286,21 +291,25 @@ export function MobileControlLayoutPreview({
                     e.stopPropagation();
                     try {
                       e.currentTarget.setPointerCapture(e.pointerId);
-                    } catch {
-                      // Ignore
+                    } catch (error) {
+                      ignoreSafely('hud-preview:vehicle-capture', error);
                     }
                     setDraggingVehicleId(ctrl.id);
                   }}
                   onPointerUp={(e) => {
                     try {
                       e.currentTarget.releasePointerCapture(e.pointerId);
-                    } catch {}
+                    } catch (error) {
+                      ignoreSafely('hud-preview:vehicle-release', error);
+                    }
                     setDraggingVehicleId(null);
                   }}
                   onPointerCancel={(e) => {
                     try {
                       e.currentTarget.releasePointerCapture(e.pointerId);
-                    } catch {}
+                    } catch (error) {
+                      ignoreSafely('hud-preview:vehicle-release', error);
+                    }
                     setDraggingVehicleId(null);
                   }}
                   style={{

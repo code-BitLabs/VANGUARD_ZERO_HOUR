@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { ignoreSafely } from '@/src/core/safeIgnore';
 
 // Vendor-prefixed document extensions
 interface VendorDocument extends Document {
@@ -84,12 +85,12 @@ export async function requestAppFullscreen(
         screen.orientation &&
         typeof screen.orientation.lock === 'function'
       ) {
-        screen.orientation.lock('landscape').catch(() => {
-          // Gracefully ignore rejected orientation lock
+        screen.orientation.lock('landscape').catch((error: unknown) => {
+          ignoreSafely('fullscreen:lock-orientation', error);
         });
       }
-    } catch {
-      // Ignore orientation lock failures
+    } catch (error) {
+      ignoreSafely('fullscreen:lock-orientation', error);
     }
 
     notifyFullscreenListeners();
@@ -102,8 +103,9 @@ export async function requestAppFullscreen(
         notifyFullscreenListeners();
         return true;
       }
-    } catch {
-      // User declined or policy blocked fullscreen; game remains completely playable
+    } catch (error) {
+      // User declined or policy blocked fullscreen; the game stays playable.
+      ignoreSafely('fullscreen:request', error);
     }
     return false;
   }
@@ -138,13 +140,13 @@ export async function exitAppFullscreen(): Promise<void> {
       ) {
         screen.orientation.unlock();
       }
-    } catch {
-      // Ignore
+    } catch (error) {
+      ignoreSafely('fullscreen:unlock-orientation', error);
     }
 
     notifyFullscreenListeners();
-  } catch {
-    // Graceful failure
+  } catch (error) {
+    ignoreSafely('fullscreen:exit', error);
   }
 }
 
