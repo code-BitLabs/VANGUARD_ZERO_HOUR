@@ -406,7 +406,7 @@ describe('VANGUARD: ZERO HOUR — Player Feedback Repairs (FND-14 through FND-19
       expect(weapons.shotsFired).toBe(0);
 
       // Verify ExplosiveManager self-damage cap (<= 45 HP) and solid wall occlusion
-      const explosives = new ExplosiveManager(vfx, audio, projectiles, telemetry);
+      const explosives = new ExplosiveManager(audio, projectiles, telemetry);
       const coordinator = new CombatEngagementCoordinator(telemetry);
       const ballistics = new BallisticSolver(vfx, telemetry);
       const enemies = new EnemyManager(

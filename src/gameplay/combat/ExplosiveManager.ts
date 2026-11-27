@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import { AudioManager } from '@/src/audio/AudioManager';
 import type { IResettable } from '@/src/core/contracts/IResettable';
 import { ResourceScope } from '@/src/core/ResourceManager';
-import { VFXPool } from '@/src/effects/VFXPool';
 import { CollisionWorld, RayHit } from '@/src/physics/CollisionWorld';
 import { COLLISION_LAYER } from '@/src/physics/SpatialHash';
 import {
@@ -137,7 +136,6 @@ export class ExplosiveManager implements IResettable {
   public rng: SimulationRng = new SimulationRng(888);
 
   constructor(
-    private readonly vfx: VFXPool,
     private readonly audio: AudioManager,
     private readonly projectiles: ProjectileManager,
     private readonly telemetry?: CombatTelemetryRecorder
@@ -728,8 +726,8 @@ export class ExplosiveManager implements IResettable {
         this.c4Detonations++;
 
         const prof = EXPLOSIVE_BY_ID.c4_charge;
-        this.vfx.spawnExplosion(c.worldPos.x, c.worldPos.y, c.worldPos.z, 1.8);
-        this.audio.playSpatial('explosion', c.worldPos.x, c.worldPos.y, c.worldPos.z, 9, 0.95);
+        // Blast effect and cue are presentation: the presenter owns them (and no-ops when headless).
+        this.visualPresenter?.spawnChargeDetonation(c.worldPos.x, c.worldPos.y, c.worldPos.z);
 
         this.resolveExplosion(
           {

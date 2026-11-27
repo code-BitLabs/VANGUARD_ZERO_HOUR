@@ -12,7 +12,8 @@ export interface ExplosiveSurfaceNormal {
 
 /**
  * Rendering boundary for explosive ordnance presentation: the C4 placement wireframe, planted
- * charges, their status LED, the airstrike ground rings and the strategic-nuke detonation effect.
+ * charges, their status LED, the airstrike ground rings, and the detonation effects for a placed
+ * C4 charge and the strategic nuke.
  *
  * Implementations own every mesh, geometry, material, scene membership and `ResourceManager`
  * registration. `ExplosiveManager` owns placement validity, fuses, detonation, chain reactions and
@@ -75,6 +76,13 @@ export interface IExplosiveVisualPresenter {
     falloutRadiusMeters: number,
     reducedMotion: boolean
   ): void;
+
+  /**
+   * Plays the one-shot detonation presentation for a placed C4 charge at `x,y,z`: the blast effect
+   * at the charge's fixed visual scale plus its spatial audio cue. The cue's distance/volume are
+   * presentation constants owned by the implementation, not gameplay values.
+   */
+  spawnChargeDetonation(x: number, y: number, z: number): void;
 
   /** Releases every resource this presenter registered and removes any visual still in the scene. */
   dispose(): void;

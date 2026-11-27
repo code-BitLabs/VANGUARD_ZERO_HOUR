@@ -85,7 +85,7 @@ describe('Weapon and explosive contracts', () => {
       telemetry
     );
     destruction = new DestructionSystem(collision.physicsWorld, vfx, audio);
-    explosives = new ExplosiveManager(vfx, audio, projectiles, telemetry);
+    explosives = new ExplosiveManager(audio, projectiles, telemetry);
     camera = new THREE.PerspectiveCamera(75, 16 / 9, 0.1, 300);
     camera.position.set(0, 1.6, 0);
     camera.lookAt(0, 1.6, -2);

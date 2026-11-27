@@ -182,7 +182,7 @@ describe('Environment-Gated Dev Mode & Memory Leak Prevention', () => {
     const vfx = new VFXPool(scene, rm);
     const audio = new AudioManager(rm, SettingsBundleSchema.parse({}).audio);
     const proj = new ProjectileManager(vfx, audio);
-    const explosives = new ExplosiveManager(vfx, audio, proj);
+    const explosives = new ExplosiveManager(audio, proj);
     explosives.setVisualPresenter(new ExplosiveVisualPresenter(scene, rm, vfx, audio));
     const weapons = new WeaponSystem(
       vmScene,

@@ -19,6 +19,12 @@ const STRIKE_MARKER_LIFT_METERS = 0.2;
 const STRIKE_MARKER_PULSE_RATE = 12;
 const STRIKE_MARKER_PULSE_DEPTH = 0.16;
 
+/** Visual scale of a placed charge's blast; the charge is a small, local effect next to a nuke. */
+const CHARGE_DETONATION_SCALE = 1.8;
+/** Spatial cue reach and loudness for that blast, in metres and 0..1. */
+const CHARGE_DETONATION_CUE_MAX_DISTANCE = 9;
+const CHARGE_DETONATION_CUE_VOLUME = 0.95;
+
 /** Local up axis; only ever read (quaternion helpers do not mutate their arguments). */
 const LOCAL_UP = new THREE.Vector3(0, 1, 0);
 
@@ -195,6 +201,19 @@ export class ExplosiveVisualPresenter implements IExplosiveVisualPresenter {
     // or released by this presenter; `dispose` stays limited to what it registers itself.
     this.vfx.spawnStrategicNukeVfx(x, y, z, reducedMotion, falloutRadiusMeters);
     this.audio.play2D('nuke_detonation', 10, 0.96);
+  }
+
+  public spawnChargeDetonation(x: number, y: number, z: number): void {
+    // Pooled effect, engine-lifetime: the presenter registers nothing for it, same as the nuke.
+    this.vfx.spawnExplosion(x, y, z, CHARGE_DETONATION_SCALE);
+    this.audio.playSpatial(
+      'explosion',
+      x,
+      y,
+      z,
+      CHARGE_DETONATION_CUE_MAX_DISTANCE,
+      CHARGE_DETONATION_CUE_VOLUME
+    );
   }
 
   public dispose(): void {
