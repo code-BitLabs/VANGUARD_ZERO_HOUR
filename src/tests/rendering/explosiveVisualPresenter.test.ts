@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AudioManager } from '@/src/audio/AudioManager';
-import { ResourceManager } from '@/src/core/ResourceManager';
+import { ResourceManager, type ResourceScope } from '@/src/core/ResourceManager';
 import { VFXPool } from '@/src/effects/VFXPool';
 import { AirCombatManager } from '@/src/gameplay/vehicles/AirCombatManager';
 import { CombatEngagementCoordinator } from '@/src/gameplay/combat/CombatEngagementCoordinator';
@@ -12,6 +12,10 @@ import { PlayerController } from '@/src/gameplay/player/PlayerController';
 import { ProjectileManager } from '@/src/gameplay/combat/ProjectileManager';
 import { VehicleManager } from '@/src/gameplay/vehicles/VehicleManager';
 import { ExplosiveVisualPresenter } from '@/src/rendering/ExplosiveVisualPresenter';
+import type {
+  ExplosiveSurfaceNormal,
+  IExplosiveVisualPresenter,
+} from '@/src/gameplay/contracts/ExplosiveVisualContracts';
 import { CollisionWorld } from '@/src/physics/CollisionWorld';
 import { COLLISION_LAYER } from '@/src/physics/SpatialHash';
 import { AudioSettingsSchema } from '@/src/schemas/settings.schema';
@@ -45,6 +49,8 @@ function requireGroup(scene: THREE.Scene, name: string): THREE.Group {
 interface Rig {
   scene: THREE.Scene;
   resources: ResourceManager;
+  vfx: VFXPool;
+  audio: AudioManager;
   collision: CollisionWorld;
   camera: THREE.PerspectiveCamera;
   player: PlayerController;
@@ -53,6 +59,50 @@ interface Rig {
   airCombat: AirCombatManager;
   destruction: DestructionSystem;
   explosives: ExplosiveManager;
+}
+
+/** Records only what the nuke seam is judged on; every other presenter call is a no-op. */
+class RecordingPresenter implements IExplosiveVisualPresenter {
+  public readonly nukeBlasts: {
+    x: number;
+    y: number;
+    z: number;
+    falloutRadiusMeters: number;
+    reducedMotion: boolean;
+  }[] = [];
+
+  public showPreview(_x: number, _y: number, _z: number, _normal: ExplosiveSurfaceNormal): void {}
+  public hidePreview(): void {}
+  public addPlantedC4(
+    _id: string,
+    _x: number,
+    _y: number,
+    _z: number,
+    _normal: ExplosiveSurfaceNormal,
+    _scope: ResourceScope | null
+  ): void {}
+  public syncPlantedC4Transform(_id: string, _x: number, _y: number, _z: number, _yaw: number): void {}
+  public setPlantedC4LedVisible(_id: string, _visible: boolean): void {}
+  public removePlantedC4(_id: string): void {}
+  public addStrikeMarker(
+    _id: string,
+    _x: number,
+    _y: number,
+    _z: number,
+    _scope: ResourceScope | null
+  ): void {}
+  public pulseStrikeMarker(_id: string, _remainingSec: number): void {}
+  public removeStrikeMarker(_id: string): void {}
+  public spawnStrategicNukeBlast(
+    x: number,
+    y: number,
+    z: number,
+    falloutRadiusMeters: number,
+    reducedMotion: boolean
+  ): void {
+    this.nukeBlasts.push({ x, y, z, falloutRadiusMeters, reducedMotion });
+  }
+  public dispose(): void {}
 }
 
 /** Minimal but real stack: the detonation path touches every one of these collaborators. */
@@ -82,7 +132,7 @@ function makeRig(withPresenter: boolean): Rig {
   const destruction = new DestructionSystem(collision.physicsWorld, vfx, audio);
   const explosives = new ExplosiveManager(vfx, audio, projectiles, telemetry);
   if (withPresenter) {
-    explosives.setVisualPresenter(new ExplosiveVisualPresenter(scene, resources));
+    explosives.setVisualPresenter(new ExplosiveVisualPresenter(scene, resources, vfx, audio));
   }
 
   collision.addStaticBox({
@@ -104,6 +154,8 @@ function makeRig(withPresenter: boolean): Rig {
   return {
     scene,
     resources,
+    vfx,
+    audio,
     collision,
     camera,
     player,
@@ -206,5 +258,87 @@ describe('ExplosiveVisualPresenter seam', () => {
     expect(() => tick(headless, 90)).not.toThrow();
     expect(headless.explosives.getActiveC4Count()).toBe(0);
     expect(headless.explosives.getTelemetrySummary().c4Detonations).toBe(1);
+  });
+});
+
+/** The fallout hazard radius the TRIDENT-X leaves behind, in metres. */
+const NUKE_FALLOUT_RADIUS_METERS = 75;
+
+/** Resolves a strategic blast at the origin through the same path a delivered nuke takes. */
+function detonateStrategicNuke(rig: Rig, reducedMotion: boolean): void {
+  rig.explosives.resolveExplosion(
+    {
+      explosiveId: 'strategic_nuclear_weapon',
+      category: 'strategic_nuclear',
+      x: 0,
+      y: 1,
+      z: 0,
+      innerRadius: 35,
+      radius: 95,
+      damage: 2400,
+      falloffExponent: 1.1,
+      vehicleDamageMultiplier: 3,
+      destructionPower: 10,
+      fromPlayer: false,
+      sourceUnitId: 'strategic_command',
+      sourceSquadId: 'player',
+      sourceDomain: 'air',
+    },
+    rig.player,
+    rig.collision,
+    rig.enemies,
+    rig.vehicles,
+    rig.airCombat,
+    rig.destruction,
+    reducedMotion,
+    makeCallbacks()
+  );
+}
+
+describe('Strategic nuke detonation presentation seam', () => {
+  let rig: Rig;
+
+  beforeEach(() => {
+    rig = makeRig(true);
+  });
+
+  it('asks the presenter for exactly one blast, with the epicentre and the fallout radius', () => {
+    const recorder = new RecordingPresenter();
+    rig.explosives.setVisualPresenter(recorder);
+
+    detonateStrategicNuke(rig, true);
+
+    expect(recorder.nukeBlasts).toHaveLength(1);
+    expect(recorder.nukeBlasts[0]).toEqual({
+      x: 0,
+      y: 1,
+      z: 0,
+      falloutRadiusMeters: NUKE_FALLOUT_RADIUS_METERS,
+      reducedMotion: true,
+    });
+    // The manager still owns the hazard zone itself; only the effect crossed the seam.
+    expect(rig.explosives.getTelemetrySummary().falloutActive).toBe(true);
+  });
+
+  it('spawns the real nuke VFX and the detonation cue once through the real presenter', () => {
+    const vfxSpy = vi.spyOn(rig.vfx, 'spawnStrategicNukeVfx');
+    const playSpy = vi.spyOn(rig.audio, 'play2D');
+
+    detonateStrategicNuke(rig, false);
+
+    expect(vfxSpy).toHaveBeenCalledTimes(1);
+    expect(vfxSpy).toHaveBeenCalledWith(0, 1, 0, false, NUKE_FALLOUT_RADIUS_METERS);
+    const detonationCues = playSpy.mock.calls.filter(([soundId]) => soundId === 'nuke_detonation');
+    expect(detonationCues).toHaveLength(1);
+  });
+
+  it('detonates with no presenter attached: no throw, and the blast damage still lands', () => {
+    const headless = makeRig(false);
+    const vitalsBefore = headless.player.health + headless.player.armor;
+
+    expect(() => detonateStrategicNuke(headless, false)).not.toThrow();
+
+    expect(headless.player.health + headless.player.armor).toBeLessThan(vitalsBefore);
+    expect(headless.explosives.getTelemetrySummary().falloutActive).toBe(true);
   });
 });

@@ -11,8 +11,8 @@ export interface ExplosiveSurfaceNormal {
 }
 
 /**
- * Rendering boundary for explosive ordnance visuals: the C4 placement wireframe, planted charges,
- * their status LED and the airstrike ground rings.
+ * Rendering boundary for explosive ordnance presentation: the C4 placement wireframe, planted
+ * charges, their status LED, the airstrike ground rings and the strategic-nuke detonation effect.
  *
  * Implementations own every mesh, geometry, material, scene membership and `ResourceManager`
  * registration. `ExplosiveManager` owns placement validity, fuses, detonation, chain reactions and
@@ -61,6 +61,20 @@ export interface IExplosiveVisualPresenter {
   pulseStrikeMarker(id: string, remainingSec: number): void;
   /** Removes one airstrike ring. Missing ids are a no-op. */
   removeStrikeMarker(id: string): void;
+
+  /**
+   * Plays the one-shot detonation presentation for a strategic nuclear blast at `x,y,z`: the fireball,
+   * shockwave, stem and fallout ring, plus the detonation audio cue. `falloutRadiusMeters` is the
+   * hazard radius gameplay left behind, so the ring matches the zone the blast actually created.
+   * `reducedMotion` is the same settings flag the rest of the presentation honours.
+   */
+  spawnStrategicNukeBlast(
+    x: number,
+    y: number,
+    z: number,
+    falloutRadiusMeters: number,
+    reducedMotion: boolean
+  ): void;
 
   /** Releases every resource this presenter registered and removes any visual still in the scene. */
   dispose(): void;

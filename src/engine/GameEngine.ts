@@ -390,10 +390,11 @@ export class GameEngine implements GameCommandPort {
       this.resourceManager
     );
     this.world.projectiles.setPresenter(projectilePresenter);
-    // Same rule for ordnance visuals: the explosive manager keeps placement/fuse/detonation logic
-    // and this presenter owns the C4 wireframe, charge meshes and airstrike rings.
+    // Same rule for ordnance presentation: the explosive manager keeps placement/fuse/detonation
+    // logic and this presenter owns the C4 wireframe, charge meshes, airstrike rings and the
+    // strategic-nuke detonation effect (visual + cue).
     this.world.explosives.setVisualPresenter(
-      new ExplosiveVisualPresenter(this.renderer.scene, this.resourceManager)
+      new ExplosiveVisualPresenter(this.renderer.scene, this.resourceManager, this.vfx, this.audio)
     );
     // The charred-wreck material is only drawn once a vehicle dies; this probe compiles its shader
     // program at mission load instead of during combat.
