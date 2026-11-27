@@ -68,6 +68,19 @@ export interface ExplosionDamageResult {
 }
 
 /**
+ * Vertical offsets (metres, relative to the target's chest point) of the three blast occlusion
+ * samples. Blast rays start at the explosion centre, so these three heights are what distinguishes a
+ * blast that clears low cover from one that is stopped by it.
+ *
+ * Frozen and hoisted out of `checkOcclusion`, which runs per target per explosion: rebuilding the
+ * array there allocated a fresh array for every entity caught in every blast. The values and their
+ * order are blast geometry, not an implementation detail - re-spacing or sorting them changes damage.
+ */
+const BLAST_SAMPLE_OFFSETS: readonly [number, number, number] = Object.freeze([
+  -0.45, 0.0, 0.55,
+] as const);
+
+/**
  * Stage 4 & Batch R3A: Dedicated mediator for computing bounded radial blast physics,
  * geometry occlusion falloff, entity damage attribution, and cascade destructible chains.
  * Fully deterministic and decouples damage distribution from ExplosiveManager resource management.
@@ -123,12 +136,11 @@ export class ExplosionDamageMediator {
 
     const checkOcclusion = (tx: number, ty: number, tz: number): number => {
       if (isStrategic) return 1.0;
-      const sampleOffsets = [-0.45, 0.0, 0.55];
       let totalFactor = 0;
       let anyBlocked = false;
 
-      for (let s = 0; s < sampleOffsets.length; s++) {
-        const sy = ty + sampleOffsets[s];
+      for (let s = 0; s < BLAST_SAMPLE_OFFSETS.length; s++) {
+        const sy = ty + BLAST_SAMPLE_OFFSETS[s];
         const dx = tx - ev.x;
         const dy = sy - (ev.y + 0.35);
         const dz = tz - ev.z;
@@ -169,7 +181,7 @@ export class ExplosionDamageMediator {
       if (anyBlocked) {
         occludedCount++;
       }
-      return totalFactor / sampleOffsets.length;
+      return totalFactor / BLAST_SAMPLE_OFFSETS.length;
     };
 
     const shakeRange = isStrategic ? ev.radius * 2.5 : ev.radius * 1.5;
