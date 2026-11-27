@@ -43,6 +43,7 @@ import {
   PlannerOperatorSnapshot,
   SharedFriendlyThreatBoard,
 } from './SquadTacticalPlanner';
+import type { OperatorMicroState } from './SquadTacticalPlanner';
 
 import { SquadVisualRigSync } from './SquadVisualRigSync';
 import { SquadCombatCoordinator } from './SquadCombatCoordinator';
@@ -74,6 +75,7 @@ import type {
   SquadTelemetryEventBatch,
   SquadFrameOutput,
   FriendlyOperatorRuntime,
+  SquadOperatorCheckpoint,
 } from './SquadTypes';
 import {
   DOWNED_WINDOW_BY_DIFFICULTY,
@@ -105,6 +107,24 @@ interface SquadUpdateParams {
 interface SquadTickScratch {
   maxDisplacementThisTick: number;
   friendlySuppressorActive: boolean;
+}
+
+/**
+ * Micro-states that point at something the fresh deployment has not rebuilt (a vehicle seat or a
+ * rescue channel). Restoring one across a checkpoint restart would leave the operator frozen on a
+ * target that no longer exists, so they are rebuilt by the planner instead.
+ */
+const REDEPLOY_TRANSIENT_MICRO_STATES: ReadonlySet<OperatorMicroState> = new Set([
+  'IN_VEHICLE',
+  'BOARD_VEHICLE',
+  'RESCUE_ALLY',
+  'STABILIZE_ALLY',
+]);
+
+/** Restored snapshot value clamped into [min, max]; non-finite input keeps the deployed value. */
+function clampRestoredValue(value: number, min: number, max: number, fallback: number): number {
+  if (!Number.isFinite(value)) return fallback;
+  return Math.min(max, Math.max(min, value));
 }
 
 export class FriendlySquadManager implements IResettable {
@@ -253,8 +273,7 @@ export class FriendlySquadManager implements IResettable {
     if (params.scene && params.resourceManager && params.scope) {
       this.boundScene = params.scene;
       this.visualPalette = new FriendlySquadVisualPalette(params.resourceManager, params.scope);
-      this.squadGroup = new THREE.Group();
-      this.squadGroup.name = 'FriendlySquadRoot';
+      this.squadGroup = this.visualPalette.buildSquadRoot();
       params.scene.add(this.squadGroup);
 
       // Small pool of 3 reusable command beacons
@@ -1280,6 +1299,78 @@ export class FriendlySquadManager implements IResettable {
 
   getOperators(): readonly FriendlyOperatorRuntime[] {
     return this.operators;
+  }
+
+  /**
+   * Serialisable fireteam state for a mission checkpoint (companion of `restoreCheckpointState`).
+   * Life state is the only micro-state a redeploy cannot re-derive, so DOWNED/MIA must round-trip
+   * exactly; every other state is re-planned from the fresh deployment.
+   */
+  captureCheckpointState(): SquadOperatorCheckpoint[] {
+    return this.operators.map((op) => ({
+      id: op.id,
+      health: op.health,
+      armor: op.armor,
+      state: op.state,
+      bleedoutRemainingSec: op.bleedoutRemainingSec,
+      reviveChargesRemaining: op.reviveChargesRemaining,
+      killsThisOp: op.killsThisOp,
+      revivesThisOp: op.revivesThisOp,
+    }));
+  }
+
+  /**
+   * Applies a checkpoint's fireteam state to the squad the checkpoint restart just deployed.
+   * Records match by operator id: an operator the snapshot does not mention keeps its deployed
+   * state, and an unknown id is ignored — a snapshot never spawns an operator.
+   */
+  restoreCheckpointState(records: readonly SquadOperatorCheckpoint[]): void {
+    if (records.length === 0) return;
+
+    const recordsById = new Map<string, SquadOperatorCheckpoint>();
+    for (let i = 0; i < records.length; i++) {
+      recordsById.set(records[i].id, records[i]);
+    }
+
+    for (let i = 0; i < this.operators.length; i++) {
+      const op = this.operators[i];
+      const record = recordsById.get(op.id);
+      if (!record) continue;
+
+      const maxReviveCharges = SQUAD_ARCHETYPE_FLYWEIGHTS[op.role].autonomousReviveCharges;
+      op.health = clampRestoredValue(record.health, 0, op.maxHealth, op.health);
+      op.armor = clampRestoredValue(record.armor, 0, op.maxArmor, op.armor);
+      op.reviveChargesRemaining = Math.round(
+        clampRestoredValue(
+          record.reviveChargesRemaining,
+          0,
+          maxReviveCharges,
+          op.reviveChargesRemaining
+        )
+      );
+      op.killsThisOp = Math.round(
+        clampRestoredValue(record.killsThisOp, 0, Number.MAX_SAFE_INTEGER, op.killsThisOp)
+      );
+      op.revivesThisOp = Math.round(
+        clampRestoredValue(record.revivesThisOp, 0, Number.MAX_SAFE_INTEGER, op.revivesThisOp)
+      );
+
+      const restoredState = REDEPLOY_TRANSIENT_MICRO_STATES.has(record.state)
+        ? 'EXECUTE_FORMATION'
+        : record.state;
+      op.state = restoredState;
+      op.alive = restoredState !== 'DOWNED' && restoredState !== 'MIA';
+      op.bleedoutRemainingSec =
+        restoredState === 'DOWNED'
+          ? clampRestoredValue(
+              record.bleedoutRemainingSec,
+              0,
+              DOWNED_WINDOW_BY_DIFFICULTY[this.difficulty],
+              DOWNED_WINDOW_BY_DIFFICULTY[this.difficulty]
+            )
+          : 0;
+      op.stabilizedTimerSec = 0;
+    }
   }
 
   getActiveFormation(): SquadFormationType {

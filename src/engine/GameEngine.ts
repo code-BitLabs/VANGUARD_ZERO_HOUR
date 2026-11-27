@@ -631,6 +631,7 @@ export class GameEngine implements GameCommandPort {
       weapons: this.weapons,
       explosives: this.explosives,
       sustainment: this.sustainment,
+      friendlySquad: this.world.friendlySquad,
       disableCheckpoints: this.missionState.modifierEffects.disableCheckpoints,
       simClock: this.simClock,
       rng: this.rng,

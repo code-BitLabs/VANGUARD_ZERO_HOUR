@@ -476,8 +476,7 @@ describe('Architecture Fitness Gates (Rules A, A2, B, C, E, F)', () => {
       'src/gameplay/combat/ProjectileManager.ts', // projectile meshes + cylinder geometries + Group
       'src/gameplay/interactables/HealthPickupManager.ts', // pickup meshes + box/cone/ring geometries + Groups
       'src/gameplay/simulation/SimulationWorld.ts', // world Scene + view-model Scene + PerspectiveCamera
-      'src/gameplay/squad/FriendlyOperatorRigBuilder.ts', // operator rig meshes + box/cylinder geometries + Groups
-      'src/gameplay/squad/FriendlySquadManager.ts', // squad root Group
+      'src/gameplay/squad/FriendlyOperatorRigBuilder.ts', // operator rig meshes + box/cylinder geometries + Groups + squad root Group
       'src/gameplay/vehicles/VehicleManager.ts', // vehicle/prewarm-probe Mesh + box geometry
       'src/gameplay/weapons/WeaponSystem.ts', // view-model root Group
     ]);

@@ -350,6 +350,13 @@ export class MissionDeploymentBuilder {
       initialFormation: activeLoadout.initialFormation ?? 'WEDGE',
     });
 
+    // Restore fireteam vitals/life state before anything reads the squad: the first frame after a
+    // checkpoint restart must show the checkpoint's fireteam, not a full-health one.
+    const squadCheckpoint = restoredCheckpoint?.squadOperators;
+    if (squadCheckpoint && squadCheckpoint.length > 0) {
+      systems.friendlySquad.restoreCheckpointState(squadCheckpoint);
+    }
+
     const deployedOps = systems.friendlySquad.getOperators();
     const leadOp = deployedOps[0];
     if (leadOp) {

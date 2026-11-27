@@ -65,6 +65,24 @@ export interface FriendlyOperatorHudState {
   distanceToPlayerM: number;
 }
 
+/**
+ * Serialisable per-operator state carried by a mission checkpoint.
+ *
+ * Only state the fireteam cannot re-derive after a redeploy belongs here: vitals, life state and
+ * the per-operator counters the mission report uses. Position, directives, nav state and vehicle
+ * seats are rebuilt from the fresh deployment and must not round-trip.
+ */
+export interface SquadOperatorCheckpoint {
+  id: string;
+  health: number;
+  armor: number;
+  state: OperatorMicroState;
+  bleedoutRemainingSec: number;
+  reviveChargesRemaining: number;
+  killsThisOp: number;
+  revivesThisOp: number;
+}
+
 export interface SquadHudSummary {
   activeOrderLabel: string;
   activeFormation: SquadFormationType;

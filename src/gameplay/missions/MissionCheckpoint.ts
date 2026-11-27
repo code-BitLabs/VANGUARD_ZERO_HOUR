@@ -7,6 +7,7 @@ import {
   ObjectiveType,
 } from '@/src/schemas/mission.schema';
 import { SustainmentEconomySnapshot } from '@/src/gameplay/interactables/SustainmentTypes';
+import type { SquadOperatorCheckpoint } from '@/src/gameplay/squad/SquadTypes';
 import { WeaponId } from '@/src/schemas/weapon.schema';
 
 export interface MissionAttemptContext {
@@ -40,6 +41,8 @@ export interface MissionCheckpointSnapshot {
   bypassedObjectiveIds?: string[];
   destroyedTargetIds?: string[];
   sustainmentSnapshot?: SustainmentEconomySnapshot;
+  /** Fireteam vitals/counters at the checkpoint. Absent in solo mode and in pre-squad snapshots. */
+  squadOperators?: SquadOperatorCheckpoint[];
   playerSpawn: CheckpointSpawnPose;
   healthAtCheckpoint: number;
   armorAtCheckpoint: number;
