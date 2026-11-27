@@ -473,6 +473,11 @@ export class EnemyManager implements IResettable {
           this.enemyById.delete(u.id);
           this.enemies[i] = this.enemies[this.enemies.length - 1];
           this.enemies.pop();
+          // The separation grid stores indices into `this.enemies` and was built before this loop.
+          // The swap-pop just moved the tail into slot `i` and shortened the array, so the rest of
+          // this tick would dereference a stale index (undefined, or a unit that is no longer there).
+          // Rebuilding only on the tick a corpse expires keeps ticks without removals bit-identical.
+          this.separationGrid.rebuild(this.enemies);
           i--;
           continue;
         }
