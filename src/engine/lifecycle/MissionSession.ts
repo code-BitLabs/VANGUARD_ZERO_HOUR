@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { ResourceManager, ResourceScope } from '@/src/core/ResourceManager';
 import { AirCombatManager } from '@/src/gameplay/vehicles/AirCombatManager';
+import { BallisticSolver } from '@/src/gameplay/combat/BallisticSolver';
 import { CargoLiftManager } from '@/src/gameplay/interactables/CargoLiftManager';
 import { CombatEngagementCoordinator } from '@/src/gameplay/combat/CombatEngagementCoordinator';
 import { CombatTelemetryRecorder } from '@/src/gameplay/combat/CombatTelemetryRecorder';
@@ -10,6 +11,7 @@ import { ExplosiveManager } from '@/src/gameplay/combat/ExplosiveManager';
 import { HealthPickupManager } from '@/src/gameplay/interactables/HealthPickupManager';
 import {
   MissionCheckpointSnapshot,
+  MissionRandomStreamStates,
   selectMissionCheckpointAnchor,
 } from '@/src/gameplay/missions/MissionCheckpoint';
 import { MissionDirector } from '@/src/gameplay/missions/MissionDirector';
@@ -37,6 +39,9 @@ export interface CheckpointCaptureContext {
   readonly missionDirector: MissionDirector;
   readonly player: PlayerController;
   readonly weapons: WeaponSystem;
+  readonly enemies: EnemyManager;
+  readonly airCombat: AirCombatManager;
+  readonly ballistics: BallisticSolver;
   readonly explosives: ExplosiveManager;
   readonly sustainment: SustainmentEconomyManager;
   /** Present in fireteam mode; absent in solo mode, which deploys no fireteam. */
@@ -53,6 +58,8 @@ export interface InPlaceCheckpointResetContext extends Readonly<PresentationReso
   readonly projectiles: ProjectileManager;
   readonly explosives: ExplosiveManager;
   readonly enemies: EnemyManager;
+  readonly weapons: WeaponSystem;
+  readonly ballistics: BallisticSolver;
   readonly vehicles: VehicleManager;
   readonly airCombat: AirCombatManager;
   readonly healthPickups: HealthPickupManager;
@@ -64,9 +71,10 @@ export interface InPlaceCheckpointResetContext extends Readonly<PresentationReso
   readonly collisionWorld: CollisionWorld;
   readonly coordinator: CombatEngagementCoordinator;
   readonly telemetry: CombatTelemetryRecorder;
-  readonly rulesEngine: DiagnosticRulesEngine;
-  readonly hudPublisher: HudSnapshotPublisher;
-  readonly telemetryPublisher: DebugTelemetryPublisher;
+  /** The reset surface these adapters expose here; narrowed so the operation is testable headless. */
+  readonly rulesEngine: Pick<DiagnosticRulesEngine, 'reset'>;
+  readonly hudPublisher: Pick<HudSnapshotPublisher, 'reset'>;
+  readonly telemetryPublisher: Pick<DebugTelemetryPublisher, 'reset'>;
   readonly simClock?: SimulationClock;
   readonly rng?: SimulationRng;
   readonly snapshot?: MissionCheckpointSnapshot | null;
@@ -120,8 +128,23 @@ export class MissionSession {
       airKillsAtCheckpoint: ctx.missionDirector.airKills,
       simulationTick: ctx.simClock?.tickIndex,
       rngState: ctx.rng?.getState(),
+      randomStreams: this.captureRandomStreams(ctx),
     };
     return snapshot;
+  }
+
+  /**
+   * Snapshot of the four manager-owned streams. `setState` normalises to uint32, so the snapshot
+   * stores the same canonical value a restore would produce; the sequence is unaffected because
+   * every Mulberry32 operation is modulo 2^32.
+   */
+  private captureRandomStreams(ctx: CheckpointCaptureContext): MissionRandomStreamStates {
+    return {
+      ballistics: ctx.ballistics.rng.getState() >>> 0,
+      weapons: ctx.weapons.rng.getState() >>> 0,
+      enemies: ctx.enemies.rng.getState() >>> 0,
+      airCombat: ctx.airCombat.rng.getState() >>> 0,
+    };
   }
 
   public canResetInPlace(
@@ -168,6 +191,13 @@ export class MissionSession {
     }
     if (ctx.rng && ctx.snapshot?.rngState !== undefined) {
       ctx.rng.setState(ctx.snapshot.rngState);
+    }
+    const streams = ctx.snapshot?.randomStreams;
+    if (streams) {
+      ctx.ballistics.rng.setState(streams.ballistics);
+      ctx.weapons.rng.setState(streams.weapons);
+      ctx.enemies.rng.setState(streams.enemies);
+      ctx.airCombat.rng.setState(streams.airCombat);
     }
     ctx.player.snapInterpolation();
 

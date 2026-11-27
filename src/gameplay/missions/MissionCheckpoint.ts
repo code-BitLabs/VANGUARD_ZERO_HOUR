@@ -22,6 +22,21 @@ export interface WeaponAmmoRecord {
   reserve: number;
 }
 
+/**
+ * Positions of the independent simulation random streams at the checkpoint.
+ *
+ * The world stream is captured separately (`rngState`) because its seed is mission-dependent. These
+ * four belong to managers that are constructed once and then outlive the mission, so without their
+ * states a checkpoint restart resumes recoil, AI decisions and air jitter from *after* the
+ * checkpoint instead of from the checkpoint.
+ */
+export interface MissionRandomStreamStates {
+  ballistics: number;
+  weapons: number;
+  enemies: number;
+  airCombat: number;
+}
+
 export interface CheckpointSpawnPose {
   x: number;
   y: number;
@@ -58,6 +73,8 @@ export interface MissionCheckpointSnapshot {
   simulationTick?: number;
   rngSeed?: number;
   rngState?: number;
+  /** Independent stream positions. Absent in snapshots captured before they were checkpointed. */
+  randomStreams?: MissionRandomStreamStates;
 }
 
 export interface CheckpointHazardPoint {

@@ -6,13 +6,29 @@ import type { SimulationRngStreamProvider } from '../contracts/SimulationContrac
  */
 export class SimulationRng implements SimulationRngStreamProvider {
   private _state: number;
+  private readonly _initialSeed: number;
 
   constructor(seed = 1337) {
-    this._state = (Number.isFinite(seed) ? Math.floor(seed) : 1337) >>> 0;
+    this._initialSeed = SimulationRng.normalizeSeed(seed);
+    this._state = this._initialSeed;
+  }
+
+  private static normalizeSeed(seed: number): number {
+    return (Number.isFinite(seed) ? Math.floor(seed) : 1337) >>> 0;
   }
 
   public setSeed(seed: number): void {
-    this._state = (Number.isFinite(seed) ? Math.floor(seed) : 1337) >>> 0;
+    this._state = SimulationRng.normalizeSeed(seed);
+  }
+
+  /**
+   * Returns the stream to the seed it was constructed with.
+   *
+   * Managers that own a stream are application-lifetime; a mission teardown must not let the next
+   * mission inherit the previous mission's draw position.
+   */
+  public resetToInitialSeed(): void {
+    this._state = this._initialSeed;
   }
 
   public getState(): number {
