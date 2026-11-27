@@ -50,6 +50,7 @@ import { ProjectileManager } from '@/src/gameplay/combat/ProjectileManager';
 import { HitscanTarget } from '@/src/gameplay/weapons/WeaponSystem';
 import type { IResettable } from '@/src/core/contracts/IResettable';
 import type { EnemyUnit } from './EnemyTypes';
+import type { EnemySensoryOutput } from './systems/EnemySensoryEvaluator';
 import { EnemySensoryEvaluator } from './systems/EnemySensoryEvaluator';
 import { EnemySquadTacticsSync } from './systems/EnemySquadTacticsSync';
 import { EnemyLocomotionController } from './systems/EnemyLocomotionController';
@@ -548,7 +549,25 @@ export class EnemyManager implements IResettable {
     const nowSec = this.telemetry?.getElapsedSec() ?? 0;
     const diffProfile = DIFFICULTY_COMBAT_PROFILES[this.difficulty];
 
-    // 1. Reload timer management
+    if (this.stepReloadAndGrace(u, dt, dist, collision, player, nowSec)) return;
+    const sensory = this.evaluateSensory(u, cfg, dt, dist, collision, player, nowSec);
+    this.stepFsmTransitions(u, cfg, dt, dist, coverNodes, collision, player, sensory, diffProfile);
+    this.dispatchBehaviour(u, cfg, dt, dist, collision, player, sensory, diffProfile, onSpawnDrone);
+  }
+
+  /**
+   * Phase 1: reload countdown plus the initial grace / acoustic grace window.
+   * Returns true when the grace window parks an unaware hostile, which means the rest of the AI step
+   * must be skipped — the early return this phase used to perform inline.
+   */
+  private stepReloadAndGrace(
+    u: EnemyUnit,
+    dt: number,
+    dist: number,
+    collision: CollisionWorld,
+    player: PlayerController,
+    nowSec: number
+  ): boolean {
     if (u.isReloading) {
       u.reloadTimerSec -= dt;
       if (u.reloadTimerSec <= 0) {
@@ -577,13 +596,24 @@ export class EnemyManager implements IResettable {
             this._moveResultScratch,
             this.separationGrid
           );
-          return;
+          return true;
         }
       }
     }
+    return false;
+  }
 
-    // 2. Sensory Evaluation (Vision Cone, 5-point LOS, Acoustic sense, Squad radio)
-    const sensory = this.sensoryEvaluator.evaluateSensory(
+  /** Phase 2: vision cone, 5-point LOS, acoustic sense, squad radio sighting. */
+  private evaluateSensory(
+    u: EnemyUnit,
+    cfg: (typeof ENEMY_BY_ARCHETYPE)[EnemyArchetype],
+    dt: number,
+    dist: number,
+    collision: CollisionWorld,
+    player: PlayerController,
+    nowSec: number
+  ): EnemySensoryOutput {
+    return this.sensoryEvaluator.evaluateSensory(
       u,
       cfg,
       dt,
@@ -596,11 +626,30 @@ export class EnemyManager implements IResettable {
       this.coordinator,
       this.telemetry ?? null
     );
+  }
 
-    // 3. FSM State Transitions
+  /**
+   * Phase 3: refill the shared FSM parameter buffer in place, run the awareness transition, then
+   * report the change.
+   *
+   * The buffer is refilled rather than rebuilt because an 18-field object plus two closures per
+   * hostile per step was measurable garbage. Every value field is reassigned below on every call, so
+   * reuse cannot leak one hostile's sensory state into the next; the assignment order is part of that
+   * contract and must not be rearranged. Only `findCover` and `computeReactionDelay` are written once,
+   * when the buffer is first created.
+   */
+  private stepFsmTransitions(
+    u: EnemyUnit,
+    cfg: (typeof ENEMY_BY_ARCHETYPE)[EnemyArchetype],
+    dt: number,
+    dist: number,
+    coverNodes: THREE.Vector3[],
+    collision: CollisionWorld,
+    player: PlayerController,
+    sensory: EnemySensoryOutput,
+    diffProfile: DifficultyCombatProfile
+  ): void {
     const prevState = u.state;
-    // Refill the shared buffer instead of building a fresh 18-field object (and two closures) per
-    // hostile per step. Every field is assigned below, so reusing it cannot leak state between hosts.
     let fsmParams = this._fsmParams;
     if (fsmParams === null) {
       fsmParams = {
@@ -646,41 +695,62 @@ export class EnemyManager implements IResettable {
     stepEnemyAwarenessFsm(fsmParams);
 
     if (u.state !== prevState) {
-      this.telemetry?.recordStateTransition(u.id, u.squadId, 'ground', prevState, u.state);
-      if (u.state === 'SUPPRESSING') {
-        this.telemetry?.recordEvent(
-          'SUPPRESSION_START',
-          u.id,
-          u.squadId,
-          'ground',
-          `${u.id} suppressing LKP`
-        );
-      } else if (
-        u.state === 'REPOSITIONING' &&
-        (u.role === 'flanker' ||
-          u.squadOrder?.order === 'FLANK_LEFT' ||
-          u.squadOrder?.order === 'FLANK_RIGHT')
-      ) {
-        this.alerting.tryPlayTacticalBark('enemy_bark_flank', u.position);
-        this.telemetry?.recordEvent(
-          'FLANK_START',
-          u.id,
-          u.squadId,
-          'ground',
-          `${u.id} flanking around cover`
-        );
-      } else if (u.state === 'ALERTED') {
-        this.telemetry?.recordEvent(
-          'AIM_START',
-          u.id,
-          u.squadId,
-          'ground',
-          `${u.id} aiming (reaction ${u.reactionTimerSec.toFixed(2)}s)`
-        );
-      }
+      this.reportFsmStateChange(u, prevState);
     }
+  }
 
-    // 4. Drone Deployment Special Ability
+  /** Telemetry and barks emitted when the awareness FSM lands on a new state. */
+  private reportFsmStateChange(u: EnemyUnit, prevState: EnemyUnit['state']): void {
+    this.telemetry?.recordStateTransition(u.id, u.squadId, 'ground', prevState, u.state);
+    if (u.state === 'SUPPRESSING') {
+      this.telemetry?.recordEvent(
+        'SUPPRESSION_START',
+        u.id,
+        u.squadId,
+        'ground',
+        `${u.id} suppressing LKP`
+      );
+    } else if (
+      u.state === 'REPOSITIONING' &&
+      (u.role === 'flanker' ||
+        u.squadOrder?.order === 'FLANK_LEFT' ||
+        u.squadOrder?.order === 'FLANK_RIGHT')
+    ) {
+      this.alerting.tryPlayTacticalBark('enemy_bark_flank', u.position);
+      this.telemetry?.recordEvent(
+        'FLANK_START',
+        u.id,
+        u.squadId,
+        'ground',
+        `${u.id} flanking around cover`
+      );
+    } else if (u.state === 'ALERTED') {
+      this.telemetry?.recordEvent(
+        'AIM_START',
+        u.id,
+        u.squadId,
+        'ground',
+        `${u.id} aiming (reaction ${u.reactionTimerSec.toFixed(2)}s)`
+      );
+    }
+  }
+
+  /**
+   * Phase 4: execute the behaviour the FSM just selected — drone deployment, locomotion/orientation,
+   * then ranged combat. The single RNG draw below sits between the FSM and locomotion on purpose: the
+   * FSM's reaction jitter must be drawn first, and moving that draw changes AI behaviour silently.
+   */
+  private dispatchBehaviour(
+    u: EnemyUnit,
+    cfg: (typeof ENEMY_BY_ARCHETYPE)[EnemyArchetype],
+    dt: number,
+    dist: number,
+    collision: CollisionWorld,
+    player: PlayerController,
+    sensory: EnemySensoryOutput,
+    diffProfile: DifficultyCombatProfile,
+    onSpawnDrone?: (x: number, y: number, z: number) => void
+  ): void {
     if (
       cfg.canSpawnDrones &&
       !u.hasSpawnedDrone &&
@@ -691,7 +761,6 @@ export class EnemyManager implements IResettable {
       onSpawnDrone?.(u.position.x, u.position.y + 8, u.position.z);
     }
 
-    // 5. Locomotion & Orientation Stepping
     const rngVal = (this.ballistics?.rng ?? this.rng).next();
     const toPlayerX = player.position.x - u.position.x;
     const toPlayerZ = player.position.z - u.position.z;
@@ -712,7 +781,6 @@ export class EnemyManager implements IResettable {
       rngVal
     );
 
-    // 6. Ranged Combat & Burst Execution
     this.combatRangedCycle.stepRangedCycle(
       u,
       cfg,
