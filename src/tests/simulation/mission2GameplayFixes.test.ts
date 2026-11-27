@@ -27,7 +27,7 @@ describe('Mission 2 & Core Gameplay Abnormalities Regression Suite', () => {
     const collision = new CollisionWorld();
     const projectiles = new ProjectileManager(scene, res, vfx, audio);
     const vehicles = new VehicleManager(scene, res, vfx, audio);
-    const explosives = new ExplosiveManager(scene, res, vfx, audio, projectiles);
+    const explosives = new ExplosiveManager(vfx, audio, projectiles);
 
     collision.addStaticBox({
       id: 'test_wall',

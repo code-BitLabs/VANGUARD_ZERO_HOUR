@@ -347,8 +347,6 @@ export class SimulationWorld implements IResettable {
     this.guidance = new TacticalGuidanceSystem();
 
     this.explosives = new ExplosiveManager(
-      this.scene,
-      this.resourceManager,
       this.vfx,
       this.audio,
       this.projectiles,

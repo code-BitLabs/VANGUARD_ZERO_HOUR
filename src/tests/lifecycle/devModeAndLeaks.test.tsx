@@ -14,6 +14,7 @@ import { ExplosiveManager } from '@/src/gameplay/combat/ExplosiveManager';
 import { ProjectileManager } from '@/src/gameplay/combat/ProjectileManager';
 import { WeaponSystem } from '@/src/gameplay/weapons/WeaponSystem';
 import { WeaponViewPresenter } from '@/src/rendering/viewmodels/WeaponViewPresenter';
+import { ExplosiveVisualPresenter } from '@/src/rendering/ExplosiveVisualPresenter';
 import { CollisionWorld } from '@/src/physics/CollisionWorld';
 import { COLLISION_LAYER } from '@/src/physics/SpatialHash';
 import { SettingsBundleSchema } from '@/src/schemas/settings.schema';
@@ -181,7 +182,8 @@ describe('Environment-Gated Dev Mode & Memory Leak Prevention', () => {
     const vfx = new VFXPool(scene, rm);
     const audio = new AudioManager(rm, SettingsBundleSchema.parse({}).audio);
     const proj = new ProjectileManager(scene, rm, vfx, audio);
-    const explosives = new ExplosiveManager(scene, rm, vfx, audio, proj);
+    const explosives = new ExplosiveManager(vfx, audio, proj);
+    explosives.setVisualPresenter(new ExplosiveVisualPresenter(scene, rm));
     const weapons = new WeaponSystem(
       vmScene,
       audio,

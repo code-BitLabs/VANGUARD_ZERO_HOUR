@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { AudioManager } from '@/src/audio/AudioManager';
 import type { IResettable } from '@/src/core/contracts/IResettable';
-import { ResourceManager, ResourceScope } from '@/src/core/ResourceManager';
+import { ResourceScope } from '@/src/core/ResourceManager';
 import { VFXPool } from '@/src/effects/VFXPool';
 import { CollisionWorld, RayHit } from '@/src/physics/CollisionWorld';
 import { COLLISION_LAYER } from '@/src/physics/SpatialHash';
@@ -21,19 +21,18 @@ import { ExplosionEvent, ProjectileManager } from './ProjectileManager';
 import { VehicleEntity, VehicleManager } from '@/src/gameplay/vehicles/VehicleManager';
 import { SimulationRng } from '@/src/gameplay/simulation/SimulationRng';
 import { ExplosionDamageMediator, type BlastExposedOperator } from './ExplosionDamageMediator';
+import type { IExplosiveVisualPresenter } from '@/src/gameplay/contracts/ExplosiveVisualContracts';
 
 interface DeployedC4 {
   id: string;
-  mesh: THREE.Group;
-  ledMesh: THREE.Mesh;
-  resourceId: string | null;
+  /** Current world position; also the blast origin, so gameplay keeps owning it. */
   worldPos: THREE.Vector3;
-  normal: THREE.Vector3;
   attachedVehicle: VehicleEntity | null;
   localOffset: THREE.Vector3;
-  baseQuat: THREE.Quaternion;
   armedTimerSec: number;
   beepTimerSec: number;
+  /** Mirrors the status LED so the presenter can be driven without reading render state back. */
+  ledVisible: boolean;
   /** Scheduled by the detonator; still tracks its host vehicle until the fuse lands. */
   detonating: boolean;
   detonated: boolean;
@@ -44,10 +43,13 @@ interface PendingDetonation {
   delaySec: number;
 }
 
-import {
-  StrategicAirstrikeCoordinator,
-  type ActiveStrikeMarker,
-} from './StrategicAirstrikeCoordinator';
+/** A delivered airstrike target ring; the lifetime lives here, the mesh lives in the presenter. */
+interface StrikeMarkerState {
+  id: string;
+  remainingSec: number;
+}
+
+import { StrategicAirstrikeCoordinator } from './StrategicAirstrikeCoordinator';
 
 interface FalloutZone {
   center: THREE.Vector3;
@@ -96,7 +98,8 @@ export class ExplosiveManager implements IResettable {
   private selectedBombIdx = 0;
   private bombCooldownSec = 0;
   private bombStrikesCalled = 0;
-  private strikeMarkers: ActiveStrikeMarker[] = [];
+  private strikeMarkers: StrikeMarkerState[] = [];
+  private strikeMarkerSeq = 0;
 
   private nukeUsed = false;
   private nukePendingConfirmSec = 0;
@@ -105,25 +108,18 @@ export class ExplosiveManager implements IResettable {
   private nukeSirenAccum = 0;
   private activeFalloutZones: FalloutZone[] = [];
 
-  private previewMesh: THREE.Mesh;
   private previewValid = false;
+  /** Mirrors the wireframe's visibility so `isPreviewVisible()` works with no presenter attached. */
+  private previewVisible = false;
   private c4Priming = false;
   private previewHitPos = new THREE.Vector3();
   private previewNormal = new THREE.Vector3(0, 1, 0);
   private previewHitColliderId: string | null = null;
 
-  private c4BodyGeo: THREE.BoxGeometry;
-  private c4LedGeo: THREE.SphereGeometry;
-  private c4BodyMat: THREE.MeshStandardMaterial;
-  private c4LedMat: THREE.MeshBasicMaterial;
-  private markerGeo: THREE.RingGeometry;
-  private markerMat: THREE.MeshBasicMaterial;
-
   private readonly _rayOrigin = new THREE.Vector3();
   private readonly _rayDir = new THREE.Vector3();
   private readonly _upAxis = new THREE.Vector3(0, 1, 0);
   private readonly _scratchVec = new THREE.Vector3();
-  private readonly _scratchQuat = new THREE.Quaternion();
   private readonly _damagedIdSetPool: Set<string>[] = [new Set<string>(), new Set<string>()];
   private readonly _rayHit: RayHit = {
     hit: false,
@@ -137,67 +133,35 @@ export class ExplosiveManager implements IResettable {
     collider: null,
   };
   private readonly damageMediator = new ExplosionDamageMediator();
+  private visualPresenter: IExplosiveVisualPresenter | null = null;
   public rng: SimulationRng = new SimulationRng(888);
 
   constructor(
-    private readonly scene: THREE.Scene,
-    private readonly resourceManager: ResourceManager,
     private readonly vfx: VFXPool,
     private readonly audio: AudioManager,
     private readonly projectiles: ProjectileManager,
     private readonly telemetry?: CombatTelemetryRecorder
-  ) {
-    const previewGeo = new THREE.BoxGeometry(0.32, 0.14, 0.22);
-    const previewMat = new THREE.MeshBasicMaterial({
-      color: 0x10b981,
-      wireframe: true,
-      transparent: true,
-      opacity: 0.75,
-    });
-    this.resourceManager.registerGeometry(previewGeo, 'shared', 'c4_preview_geo');
-    this.resourceManager.registerMaterial(previewMat, 'shared', 'c4_preview_mat');
-    this.previewMesh = new THREE.Mesh(previewGeo, previewMat);
-    this.previewMesh.visible = false;
-    this.scene.add(this.previewMesh);
-    this.resourceManager.register('object3d', 'shared', () => this.scene.remove(this.previewMesh));
+  ) {}
 
-    this.c4BodyGeo = new THREE.BoxGeometry(0.3, 0.12, 0.2);
-    this.c4LedGeo = new THREE.SphereGeometry(0.035, 6, 6);
-    this.c4BodyMat = new THREE.MeshStandardMaterial({ color: 0x3f4d36, roughness: 0.7, metalness: 0.2 });
-    this.c4LedMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
-    this.markerGeo = new THREE.RingGeometry(2.4, 3.0, 32);
-    this.markerGeo.rotateX(-Math.PI / 2);
-    this.markerMat = new THREE.MeshBasicMaterial({
-      color: 0xf59e0b,
-      transparent: true,
-      opacity: 0.72,
-      side: THREE.DoubleSide,
-    });
-
-    this.resourceManager.registerGeometry(this.c4BodyGeo, 'shared', 'c4_body_geo');
-    this.resourceManager.registerGeometry(this.c4LedGeo, 'shared', 'c4_led_geo');
-    this.resourceManager.registerMaterial(this.c4BodyMat, 'shared', 'c4_body_mat');
-    this.resourceManager.registerMaterial(this.c4LedMat, 'shared', 'c4_led_mat');
-    this.resourceManager.registerGeometry(this.markerGeo, 'shared', 'strike_marker_geo');
-    this.resourceManager.registerMaterial(this.markerMat, 'shared', 'strike_marker_mat');
+  /**
+   * Attaches (or detaches) the rendering presenter that now owns the C4 wireframe, planted charge
+   * meshes and airstrike rings. The composition root owns the presenter's lifetime; this manager
+   * only drives it. With no presenter attached everything above still runs — that is the headless
+   * path used by tests.
+   */
+  public setVisualPresenter(presenter: IExplosiveVisualPresenter | null): void {
+    this.visualPresenter = presenter;
+    this.syncPreviewVisual();
   }
 
   reset(): void {
     for (const c of this.deployedC4) {
-      this.scene.remove(c.mesh);
-      if (c.resourceId) {
-        this.resourceManager.release(c.resourceId);
-        c.resourceId = null;
-      }
+      this.visualPresenter?.removePlantedC4(c.id);
     }
     this.deployedC4 = [];
     this.pendingC4Detonations = [];
     for (const m of this.strikeMarkers) {
-      this.scene.remove(m.mesh);
-      if (m.resourceId) {
-        this.resourceManager.release(m.resourceId);
-        m.resourceId = null;
-      }
+      this.visualPresenter?.removeStrikeMarker(m.id);
     }
     this.strikeMarkers = [];
     this.activeFalloutZones = [];
@@ -211,10 +175,12 @@ export class ExplosiveManager implements IResettable {
     this.nukePendingConfirmSec = 0;
     this.nukeCountdownSec = 0;
     this.nukeSirenAccum = 0;
-    this.previewMesh.visible = false;
+    this.previewVisible = false;
+    this.visualPresenter?.hidePreview();
     this.previewValid = false;
     this.c4Priming = false;
     this.c4Seq = 0;
+    this.strikeMarkerSeq = 0;
     this.previewHitColliderId = null;
   }
 
@@ -312,7 +278,7 @@ export class ExplosiveManager implements IResettable {
     this.c4Priming = active;
     if (!active) {
       this.previewValid = false;
-      this.previewMesh.visible = false;
+      this.hidePreviewVisual();
     }
   }
 
@@ -321,7 +287,7 @@ export class ExplosiveManager implements IResettable {
   }
 
   isPreviewVisible(): boolean {
-    return this.previewMesh.visible;
+    return this.previewVisible;
   }
 
   updatePreview(
@@ -337,7 +303,7 @@ export class ExplosiveManager implements IResettable {
       this.deployedC4.length >= ExplosiveManager.MAX_DEPLOYED_C4
     ) {
       this.previewValid = false;
-      this.previewMesh.visible = false;
+      this.hidePreviewVisual();
       return;
     }
 
@@ -357,7 +323,7 @@ export class ExplosiveManager implements IResettable {
 
     if (!hit) {
       this.previewValid = false;
-      this.previewMesh.visible = false;
+      this.hidePreviewVisual();
       return;
     }
 
@@ -370,9 +336,31 @@ export class ExplosiveManager implements IResettable {
     );
     this.previewHitColliderId = this._rayHit.collider?.id ?? null;
 
-    this.previewMesh.visible = true;
-    this.previewMesh.position.copy(this.previewHitPos);
-    this.previewMesh.quaternion.setFromUnitVectors(this._upAxis, this.previewNormal);
+    this.showPreviewVisual();
+  }
+
+  private showPreviewVisual(): void {
+    this.previewVisible = true;
+    this.visualPresenter?.showPreview(
+      this.previewHitPos.x,
+      this.previewHitPos.y,
+      this.previewHitPos.z,
+      this.previewNormal
+    );
+  }
+
+  private hidePreviewVisual(): void {
+    this.previewVisible = false;
+    this.visualPresenter?.hidePreview();
+  }
+
+  /** Reconciles the presenter with the manager's preview state after an attach/detach. */
+  private syncPreviewVisual(): void {
+    if (this.previewVisible) {
+      this.showPreviewVisual();
+    } else {
+      this.hidePreviewVisual();
+    }
   }
 
   /**
@@ -401,7 +389,7 @@ export class ExplosiveManager implements IResettable {
         this.placeC4AtPreview(vehicles, scope);
         if (!this.c4Priming) {
           this.previewValid = false;
-          this.previewMesh.visible = false;
+          this.hidePreviewVisual();
         }
         return 'placed';
       }
@@ -445,21 +433,15 @@ export class ExplosiveManager implements IResettable {
 
   private placeC4AtPreview(vehicles: VehicleManager, scope: ResourceScope | null): void {
     const id = `c4_${++this.c4Seq}`;
-    const group = new THREE.Group();
-    const body = new THREE.Mesh(this.c4BodyGeo, this.c4BodyMat);
-    const led = new THREE.Mesh(this.c4LedGeo, this.c4LedMat);
-    led.position.set(0, 0.08, 0);
-    group.add(body, led);
 
-    group.position.copy(this.previewHitPos);
-    group.quaternion.setFromUnitVectors(this._upAxis, this.previewNormal);
-    this.scene.add(group);
-    const baseQuat = group.quaternion.clone();
-
-    let resourceId: string | null = null;
-    if (scope) {
-      resourceId = this.resourceManager.register('object3d', scope, () => this.scene.remove(group));
-    }
+    this.visualPresenter?.addPlantedC4(
+      id,
+      this.previewHitPos.x,
+      this.previewHitPos.y,
+      this.previewHitPos.z,
+      this.previewNormal,
+      scope
+    );
 
     let attachedVehicle: VehicleEntity | null = null;
     const localOffset = new THREE.Vector3();
@@ -478,16 +460,12 @@ export class ExplosiveManager implements IResettable {
     this.c4Inventory--;
     this.deployedC4.push({
       id,
-      mesh: group,
-      ledMesh: led,
-      resourceId,
       worldPos: this.previewHitPos.clone(),
-      normal: this.previewNormal.clone(),
       attachedVehicle,
       localOffset,
-      baseQuat,
       armedTimerSec: EXPLOSIVE_BY_ID.c4_charge.detonation.armingDelaySec,
       beepTimerSec: 0.4,
+      ledVisible: true,
       detonating: false,
       detonated: false,
     });
@@ -649,14 +627,9 @@ export class ExplosiveManager implements IResettable {
   }
 
   private spawnStrikeMarker(pos: THREE.Vector3, durationSec: number, scope: ResourceScope | null): void {
-    const mesh = new THREE.Mesh(this.markerGeo, this.markerMat);
-    mesh.position.set(pos.x, pos.y + 0.2, pos.z);
-    this.scene.add(mesh);
-    let resourceId: string | null = null;
-    if (scope) {
-      resourceId = this.resourceManager.register('object3d', scope, () => this.scene.remove(mesh));
-    }
-    this.strikeMarkers.push({ mesh, resourceId, remainingSec: durationSec });
+    const id = `strike_marker_${++this.strikeMarkerSeq}`;
+    this.visualPresenter?.addStrikeMarker(id, pos.x, pos.y, pos.z, scope);
+    this.strikeMarkers.push({ id, remainingSec: durationSec });
   }
 
   update(
@@ -703,21 +676,25 @@ export class ExplosiveManager implements IResettable {
       c.armedTimerSec = Math.max(0, c.armedTimerSec - dt);
       if (c.attachedVehicle) {
         if (!c.attachedVehicle.alive) {
+          // The charge keeps its last attached transform; the presenter is left untouched.
           c.attachedVehicle = null;
         } else {
           this._scratchVec.copy(c.localOffset).applyAxisAngle(this._upAxis, c.attachedVehicle.yaw);
           c.worldPos.copy(c.attachedVehicle.position).add(this._scratchVec);
-          c.mesh.position.copy(c.worldPos);
-          this._scratchQuat
-            .setFromAxisAngle(this._upAxis, c.attachedVehicle.yaw)
-            .multiply(c.baseQuat);
-          c.mesh.quaternion.copy(this._scratchQuat);
+          this.visualPresenter?.syncPlantedC4Transform(
+            c.id,
+            c.worldPos.x,
+            c.worldPos.y,
+            c.worldPos.z,
+            c.attachedVehicle.yaw
+          );
         }
       }
       c.beepTimerSec -= dt;
       if (c.beepTimerSec <= 0) {
         c.beepTimerSec = 1.15;
-        c.ledMesh.visible = !c.ledMesh.visible;
+        c.ledVisible = !c.ledVisible;
+        this.visualPresenter?.setPlantedC4LedVisible(c.id, c.ledVisible);
         if (c.worldPos.distanceTo(player.position) < 28) {
           this.audio.playSpatial('c4_beep', c.worldPos.x, c.worldPos.y, c.worldPos.z, 3, 0.35);
         }
@@ -746,11 +723,7 @@ export class ExplosiveManager implements IResettable {
         this.pendingC4Detonations.splice(i, 1);
         const c = pend.charge;
         c.detonated = true;
-        this.scene.remove(c.mesh);
-        if (c.resourceId) {
-          this.resourceManager.release(c.resourceId);
-          c.resourceId = null;
-        }
+        this.visualPresenter?.removePlantedC4(c.id);
         this.deployedC4 = this.deployedC4.filter((item) => item.id !== c.id);
         this.c4Detonations++;
 
@@ -796,14 +769,9 @@ export class ExplosiveManager implements IResettable {
     for (let i = this.strikeMarkers.length - 1; i >= 0; i--) {
       const m = this.strikeMarkers[i];
       m.remainingSec -= dt;
-      const pulse = 1 + Math.sin(m.remainingSec * 12) * 0.16;
-      m.mesh.scale.set(pulse, pulse, 1);
+      this.visualPresenter?.pulseStrikeMarker(m.id, m.remainingSec);
       if (m.remainingSec <= 0) {
-        this.scene.remove(m.mesh);
-        if (m.resourceId) {
-          this.resourceManager.release(m.resourceId);
-          m.resourceId = null;
-        }
+        this.visualPresenter?.removeStrikeMarker(m.id);
         this.strikeMarkers.splice(i, 1);
       }
     }

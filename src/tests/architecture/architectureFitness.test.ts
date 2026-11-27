@@ -471,11 +471,9 @@ describe('Architecture Fitness Gates (Rules A, A2, B, C, E, F)', () => {
     // These files still build meshes/materials/scenes inside gameplay. The count may only go
     // down. Removing an entry requires moving that construction into a rendering-side presenter.
     const RENDER_CONSTRUCTION_ALLOWLIST = new Set<string>([
-      'src/gameplay/combat/ExplosiveManager.ts', // C4 preview/blast meshes + blast geometries + Group
       'src/gameplay/combat/ProjectileManager.ts', // projectile meshes + cylinder geometries + Group
       'src/gameplay/simulation/SimulationWorld.ts', // world Scene + view-model Scene + PerspectiveCamera
       'src/gameplay/squad/FriendlyOperatorRigBuilder.ts', // operator rig meshes + box/cylinder geometries + Groups + squad root Group
-      'src/gameplay/vehicles/VehicleManager.ts', // vehicle/prewarm-probe Mesh + box geometry
     ]);
     const RENDER_CONSTRUCTION_PATTERN =
       /new\s+THREE\.(Mesh|Scene|PerspectiveCamera|OrthographicCamera|[A-Za-z]*Material|[A-Za-z]*Geometry|Group|Line|Points|Sprite|Texture)\b/;

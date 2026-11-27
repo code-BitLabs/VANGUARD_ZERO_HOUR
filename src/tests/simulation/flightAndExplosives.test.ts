@@ -65,7 +65,7 @@ describe('Flight Physics, Gameplay Feel, Explosive Weapons & Advanced Diagnostic
     vehicles = new VehicleManager(scene, resources, vfx, audio, coordinator, undefined, telemetry);
     airCombat = new AirCombatManager(scene, resources, vfx, audio, coordinator, undefined, telemetry);
     destruction = new DestructionSystem(collision.physicsWorld, vfx, audio);
-    explosives = new ExplosiveManager(scene, resources, vfx, audio, projectiles, telemetry);
+    explosives = new ExplosiveManager(vfx, audio, projectiles, telemetry);
   });
 
   it('maintains frame-rate-independent rocket boost kinematics and speed caps across 30, 60, and 144 FPS', () => {

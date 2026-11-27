@@ -156,7 +156,7 @@ describe('Stage 2 Completion (TRN-02B) & Full Stage 3 (TRN-07, TRN-08, TRN-09) I
       const ballistics = new BallisticSolver(vfx, telemetry);
       const collisionWorld = new CollisionWorld();
       const projectiles = new ProjectileManager(scene, resourceManager, vfx, audio, telemetry);
-      const explosives = new ExplosiveManager(scene, resourceManager, vfx, audio, projectiles, telemetry);
+      const explosives = new ExplosiveManager(vfx, audio, projectiles, telemetry);
       const destruction = new DestructionSystem(collisionWorld.physicsWorld, vfx, audio);
       const player = new PlayerController(audio);
       const weapons = new WeaponSystem(viewModelScene, audio, vfx, projectiles);
@@ -250,7 +250,7 @@ describe('Stage 2 Completion (TRN-02B) & Full Stage 3 (TRN-07, TRN-08, TRN-09) I
       const ballistics = new BallisticSolver(vfx, telemetry);
       const collisionWorld = new CollisionWorld();
       const projectiles = new ProjectileManager(scene, resourceManager, vfx, audio, telemetry);
-      const explosives = new ExplosiveManager(scene, resourceManager, vfx, audio, projectiles, telemetry);
+      const explosives = new ExplosiveManager(vfx, audio, projectiles, telemetry);
       const destruction = new DestructionSystem(collisionWorld.physicsWorld, vfx, audio);
       const player = new PlayerController(audio);
       const weapons = new WeaponSystem(viewModelScene, audio, vfx, projectiles);
