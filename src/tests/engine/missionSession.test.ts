@@ -34,7 +34,7 @@ function makeCaptureContext(overrides: Partial<CheckpointCaptureContext> = {}) {
       }),
       rng: { getState: () => 5555 },
     },
-    enemies: { rng: { getState: () => 6666 } },
+    enemies: { rng: { getState: () => 6666 }, getSpawnSequence: () => 9 },
     airCombat: { rng: { getState: () => 7777 } },
     ballistics: { rng: { getState: () => 8888 } },
     explosives: { getC4Inventory: () => 1 },
@@ -64,6 +64,7 @@ describe('MissionSession', () => {
       enemies: 6666,
       airCombat: 7777,
     });
+    expect(snapshot?.enemySpawnSequence).toBe(9);
   });
 
   it('returns no snapshot when checkpoints are disabled by modifiers', () => {

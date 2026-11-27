@@ -75,6 +75,15 @@ export interface MissionCheckpointSnapshot {
   rngState?: number;
   /** Independent stream positions. Absent in snapshots captured before they were checkpointed. */
   randomStreams?: MissionRandomStreamStates;
+  /**
+   * Enemy spawn counter at the checkpoint: the `enemy_N` id and the unit's patrol facing,
+   * `deathFallSign` and `flankParity` all derive from it.
+   *
+   * Rewinding it after the restart has repopulated the attempt keeps the waves spawned afterwards
+   * numbered exactly as the recorded attempt numbered them. Absent in snapshots captured before it
+   * was checkpointed, which leaves the counter where deployment left it.
+   */
+  enemySpawnSequence?: number;
 }
 
 /**
@@ -97,9 +106,18 @@ export interface CheckpointRandomTargets {
   airCombat: RandomStreamSink;
 }
 
+/** A counter a checkpoint rewinds whose value is consumed by unit construction, not by a draw. */
+export interface SpawnSequenceSink {
+  /** Restores the counter; an implementation must not move it below an id it already emitted. */
+  restoreSpawnSequence(sequence: number): void;
+}
+
 /**
  * Applies a snapshot's random position to the live streams. Shared by the in-place and full-rebuild
  * restart paths so the two cannot drift: any stream added to the snapshot is restored in one place.
+ *
+ * This must run *before* the attempt is repopulated: deployment consumes draws, and the restored
+ * position has to be the one the first tick sees.
  *
  * Fields are optional on older snapshots. A missing field leaves that stream exactly where it is —
  * no throw and no partial restore — which preserves the behaviour of snapshots captured before the
@@ -119,6 +137,26 @@ export function applyCheckpointRandomState(
   targets.weapons.setState(streams.weapons);
   targets.enemies.setState(streams.enemies);
   targets.airCombat.setState(streams.airCombat);
+}
+
+/**
+ * Rewinds the enemy spawn counter to the checkpoint's value.
+ *
+ * Deliberately separate from the random streams, and deliberately called *after* the attempt has
+ * been repopulated: the counter is only meaningful relative to the units that already exist. The
+ * redeployed units take the ids a fresh deployment gives them (the same ids the recorded attempt
+ * gave its own deployment), and the counter then resumes at the checkpoint's value so the
+ * reinforcements spawned after the restart continue the recorded numbering. Restoring it before the
+ * repopulate would shift every redeployed unit by the checkpoint's count.
+ *
+ * A missing field leaves the counter where deployment left it, so pre-R42 snapshots behave as before.
+ */
+export function applyCheckpointSpawnSequence(
+  target: SpawnSequenceSink,
+  snapshot: MissionCheckpointSnapshot | null | undefined
+): void {
+  if (!snapshot || snapshot.enemySpawnSequence === undefined) return;
+  target.restoreSpawnSequence(snapshot.enemySpawnSequence);
 }
 
 export interface CheckpointHazardPoint {

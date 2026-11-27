@@ -262,6 +262,15 @@ export class WeaponSystem implements IResettable {
     this.guidance.reset();
     this.viewPresenter?.reset();
     this.clearAdsLatch();
+    // Per-shot recoil state is per-mission, like the camera rig's copy (which already resets it):
+    // the sign alternates on every shot, so leaving it set made the first shot of the next mission
+    // or of a restarted attempt roll the opposite way from the recorded run and, with spread, land
+    // on a different target.
+    this.recoilRollSign = 1;
+    // The coordinator draws spread/recoil from the generator `WeaponSystem` handed it at
+    // construction; that generator is not `this.rng` once the world stream is adopted, so resetting it
+    // belongs here rather than in `SimulationWorld.resetRandomStreams()`.
+    this.ballistics.resetRandomState();
     this.resetLoadout();
   }
 

@@ -70,6 +70,17 @@ export function runMissionSegment(
     `mission:${mission.id}:entities`,
     `soak_mission_${mission.id}`
   );
+  // Deployment spawns the player (`MissionDeploymentBuilder` Stage 6), and `PlayerController.reset()`
+  // deliberately does not restore aim: yaw/pitch are mission state the spawn sets. Building the
+  // segment without this left the player pointing wherever the previous segment ended, so two runs
+  // of the same mission and the same input never started from the same state.
+  world.player.spawn(
+    mission.playerSpawn.x,
+    mission.playerSpawn.y,
+    mission.playerSpawn.z,
+    mission.playerYaw,
+    world.collisionWorld
+  );
   for (let tick = 1; tick <= ticks; tick++) world.stepFixedTick(FIXED_DT, scriptedFrame(tick));
   return world.computeStateHash();
 }

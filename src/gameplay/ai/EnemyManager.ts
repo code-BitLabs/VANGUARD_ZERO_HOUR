@@ -328,6 +328,19 @@ export class EnemyManager implements IResettable {
     return this.enemyById.get(id);
   }
 
+  /** Spawn counter a checkpoint snapshots. */
+  getSpawnSequence(): number {
+    return this.spawner.getSequence();
+  }
+
+  /**
+   * Rewinds the spawn counter to the checkpointed value. Structural match for the checkpoint's
+   * `SpawnSequenceSink`, so the restore helper can be handed the manager itself.
+   */
+  restoreSpawnSequence(sequence: number): void {
+    this.spawner.restoreSequence(sequence);
+  }
+
   private rebuildLivingSquadmatesCache(): void {
     for (const list of this.livingSquadmatesBySquad.values()) {
       list.length = 0;
@@ -949,7 +962,7 @@ export class EnemyManager implements IResettable {
     this.enemyById.clear();
     this.livingSquadmatesBySquad.clear();
     this.squadmatesCacheDirty = true;
-    this.spawner.resetWaveNumbering();
+    this.spawner.resetMissionCounters();
     this.squadTactics.reset();
     this.targetPresenter.reset();
     this._proxPool.length = 0;

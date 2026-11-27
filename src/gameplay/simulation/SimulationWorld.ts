@@ -1131,6 +1131,10 @@ export class SimulationWorld implements IResettable {
     // application-lifetime, so a mission transition must rewind them explicitly or mission 2 starts
     // mid-history.
     this.resetRandomStreams();
+    // Per-mission identity counters (the enemy spawn sequence and the vehicle/aircraft sequences) are
+    // reset by each manager's `reset()` in the loop above rather than here: they belong to the
+    // entities that teardown just unloaded, and the in-place checkpoint restart clears the same
+    // managers without going through this method.
     this.encounterDirector.reset(1);
     this.soloDirector.reset(soloActive, missionId, difficulty);
     this.probeCounters.reset();

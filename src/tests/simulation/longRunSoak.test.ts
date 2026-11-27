@@ -113,24 +113,25 @@ describe('long-run soak of the composed world', () => {
   });
 
   /**
-   * KNOWN DEFECT (found by this soak, not fixed here — its fix changes spawn facing, and therefore
-   * the pinned golden replay hash, which is a gameplay-visible change outside this lane):
+   * R42: the unit's spawn facing is derived from the spawn sequence, so the sequence has to be as
+   * reproducible as the random streams.
    *
-   * `EnemyUnitSpawner` derives each unit's initial patrol facing from `this.seq`, the *monotonic*
-   * unit counter that is deliberately never reset ("unit ids stay monotonic so stale telemetry/paths
-   * never alias"). Two missions deployed from the same seed and fed the same inputs therefore spawn
-   * their units facing different directions depending on how many units the process spawned before,
-   * and every downstream AI decision follows.
+   * `EnemyUnitSpawner` used `this.seq` — a counter that only ever incremented — for the id, the
+   * patrol yaw, `deathFallSign` and `flankParity`. Nothing reset it on mission teardown and nothing
+   * restored it from a checkpoint, so two missions deployed from the same seed and fed the same
+   * input spawned their units facing different directions depending on how many units the process
+   * spawned before, and every downstream AI decision followed.
    *
-   * Reproduction (the skipped body): a fresh world runs mission 3, then mission 2, then mission 3
-   * again. Both mission-3 runs use the same seed and the same input, and their tick-1 positions and
-   * every RNG stream are identical, but `unit.yaw` already differs — verified by observation, not
-   * inference — and the 300-tick state hash diverges.
+   * Reproduction: a fresh world runs mission 3, then mission 2, then mission 3 again. Both mission-3
+   * runs use the same seed and the same input, and their tick-1 positions and every RNG stream are
+   * identical, but `unit.yaw` already differed — verified by observation, not inference — and the
+   * 300-tick state hash diverged.
    *
-   * Consequence: a replay after an in-place restart (or any second mission in the same session) is not
-   * bit-identical to the recorded run, which is what the determinism/replay design promises.
+   * Fix: `EnemyManager.clear()` (the teardown every mission transition funnels through) resets the
+   * counter with the wave numbering, and a checkpoint snapshot carries it so a restarted attempt
+   * numbers the waves it spawns afterwards exactly as the recorded attempt did.
    */
-  it.skip('replays a mission bit-identically after an in-place restart', () => {
+  it('replays a mission bit-identically after an in-place restart', () => {
     const composed = buildComposedWorld({ deploymentMode: 'fireteam' });
     const world: SimulationWorld = composed.world;
     try {

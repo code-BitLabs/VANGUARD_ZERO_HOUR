@@ -18,7 +18,10 @@ import type {
   MissionAttemptContext,
   MissionCheckpointSnapshot,
 } from '@/src/gameplay/missions/MissionCheckpoint';
-import { applyCheckpointRandomState } from '@/src/gameplay/missions/MissionCheckpoint';
+import {
+  applyCheckpointRandomState,
+  applyCheckpointSpawnSequence,
+} from '@/src/gameplay/missions/MissionCheckpoint';
 import type { MissionConfig } from '@/src/schemas/mission.schema';
 import type { BuiltWorldData } from '@/src/world/MapBuilderAsync';
 import type { Difficulty } from '@/src/schemas/common.schema';
@@ -172,6 +175,10 @@ export class CheckpointRestorer {
         currentWeaponId,
         snapshotToRestore ?? undefined
       );
+      // The counter is only meaningful relative to the units that exist: deployment re-spawned them
+      // with the same ids a fresh deployment gives, and the counter now resumes at the checkpoint's
+      // value so later reinforcements continue the recorded numbering without reusing a live id.
+      applyCheckpointSpawnSequence(deps.systems.enemies, snapshotToRestore);
       deps.finalizeMissionLoad(mission, difficulty, snapshotToRestore ?? undefined);
     } else {
       deps.state.workerBridge?.dispose();
@@ -195,10 +202,11 @@ export class CheckpointRestorer {
         snapshotToRestore ?? undefined
       );
 
-      // Deployment has finished: it rewinds the child streams to their construction seeds and draws
-      // from the redeployed world. Apply the checkpoint's random position *after* that and *before*
-      // any tick can run — `restart()` is synchronous and `deps.loop.start()` below is the only way
-      // back into `stepFixedTick`, so the restored position is authoritative for the first tick.
+      // Deployment has finished: it rewinds the child streams to their construction seeds, rewinds
+      // the spawn counter to 0 and draws from the redeployed world. Apply the checkpoint's random
+      // position *after* that and *before* any tick can run — `restart()` is synchronous and
+      // `deps.loop.start()` below is the only way back into `stepFixedTick`, so the restored position
+      // is authoritative for the first tick.
       applyCheckpointRandomState(
         {
           world: deps.rng,
@@ -209,6 +217,9 @@ export class CheckpointRestorer {
         },
         snapshotToRestore
       );
+      // Same ordering rule as the in-place path: the rebuilt deployment already spawned its units, so
+      // the restore resumes the counter above them instead of renumbering them.
+      applyCheckpointSpawnSequence(deps.systems.enemies, snapshotToRestore);
     }
 
     deps.sendRestartLifecycle();
