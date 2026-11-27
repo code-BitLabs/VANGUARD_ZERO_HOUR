@@ -17,6 +17,7 @@
     "test:ui": "vitest run src/tests/ui",
     "test:e2e": "playwright test",
     "measure:tick-alloc": "bun scripts/measure-tick-alloc.ts",
+    "audit:index-reuse": "bun scripts/audit-index-reuse.ts",
     "verify": "bun run lint && bun run test:arch && bun run test && bun run build && bun run test:e2e"
   },
   "dependencies": {
