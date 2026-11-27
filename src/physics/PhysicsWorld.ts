@@ -477,13 +477,17 @@ export class PhysicsWorld implements IColliderRegistry {
   /**
    * Checks whether a crouched/sliding character at `pos` has enough vertical overhead clearance
    * to stand up to `targetHeight` without clipping into a ceiling, overhang, bridge, or door lintel.
+   *
+   * `slopes` is optional: callers that hold the nearby slope set can pass it so inclined slab
+   * undersides block stand-up too. When omitted the query is AABB-only (unchanged behaviour).
    */
   canStandUp(
     entityId: string,
     pos: THREE.Vector3,
     radius: number,
     targetHeight: number,
-    layerMask: number = PHYSICS_MASKS.CHARACTER_SOLID
+    layerMask: number = PHYSICS_MASKS.CHARACTER_SOLID,
+    slopes: readonly OrientedSlopeRegion[] = []
   ): boolean {
     const res = this.collisionSystem.hasVerticalCapsuleClearance(
       this._spatialHash,
@@ -492,7 +496,8 @@ export class PhysicsWorld implements IColliderRegistry {
       pos.z,
       radius,
       targetHeight,
-      layerMask
+      layerMask,
+      slopes
     );
     if (!res.clear && res.blocker) {
       this.debugSystem.recordCeilingStandupBlocked(entityId, pos.x, pos.y + targetHeight, pos.z, res.blocker.id);
