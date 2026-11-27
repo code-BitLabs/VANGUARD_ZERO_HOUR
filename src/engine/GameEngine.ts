@@ -1039,6 +1039,10 @@ export class GameEngine implements GameCommandPort {
     this.frameOrchestrator.fixedStep(dt);
   };
 
+  private onEndSubstep = (): void => {
+    this.frameOrchestrator.endSubstep();
+  };
+
   private onEndSubsteps = (): void => {
     this.frameOrchestrator.endSubsteps();
   };
@@ -1061,6 +1065,17 @@ export class GameEngine implements GameCommandPort {
 
   private onFrameMeasured = (frameMs: number, rawDt = 1 / 60): void => {
     this.frameOrchestrator.onFrameMeasured(frameMs, rawDt);
+  };
+
+  /**
+   * Frame-error sink owned by the composition root, so the loop needs no global hook. The loop keeps
+   * running; this only makes the fault visible instead of letting it escape requestAnimationFrame
+   * uncaught and vanish. Reporting is already rate-limited by the loop.
+   */
+  private onFrameError = (error: unknown): void => {
+    if (typeof console !== 'undefined' && typeof console.error === 'function') {
+      console.error('[GameLoop] frame error', error);
+    }
   };
 
   private computeTouchAimFrictionScale(): number {
@@ -1164,6 +1179,7 @@ export class GameEngine implements GameCommandPort {
       callbacks: {
         sampleInput: this.onSampleInput,
         fixedStep: this.onFixedStep,
+        endSubstep: this.onEndSubstep,
         scheduleAI: this.onScheduleAI,
         endSubsteps: this.onEndSubsteps,
         updateAnimationAndVfx: this.onUpdateVfx,
@@ -1171,6 +1187,7 @@ export class GameEngine implements GameCommandPort {
         render: this.onRender,
         publishUiSnapshot: this.publishHudSnapshot,
         onFrameMeasured: this.onFrameMeasured,
+        onFrameError: this.onFrameError,
       },
       systems: this.world,
       renderer: this.renderer,

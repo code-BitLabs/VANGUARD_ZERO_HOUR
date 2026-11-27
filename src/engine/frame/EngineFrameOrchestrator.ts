@@ -136,6 +136,10 @@ export class EngineFrameOrchestrator {
     this.deps.sampleInput();
   };
 
+  endSubstep = (): void => {
+    this.deps.input.endSubstep();
+  };
+
   endSubsteps = (): void => {
     this.deps.input.endFrame();
   };

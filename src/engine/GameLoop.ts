@@ -2,12 +2,16 @@ export interface GameLoopCallbacks {
   sampleInput: () => void;
   fixedStep: (fixedDt: number) => void;
   scheduleAI?: (fixedDt: number) => void;
+  /** Consumes the one-shot input edges of one fixed substep. Called after every `fixedStep`. */
+  endSubstep?: () => void;
   endSubsteps?: () => void;
   updateAnimationAndVfx: (dt: number, alpha: number) => void;
   updateAudio: (dt: number) => void;
   render: (dt: number, alpha: number) => void;
   publishUiSnapshot: () => void;
   onFrameMeasured: (frameMs: number, rawDt: number) => void;
+  /** Owned by the composition root: no global. Receives caught frame errors. */
+  onFrameError?: (error: unknown) => void;
 }
 
 export class GameLoop {
@@ -28,6 +32,10 @@ export class GameLoop {
   private accumulator = 0;
   private uiAccumulator = 0;
   private readonly uiInterval = 1 / 18; // ~18 Hz throttled HUD telemetry
+  /** Reports the first frame error immediately, then at most one report per second while it persists. */
+  private readonly frameErrorReportIntervalMs = 1000;
+  private frameErrorCount = 0;
+  private lastFrameErrorReportMs = 0;
 
   constructor(private readonly callbacks: GameLoopCallbacks) {}
 
@@ -77,6 +85,8 @@ export class GameLoop {
     this.lastTimeMs = performance.now();
     this.lastRenderTickMs = 0;
     this.accumulator = 0;
+    this.frameErrorCount = 0;
+    this.lastFrameErrorReportMs = 0;
     this.rafId = requestAnimationFrame(this.tick);
   }
 
@@ -177,6 +187,7 @@ export class GameLoop {
       while (this.accumulator >= this.fixedDt && substeps < this.maxSubsteps) {
         this.callbacks.sampleInput();
         this.callbacks.fixedStep(this.fixedDt);
+        this.callbacks.endSubstep?.();
         if (this.callbacks.scheduleAI) {
           this.callbacks.scheduleAI(this.fixedDt);
         }
@@ -237,10 +248,34 @@ export class GameLoop {
       this.executeFrame(rawDt);
       const elapsedMs = performance.now() - frameStart;
       this.callbacks.onFrameMeasured(elapsedMs, rawDt);
+    } catch (error) {
+      this.reportFrameError(error);
     } finally {
       if (this.softwareGlPacing && this.running) {
         this.scheduleNext();
       }
     }
   };
+
+  /**
+   * Surfaces a caught frame error without dropping the loop. The first occurrence is always reported;
+   * a fault that throws every frame is then rate-limited so it cannot flood the sink and bury its own
+   * cause. The frame itself stays lost — the loop cannot resume mid-frame — but the next one runs.
+   */
+  private reportFrameError(error: unknown): void {
+    this.frameErrorCount++;
+    const nowMs = performance.now();
+    if (
+      this.frameErrorCount > 1 &&
+      nowMs - this.lastFrameErrorReportMs < this.frameErrorReportIntervalMs
+    ) {
+      return;
+    }
+    this.lastFrameErrorReportMs = nowMs;
+    try {
+      this.callbacks.onFrameError?.(error);
+    } catch {
+      // A throwing sink must not become the uncaught rAF error this catch exists to prevent.
+    }
+  }
 }

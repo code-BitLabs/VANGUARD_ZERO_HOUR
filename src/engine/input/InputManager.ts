@@ -653,10 +653,25 @@ export class InputManager implements InputQueryPort {
     return d;
   }
 
-  endFrame(): void {
+  /**
+   * Consumes the one-shot press edges for a single fixed substep.
+   *
+   * The frame loop calls this after every `fixedStep`. Without it, a hitch frame that runs several
+   * substeps replays one physical press into each of them, so a single key can fire twice, throw two
+   * grenades, or toggle a vehicle enter+exit.
+   *
+   * Deliberately narrow: gamepad edge bookkeeping stays in `endFrame`. The pad is sampled once per
+   * rendered frame, so clearing `gamepadPolledThisFrame`/`prevGamepadButtons` here would re-poll the
+   * hardware on every substep and make the pad's rising edges disappear between substeps.
+   */
+  endSubstep(): void {
     this.justPressedKeys.clear();
     this.justPressedMouse.clear();
     this.virtualJustPressedActions.clear();
+  }
+
+  endFrame(): void {
+    this.endSubstep();
     if (this.settings.gamepadEnabled) {
       const gp = this.getGamepad();
       this.prevGamepadButtons.clear();
