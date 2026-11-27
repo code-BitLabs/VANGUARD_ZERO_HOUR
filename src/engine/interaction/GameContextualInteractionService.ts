@@ -67,6 +67,8 @@ export class GameContextualInteractionService {
   }
 
   public tryContextualInteract(): boolean {
+    // Boundary guard: downed/dead players cannot trigger objective charges, ladders, cargo or stations.
+    if (!this.deps.player.alive) return false;
     const worldData = this.deps.getWorldData();
     const missionDirector = this.deps.getMissionDirector();
     if (!worldData || !missionDirector) return false;

@@ -432,4 +432,16 @@ describe('Vehicle Camera System, Rig Integrity, Grenade CCD & Destruction Parity
     expect(player.isOccupyingVehicle()).toBe(false);
     expect(player.alive).toBe(true);
   });
+
+  it('refuses to mount a non-alive (downed) player at the manager boundary', () => {
+    vehicles.spawnVehicle('military_jeep', { x: 0, y: 0, z: 0 }, 0, false, false, collision, 'mission:1');
+    player.alive = false;
+
+    const entered = vehicles.togglePlayerVehicle(player, collision);
+
+    expect(entered).toBe(false);
+    expect(vehicles.getPlayerVehicle()).toBeNull();
+    expect(player.isOccupyingVehicle()).toBe(false);
+    expect(vehicles.getVehicles()[0].occupiedByPlayer).toBe(false);
+  });
 });

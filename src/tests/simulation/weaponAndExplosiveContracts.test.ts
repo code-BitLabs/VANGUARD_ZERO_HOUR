@@ -189,7 +189,7 @@ describe('Weapon and explosive contracts', () => {
     });
     explosives.resupplyC4(2);
     explosives.updatePreview(camera, collision, false);
-    expect(explosives.handleC4Action(camera, collision, vehicles, 'mission:1')).toBe('placed');
+    expect(explosives.handleC4Action(camera, collision, vehicles, 'mission:1', true)).toBe('placed');
 
     expect(explosives.detonateAllC4()).toBe(1);
     for (let i = 0; i < 6; i++) {

@@ -212,7 +212,7 @@ describe('Environment-Gated Dev Mode & Memory Leak Prevention', () => {
     cam.lookAt(0, 0, 0);
     cam.updateMatrixWorld();
 
-    explosives.callBombStrike(cam, cw, () => true, true, 'mission:3');
+    explosives.callBombStrike(cam, cw, () => true, true, 'mission:3', true);
     expect(rm.getSnapshot().missionCount).toBeGreaterThan(0);
 
     // Advance explosive manager past marker duration (3.5s) while mission:3 is still active

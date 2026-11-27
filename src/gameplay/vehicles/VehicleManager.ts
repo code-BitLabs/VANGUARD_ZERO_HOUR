@@ -480,6 +480,9 @@ export class VehicleManager implements IResettable {
       return false;
     }
 
+    // Downed/dead actors may still bail out of a vehicle above, but can never board one.
+    if (!player.alive) return false;
+
     const near = this.getNearestInteractableVehicle(player.position);
     if (near) {
       this.collisionRef = collision ?? this.collisionRef;

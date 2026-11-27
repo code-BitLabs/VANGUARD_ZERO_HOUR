@@ -86,12 +86,22 @@ export class GameEngineActionRouter {
     this.c4KeyPriming = false;
   }
 
+  /**
+   * Single authority for whether the player may perform a direct input-driven action.
+   * While downed the only permitted inputs are solo self-recovery, pause/menu, and squad orders.
+   */
+  private canUsePlayerActions(): boolean {
+    return this.deps.player.alive && !this.deps.isDowned();
+  }
+
   routeSampleInput(): void {
     const { input, player, vehicles, explosives } = this.deps;
     const missionDirector = this.deps.getMissionDirector();
     if (!this.deps.isScreenPlaying() || !this.deps.getActiveMission() || !missionDirector) return;
 
-    if (input.wasActionPressed('interact')) {
+    const playerActionsAllowed = this.canUsePlayerActions();
+
+    if (input.wasActionPressed('interact') && playerActionsAllowed) {
       const handledInteract = this.deps.tryContextualInteract();
       if (!handledInteract) {
         vehicles.togglePlayerVehicle(player, this.deps.collisionWorld);
@@ -114,7 +124,11 @@ export class GameEngineActionRouter {
 
     const c4Held = !inVehicle && input.isActionHeld('c4');
     const shiftHeldForC4 = input.isKeyHeld('ShiftLeft') || input.isKeyHeld('ShiftRight');
-    if (!inVehicle && input.wasActionPressed('c4Detonate')) {
+    if (!playerActionsAllowed) {
+      // Clear stale priming so a downed player cannot resume a plant on revive.
+      this.c4KeyPriming = false;
+      explosives.setC4Priming(false);
+    } else if (!inVehicle && input.wasActionPressed('c4Detonate')) {
       this.c4KeyPriming = false;
       explosives.setC4Priming(false);
       explosives.handleC4Action(
@@ -122,6 +136,7 @@ export class GameEngineActionRouter {
         this.deps.collisionWorld,
         vehicles,
         entityScope,
+        playerActionsAllowed,
         true,
         alert
       );
@@ -133,6 +148,7 @@ export class GameEngineActionRouter {
         this.deps.collisionWorld,
         vehicles,
         entityScope,
+        playerActionsAllowed,
         true,
         alert
       );
@@ -148,6 +164,7 @@ export class GameEngineActionRouter {
           this.deps.collisionWorld,
           vehicles,
           entityScope,
+          playerActionsAllowed,
           false,
           alert
         );
@@ -158,19 +175,20 @@ export class GameEngineActionRouter {
         this.deps.collisionWorld,
         vehicles,
         entityScope,
+        playerActionsAllowed,
         false,
         alert
       );
     }
 
-    if (input.wasActionPressed('cycleBomb')) {
+    if (playerActionsAllowed && input.wasActionPressed('cycleBomb')) {
       const nextId = explosives.cycleBombType();
       const prof = EXPLOSIVE_BY_ID[nextId];
       missionDirector.showAlert(
         `ORDNANCE SELECTED: ${prof.shortName} (${prof.requisitionCost} REQ)`,
         2.0
       );
-    } else if (input.wasActionPressed('bombStrike')) {
+    } else if (playerActionsAllowed && input.wasActionPressed('bombStrike')) {
       const shiftHeld = input.isKeyHeld('ShiftLeft') || input.isKeyHeld('ShiftRight');
       if (shiftHeld) {
         const nextId = explosives.cycleBombType();
@@ -186,25 +204,28 @@ export class GameEngineActionRouter {
           (cost) => this.deps.spendRequisition(cost),
           sandboxAuthorized,
           entityScope,
+          playerActionsAllowed,
           alert
         );
       }
     }
 
-    if (input.wasActionPressed('strategicNuke')) {
+    if (playerActionsAllowed && input.wasActionPressed('strategicNuke')) {
       explosives.requestStrategicNuke(
         this.deps.camera,
         this.deps.collisionWorld,
         requisition,
         sandboxAuthorized,
+        playerActionsAllowed,
         alert
       );
     }
-    if (input.wasActionPressed('confirmNuke')) {
+    if (playerActionsAllowed && input.wasActionPressed('confirmNuke')) {
       explosives.confirmStrategicNuke(
         (cost) => this.deps.spendRequisition(cost),
         sandboxAuthorized,
         entityScope,
+        playerActionsAllowed,
         alert
       );
     }
@@ -235,14 +256,20 @@ export class GameEngineActionRouter {
   }
 
   requestReload(): void {
+    if (!this.canUsePlayerActions()) return;
     this.deps.weapons.requestReload();
   }
 
   setAds(active: boolean): void {
+    if (!this.canUsePlayerActions()) {
+      this.deps.weapons.isAds = false;
+      return;
+    }
     this.deps.weapons.isAds = active;
   }
 
   fireOnce(): void {
+    if (!this.canUsePlayerActions()) return;
     this.deps.weapons.fireOnce(
       this.deps.player,
       this.deps.camera,

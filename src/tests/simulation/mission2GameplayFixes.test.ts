@@ -60,7 +60,7 @@ describe('Mission 2 & Core Gameplay Abnormalities Regression Suite', () => {
     expect(explosives.isPreviewVisible()).toBe(false);
 
     // Placing via handleC4Action still works cleanly and keeps wireframe hidden afterwards
-    const actionRes = explosives.handleC4Action(cam, collision, vehicles, 'mission:2');
+    const actionRes = explosives.handleC4Action(cam, collision, vehicles, 'mission:2', true);
     expect(actionRes).toBe('placed');
     expect(explosives.getActiveC4Count()).toBe(1);
     expect(explosives.isPreviewVisible()).toBe(false);
