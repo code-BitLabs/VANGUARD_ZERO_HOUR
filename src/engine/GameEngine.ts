@@ -70,6 +70,8 @@ import { WorldScenePresenter } from '@/src/rendering/WorldScenePresenter';
 import { PerceptionLaserPresenter } from '@/src/rendering/PerceptionLaserPresenter';
 import { HealthPickupPresenter } from '@/src/rendering/HealthPickupPresenter';
 import { ProjectileVisualPresenter } from '@/src/rendering/ProjectileVisualPresenter';
+import { ExplosiveVisualPresenter } from '@/src/rendering/ExplosiveVisualPresenter';
+import { MaterialPrewarmProbe } from '@/src/rendering/MaterialPrewarmProbe';
 import { HudSnapshotPublisher } from '@/src/engine/adapters/HudSnapshotPublisher';
 import { InputManager } from '@/src/engine/input/InputManager';
 import { MissionLifecycleLoader } from '@/src/engine/lifecycle/MissionLifecycleLoader';
@@ -313,6 +315,14 @@ export class GameEngine implements GameCommandPort {
       this.resourceManager
     );
     this.world.projectiles.setPresenter(this.projectilePresenter);
+    // Same rule for ordnance visuals: the explosive manager keeps placement/fuse/detonation logic
+    // and this presenter owns the C4 wireframe, charge meshes and airstrike rings.
+    this.world.explosives.setVisualPresenter(
+      new ExplosiveVisualPresenter(this.renderer.scene, this.resourceManager)
+    );
+    // The charred-wreck material is only drawn once a vehicle dies; this probe compiles its shader
+    // program at mission load instead of during combat.
+    this.world.vehicles.setPrewarmProbe(new MaterialPrewarmProbe(this.renderer.scene));
     this.ballistics.perfTimer = () => performance.now();
     this.weapons.setProgressionPort({
       getSaveSnapshot: () => ({

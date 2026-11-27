@@ -9,12 +9,6 @@ import type { ProjectileManager } from './ProjectileManager';
 import type { AudioManager } from '@/src/audio/AudioManager';
 import type { CombatTelemetryRecorder } from './CombatTelemetryRecorder';
 
-export interface ActiveStrikeMarker {
-  mesh: THREE.Mesh;
-  resourceId: string | null;
-  remainingSec: number;
-}
-
 export class StrategicAirstrikeCoordinator {
   private readonly rayOrigin = new THREE.Vector3();
   private readonly rayDir = new THREE.Vector3();

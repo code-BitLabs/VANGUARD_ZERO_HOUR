@@ -336,7 +336,7 @@ describe('Vehicle Camera System, Rig Integrity, Grenade CCD & Destruction Parity
     const { EnemyManager } = await import('@/src/gameplay/ai/EnemyManager');
     const { AirCombatManager } = await import('@/src/gameplay/vehicles/AirCombatManager');
     const projectiles = new ProjectileManager(vfx, audio, telemetry);
-    const explosives = new ExplosiveManager(scene, resources, vfx, audio, projectiles, telemetry);
+    const explosives = new ExplosiveManager(vfx, audio, projectiles, telemetry);
     const enemies = new EnemyManager(scene, resources, vfx, audio, projectiles, coordinator, undefined, telemetry);
     const airCombat = new AirCombatManager(scene, resources, vfx, audio, coordinator, undefined, telemetry);
     const destruction = new DestructionSystem(collision.physicsWorld, vfx, audio);

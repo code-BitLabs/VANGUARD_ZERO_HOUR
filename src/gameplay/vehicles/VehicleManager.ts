@@ -17,6 +17,7 @@ import { Difficulty, MapId } from '@/src/schemas/common.schema';
 import { MiniMapBlip, VehicleCameraMode } from '@/src/schemas/events.schema';
 import { VehicleType } from '@/src/schemas/mission.schema';
 import { buildVehicleRig } from '@/src/world/rigs/VehicleRigBuilder';
+import type { IMaterialPrewarmProbe } from '@/src/gameplay/contracts/MaterialPrewarmContracts';
 import { BallisticSolver } from '@/src/gameplay/combat/BallisticSolver';
 import { CombatEngagementCoordinator } from '@/src/gameplay/combat/CombatEngagementCoordinator';
 import { CombatTelemetryRecorder } from '@/src/gameplay/combat/CombatTelemetryRecorder';
@@ -62,7 +63,7 @@ export class VehicleManager implements IResettable {
   private readonly seatExitPoint: EgressPoint = { x: 0, y: 0, z: 0 };
   private readonly _muzzlePos = new THREE.Vector3();
   private readonly _turretDir = new THREE.Vector3();
-  private prewarmProbeMesh: THREE.Mesh | null = null;
+  private prewarmProbe: IMaterialPrewarmProbe | null = null;
   private readonly _hitscanPool: Array<{
     target: HitscanTarget;
     veh: VehicleEntity | null;
@@ -100,27 +101,23 @@ export class VehicleManager implements IResettable {
     return getOrCreateSharedCharredMaterial();
   }
 
+  /**
+   * Attaches the render-side probe that makes the renderer compile the material's shader program.
+   * The composition root owns it; with no probe attached `prewarm()` still returns the material and
+   * the program builds lazily on first use (the headless path).
+   */
+  public setPrewarmProbe(probe: IMaterialPrewarmProbe | null): void {
+    this.prewarmProbe = probe;
+  }
+
   public prewarm(): THREE.MeshStandardMaterial {
     const mat = this.ensureCharredMaterial();
-    if (!this.prewarmProbeMesh) {
-      const geo = new THREE.BoxGeometry(0.05, 0.05, 0.05);
-      const probe = new THREE.Mesh(geo, mat);
-      probe.position.set(0, -1000, 0);
-      probe.frustumCulled = false;
-      probe.matrixAutoUpdate = false;
-      probe.updateMatrix();
-      this.scene.add(probe);
-      this.prewarmProbeMesh = probe;
-    }
+    this.prewarmProbe?.ensure(mat);
     return mat;
   }
 
   private removePrewarmProbe(): void {
-    if (this.prewarmProbeMesh) {
-      this.scene.remove(this.prewarmProbeMesh);
-      this.prewarmProbeMesh.geometry.dispose();
-      this.prewarmProbeMesh = null;
-    }
+    this.prewarmProbe?.dispose();
   }
 
   getCameraDebugRay(): CameraSpringDebugRay {

@@ -11,6 +11,7 @@ import { HudSnapshotPublisher } from '@/src/engine/adapters/HudSnapshotPublisher
 import { MissionLifecycleLoader } from '@/src/engine/lifecycle/MissionLifecycleLoader';
 import { PerformanceMonitor } from '@/src/engine/telemetry/PerformanceMonitor';
 import { TacticalLightBudgetManager } from '@/src/rendering/RenderingBenchmarkSlice';
+import { MaterialPrewarmProbe } from '@/src/rendering/MaterialPrewarmProbe';
 import { AirCombatManager } from '@/src/gameplay/vehicles/AirCombatManager';
 import { BallisticSolver } from '@/src/gameplay/combat/BallisticSolver';
 import { CombatEngagementCoordinator } from '@/src/gameplay/combat/CombatEngagementCoordinator';
@@ -258,6 +259,7 @@ describe('Stage 10 Audit Stabilization Suite (AUD-01 .. AUD-12)', () => {
     expect(scene.children.some((c) => c instanceof THREE.Mesh && c.material === charredDestructMat)).toBe(false);
 
     const vehicles = new VehicleManager(scene, rm, vfx, audio, coordinator, ballistics, telemetry);
+    vehicles.setPrewarmProbe(new MaterialPrewarmProbe(scene));
     const charredVehMat = vehicles.prewarm();
     expect(charredVehMat).toBeInstanceOf(THREE.MeshStandardMaterial);
     expect(scene.children.some((c) => c instanceof THREE.Mesh && c.material === charredVehMat)).toBe(true);
@@ -366,7 +368,7 @@ describe('Stage 10 Audit Stabilization Suite (AUD-01 .. AUD-12)', () => {
     const ballistics = new BallisticSolver(vfx, telemetry);
     const collisionWorld = new CollisionWorld();
     const projectiles = new ProjectileManager(vfx, audio, telemetry);
-    const explosives = new ExplosiveManager(scene, rm, vfx, audio, projectiles, telemetry);
+    const explosives = new ExplosiveManager(vfx, audio, projectiles, telemetry);
     const destruction = new DestructionSystem(collisionWorld.physicsWorld, vfx, audio);
     const player = new PlayerController(audio);
     const weapons = new WeaponSystem(viewModelScene, audio, vfx, projectiles);
@@ -432,7 +434,7 @@ describe('Stage 10 Audit Stabilization Suite (AUD-01 .. AUD-12)', () => {
     const ballistics = new BallisticSolver(vfx, telemetry);
     const collisionWorld = new CollisionWorld();
     const projectiles = new ProjectileManager(vfx, audio, telemetry);
-    const explosives = new ExplosiveManager(scene, rm, vfx, audio, projectiles, telemetry);
+    const explosives = new ExplosiveManager(vfx, audio, projectiles, telemetry);
     const player = new PlayerController(audio);
     const weapons = new WeaponSystem(viewModelScene, audio, vfx, projectiles);
     const enemies = new EnemyManager(scene, rm, vfx, audio, projectiles, coordinator, ballistics, telemetry);

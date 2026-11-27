@@ -97,7 +97,7 @@ describe('Squad and vehicle contracts', () => {
       telemetry
     );
     destruction = new DestructionSystem(collision.physicsWorld, vfx, audio);
-    explosives = new ExplosiveManager(scene, resources, vfx, audio, projectiles, telemetry);
+    explosives = new ExplosiveManager(vfx, audio, projectiles, telemetry);
   });
 
   it('ticks hostile turret cooldown once per simulation step', () => {

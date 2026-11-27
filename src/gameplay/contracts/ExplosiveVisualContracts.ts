@@ -1,0 +1,67 @@
+import type { ResourceScope } from '@/src/core/ResourceManager';
+
+/**
+ * Surface direction the C4 was planted against. Gameplay computes it from the placement sweep; the
+ * presenter only uses it to orient the mesh, so it crosses the boundary as plain numbers.
+ */
+export interface ExplosiveSurfaceNormal {
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+}
+
+/**
+ * Rendering boundary for explosive ordnance visuals: the C4 placement wireframe, planted charges,
+ * their status LED and the airstrike ground rings.
+ *
+ * Implementations own every mesh, geometry, material, scene membership and `ResourceManager`
+ * registration. `ExplosiveManager` owns placement validity, fuses, detonation, chain reactions and
+ * every damage number; it pushes state across this boundary and never builds render objects.
+ *
+ * Every method is optional-safe at the call site: the manager works with no presenter attached (the
+ * headless path used by tests and by server-side simulation), so implementations may assume they are
+ * only called while attached.
+ */
+export interface IExplosiveVisualPresenter {
+  /** Shows the placement wireframe at `x,y,z` oriented to `normal`. Gameplay already offset the point. */
+  showPreview(
+    x: number,
+    y: number,
+    z: number,
+    normal: ExplosiveSurfaceNormal
+  ): void;
+  /** Hides the placement wireframe without touching its last transform. */
+  hidePreview(): void;
+
+  /**
+   * Adds the body/LED visual for a charge that has just been planted. `scope` is the lifecycle scope
+   * the charge was planted into, or `null` when the plant happened outside a mission scope.
+   */
+  addPlantedC4(
+    id: string,
+    x: number,
+    y: number,
+    z: number,
+    normal: ExplosiveSurfaceNormal,
+    scope: ResourceScope | null
+  ): void;
+  /**
+   * Moves/reorients a planted charge. `yaw` is the host vehicle's yaw, or 0 for a world surface;
+   * the charge keeps its original surface orientation as the base.
+   */
+  syncPlantedC4Transform(id: string, x: number, y: number, z: number, yaw: number): void;
+  /** Drives the blinking status LED; the beep cadence itself stays in the manager. */
+  setPlantedC4LedVisible(id: string, visible: boolean): void;
+  /** Removes one planted charge (detonation, mission reset). Missing ids are a no-op. */
+  removePlantedC4(id: string): void;
+
+  /** Adds a ground ring that marks an incoming airstrike at `x,y,z`. */
+  addStrikeMarker(id: string, x: number, y: number, z: number, scope: ResourceScope | null): void;
+  /** Applies the ring pulse for the marker's remaining lifetime, in seconds. */
+  pulseStrikeMarker(id: string, remainingSec: number): void;
+  /** Removes one airstrike ring. Missing ids are a no-op. */
+  removeStrikeMarker(id: string): void;
+
+  /** Releases every resource this presenter registered and removes any visual still in the scene. */
+  dispose(): void;
+}
