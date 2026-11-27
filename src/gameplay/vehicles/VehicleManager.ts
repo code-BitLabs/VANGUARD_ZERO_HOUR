@@ -646,6 +646,15 @@ export class VehicleManager implements IResettable {
     this.simTimeSec += dt;
     const nowSec = this.telemetry?.getElapsedSec() ?? this.simTimeSec;
 
+    // Invariant: `mountedPlayer` is only a secondary index over the vehicle flagged
+    // `occupiedByPlayer`. A teardown path that clears occupancy without ejecting would otherwise
+    // leave this pointing at a previous mission's player object, which the destruction path uses
+    // as an ejection target. Clear the stale index without touching that object: it may no longer
+    // belong to this world, so even clearing its shield would be a cross-mission write.
+    if (this.mountedPlayer !== null && !this.vehicles.some((v) => v.occupiedByPlayer)) {
+      this.mountedPlayer = null;
+    }
+
     for (const v of this.vehicles) {
       if (!v.alive) continue;
 
