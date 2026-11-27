@@ -46,6 +46,18 @@ export const ACTION_BITS: Record<string, number> = Object.freeze({
 });
 
 /**
+ * Frozen entries for the fixed-step input masks.
+ *
+ * `Object.entries(ACTION_BITS)` allocates a new array of 31 pairs on every fixed tick in two call sites.
+ * This is computed once at module load so the tick path iterates without allocating.
+ */
+export const ACTION_BIT_ENTRIES: readonly (readonly [ExtendedInputAction, number])[] = Object.freeze(
+  Object.entries(ACTION_BITS).map(
+    ([name, bit]) => Object.freeze([name as ExtendedInputAction, bit] as const)
+  )
+);
+
+/**
  * Deterministic command recording and replay log.
  * Encodes player inputs into delta-compressed fixed-tick frames.
  */
@@ -71,8 +83,10 @@ export class InputCommandLog {
     let heldMask = 0;
     let pressedMask = 0;
 
-    for (const [actionName, bit] of Object.entries(ACTION_BITS)) {
-      const act = actionName as ExtendedInputAction;
+    for (let i = 0; i < ACTION_BIT_ENTRIES.length; i++) {
+      const entry = ACTION_BIT_ENTRIES[i];
+      const act = entry[0];
+      const bit = entry[1];
       if (input.isActionHeld && input.isActionHeld(act)) {
         heldMask |= bit;
       }

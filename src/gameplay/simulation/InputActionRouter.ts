@@ -3,7 +3,7 @@ import type {
   PlayerInputFrame,
 } from '@/src/gameplay/contracts/SimulationContracts';
 import type { ExtendedInputAction } from '@/src/schemas/settings.schema';
-import { ACTION_BITS } from '@/src/gameplay/simulation/InputCommandLog';
+import { ACTION_BIT_ENTRIES, ACTION_BITS } from '@/src/gameplay/simulation/InputCommandLog';
 
 /**
  * Normalizes live raw/virtual inputs into an immutable PlayerInputFrame once per fixed tick.
@@ -28,8 +28,10 @@ export class InputActionRouter {
     let heldMask = 0;
     let pressedMask = 0;
 
-    for (const [actionName, bit] of Object.entries(ACTION_BITS)) {
-      const act = actionName as ExtendedInputAction;
+    for (let i = 0; i < ACTION_BIT_ENTRIES.length; i++) {
+      const entry = ACTION_BIT_ENTRIES[i];
+      const act = entry[0];
+      const bit = entry[1];
       if (input.isActionHeld(act)) {
         heldMask |= bit;
       }
