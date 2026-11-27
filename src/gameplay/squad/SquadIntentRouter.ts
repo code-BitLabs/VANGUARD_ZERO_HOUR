@@ -39,6 +39,12 @@ export interface SquadIntentValidationContext {
   readonly isEnemyAlive: (enemyId: string) => boolean;
   readonly getEnemyPos: (enemyId: string) => { x: number; y: number; z: number } | null;
   readonly isVehicleBoardable: (vehicleId: string) => boolean;
+  /**
+   * True while the vehicle still exists, is alive and friendly. Capacity is deliberately ignored:
+   * a vehicle that filled up during boarding must not discard the squad-wide board order
+   * (the extra operators keep following until seats free up).
+   */
+  readonly isVehicleBoardingTargetValid: (vehicleId: string) => boolean;
   readonly getVehiclePos: (vehicleId: string) => { x: number; y: number; z: number } | null;
 }
 
@@ -191,7 +197,11 @@ export class SquadIntentRouter {
           label: 'Target Neutralized · Follow Lead',
         };
       }
-      if (intent.order === 'BOARD_VEHICLE' && intent.targetVehicleId && !ctx.isVehicleBoardable(intent.targetVehicleId)) {
+      if (
+        intent.order === 'BOARD_VEHICLE' &&
+        intent.targetVehicleId &&
+        !ctx.isVehicleBoardingTargetValid(intent.targetVehicleId)
+      ) {
         pruned = true;
         return {
           ...intent,

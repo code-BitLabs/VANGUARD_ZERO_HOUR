@@ -84,6 +84,8 @@ const DOCKING_SEC = 0.25;
 const DOORS_OPENING_SEC = 0.35;
 const BOARDING_GRACE_SEC = 1.65;
 const UNLOADING_GRACE_SEC = 1.25;
+/** Upper bound on pending callback tickets so a long AI backlog cannot grow without limit. */
+const MAX_PENDING_LIFT_REQUESTS = 16;
 
 export class CargoLiftManager {
   private readonly lifts = new Map<string, LiftRuntime>();
@@ -341,13 +343,7 @@ export class CargoLiftManager {
             return true;
           }
           // Call lift to this floor stop with priority ahead of AI background requests
-          r.queue.unshift({
-            requesterId: 'player',
-            isPlayer: true,
-            fromFloorIndex: i,
-            toFloorIndex: this.pickNextPlayerFloorIndexFrom(r, i),
-            requestedAtSec: this.simTimeSec,
-          });
+          this.enqueuePlayerCall(r, i);
           if (r.state === 'idle' || r.state === 'unloading') {
             this.beginTravelToFloor(r, i, 'requested');
           }
@@ -357,6 +353,37 @@ export class CargoLiftManager {
       }
     }
     return false;
+  }
+
+  /** Pending boarding/call tickets for a lift. The HUD wait estimate and call dedupe depend on this. */
+  getPendingRequestCount(liftId: string): number {
+    return this.lifts.get(liftId)?.queue.length ?? 0;
+  }
+
+  /**
+   * LIFT-01(2): the player is a single requester, so repeated `[E]` presses refresh one ticket
+   * instead of stacking duplicates that `queue[0]`-driven boarding would later replay stale.
+   * The queue stays bounded so a long AI backlog cannot grow without limit.
+   */
+  private enqueuePlayerCall(r: LiftRuntime, fromFloorIndex: number): void {
+    const toFloorIndex = this.pickNextPlayerFloorIndexFrom(r, fromFloorIndex);
+    const existing = r.queue.find((q) => q.isPlayer);
+    if (existing) {
+      existing.fromFloorIndex = fromFloorIndex;
+      existing.toFloorIndex = toFloorIndex;
+      existing.requestedAtSec = this.simTimeSec;
+      return;
+    }
+    r.queue.unshift({
+      requesterId: 'player',
+      isPlayer: true,
+      fromFloorIndex,
+      toFloorIndex,
+      requestedAtSec: this.simTimeSec,
+    });
+    while (r.queue.length > MAX_PENDING_LIFT_REQUESTS) {
+      r.queue.pop();
+    }
   }
 
   /**

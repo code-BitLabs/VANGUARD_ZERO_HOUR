@@ -12,6 +12,7 @@ function intentCtx(playerPos: THREE.Vector3): SquadIntentValidationContext {
     isEnemyAlive: () => false,
     getEnemyPos: () => null,
     isVehicleBoardable: () => false,
+    isVehicleBoardingTargetValid: () => false,
     getVehiclePos: () => null,
   };
 }

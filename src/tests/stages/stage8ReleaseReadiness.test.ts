@@ -83,6 +83,7 @@ function createIntentCtx(
         ? { x: enemyPos.x, y: enemyPos.y, z: enemyPos.z }
         : null,
     isVehicleBoardable: () => false,
+    isVehicleBoardingTargetValid: () => false,
     getVehiclePos: () => null,
   };
 }

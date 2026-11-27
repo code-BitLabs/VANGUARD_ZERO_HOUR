@@ -53,6 +53,7 @@ function createEmptyIntentCtx(playerPos: THREE.Vector3): SquadIntentValidationCo
     isEnemyAlive: () => false,
     getEnemyPos: () => null,
     isVehicleBoardable: () => false,
+    isVehicleBoardingTargetValid: () => false,
     getVehiclePos: () => null,
   };
 }
@@ -161,6 +162,7 @@ describe('Stage 7 Adversarial Suite B — Squad AI, Navigation, Intelligence, Re
       isEnemyAlive: (id) => aliveIds.has(id),
       getEnemyPos: (id) => (aliveIds.has(id) ? { x: 10, y: 0, z: 12 } : null),
       isVehicleBoardable: () => false,
+      isVehicleBoardingTargetValid: () => false,
       getVehiclePos: () => null,
     };
 

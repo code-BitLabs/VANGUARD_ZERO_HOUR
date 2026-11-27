@@ -177,6 +177,12 @@ export function evaluateOperatorDirective(params: {
   threatBoard: SharedFriendlyThreatBoard;
   slotIndex: number;
   playerRevivingOperatorId?: string | null;
+  /**
+   * Free passenger seats on the current BOARD_VEHICLE target. `undefined` means the caller has
+   * no seat data (direct planner use). `0` keeps unseated operators with the formation instead
+   * of crowding a full vehicle.
+   */
+  boardTargetFreeSeats?: number;
 }): OperatorTacticalDirective {
   const {
     operator,
@@ -187,6 +193,7 @@ export function evaluateOperatorDirective(params: {
     threatBoard,
     slotIndex,
     playerRevivingOperatorId = null,
+    boardTargetFreeSeats,
   } = params;
   const archetype = SQUAD_ARCHETYPE_FLYWEIGHTS[operator.role];
 
@@ -337,6 +344,25 @@ export function evaluateOperatorDirective(params: {
         reasonTag: 'Vehicle Crew Active',
       };
     }
+    if (boardTargetFreeSeats === 0) {
+      // SQD-01e: every seat is taken, so the surplus operators follow the formation instead of
+      // standing on a full vehicle. The squad-wide board intent itself is preserved upstream.
+      return {
+        operatorId: operator.id,
+        microState: 'EXECUTE_FORMATION',
+        targetPosX: formationSlot.x,
+        targetPosY: formationSlot.y,
+        targetPosZ: formationSlot.z,
+        focusEnemyId: null,
+        rescueAllyId: null,
+        boardVehicleId: null,
+        preferCover: false,
+        suppressFire: false,
+        flankSideSign: 0,
+        formation: formationSlot.formation,
+        reasonTag: 'Vehicle Full — Following',
+      };
+    }
     return {
       operatorId: operator.id,
       microState: 'BOARD_VEHICLE',
@@ -351,25 +377,6 @@ export function evaluateOperatorDirective(params: {
       flankSideSign: 0,
       formation: 'COMPACT',
       reasonTag: 'Moving to Board Vehicle',
-    };
-  }
-
-  if (operator.inVehicleId && intent?.order !== 'EXIT_VEHICLE') {
-    const target = threatBoard.selectBestThreatForRole(operator.role, operator.x, operator.z, intent?.targetEnemyId ?? null);
-    return {
-      operatorId: operator.id,
-      microState: 'IN_VEHICLE',
-      targetPosX: operator.x,
-      targetPosY: operator.y,
-      targetPosZ: operator.z,
-      focusEnemyId: target?.enemyId ?? null,
-      rescueAllyId: null,
-      boardVehicleId: operator.inVehicleId,
-      preferCover: false,
-      suppressFire: Boolean(target),
-      flankSideSign: 0,
-      formation: 'COMPACT',
-      reasonTag: 'Mounted Vehicle Overwatch',
     };
   }
 
