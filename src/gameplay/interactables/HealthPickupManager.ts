@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { AudioManager } from '@/src/audio/AudioManager';
-import { ResourceManager, ResourceScope } from '@/src/core/ResourceManager';
+import type { ResourceScope } from '@/src/core/ResourceManager';
 import type { IResettable } from '@/src/core/contracts/IResettable';
 import { VFXPool } from '@/src/effects/VFXPool';
 import { CollisionWorld } from '@/src/physics/CollisionWorld';
@@ -8,6 +8,11 @@ import { Difficulty, MapId } from '@/src/schemas/common.schema';
 import { PlayerController } from '@/src/gameplay/player/PlayerController';
 import { getDifficultyRecoveryProfile } from './SustainmentTypes';
 import { SimulationRng } from '@/src/gameplay/simulation/SimulationRng';
+import type {
+  HealthPickupVisualKind,
+  IHealthPickupPresenter,
+  MutableHealthPickupRenderState,
+} from '@/src/gameplay/contracts/HealthPickupContracts';
 
 export interface HealthPickupItem {
   id: string;
@@ -18,13 +23,21 @@ export interface HealthPickupItem {
   healAmount: number;
   armorAmount: number;
   collected: boolean;
+  /** Accumulated bob phase (radians); the presenter derives the vertical offset from it. */
   phase: number;
-  meshGroup: THREE.Group;
+  /** Accumulated yaw (radians); the presenter applies it verbatim. */
+  spin: number;
+  /** Lifecycle scope the visual must be registered in. */
+  scope: ResourceScope;
 }
 
 export const HEALTH_PICKUP_RADIUS = 2.25;
 export const HEALTH_PICKUP_HEAL_AMOUNT = 35;
 export const MAX_ACTIVE_ENEMY_HEALTH_DROPS = 3;
+
+const BOB_RATE_RAD_PER_SEC = 2.8;
+const SPIN_RATE_RAD_PER_SEC = 1.65;
+const PICKUP_VISUAL_KIND: HealthPickupVisualKind = 'heart';
 
 const MAP_MED_STATION_COORDS: Record<MapId, ReadonlyArray<{ x: number; z: number }>> = {
   warzone_city: [
@@ -53,29 +66,28 @@ const MAP_MED_STATION_COORDS: Record<MapId, ReadonlyArray<{ x: number; z: number
   ],
 };
 
-interface SharedHeartResources {
-  lobeGeo: THREE.SphereGeometry;
-  coneGeo: THREE.ConeGeometry;
-  crossHGeo: THREE.BoxGeometry;
-  crossVGeo: THREE.BoxGeometry;
-  ringGeo: THREE.RingGeometry;
-  heartMat: THREE.MeshStandardMaterial;
-  crossMat: THREE.MeshStandardMaterial;
-  ringMat: THREE.MeshBasicMaterial;
-}
-
+/**
+ * Field health pickup rules: spawn eligibility, drop budget, bob phase, collection and feedback.
+ *
+ * Visuals live in a rendering-side presenter (see `HealthPickupPresenter`); this manager only owns
+ * the authoritative state and pushes it across the boundary once per step. With no presenter
+ * attached the simulation still runs — that is the headless path.
+ */
 export class HealthPickupManager implements IResettable {
   private pickups: HealthPickupItem[] = [];
-  private sharedRes: SharedHeartResources | null = null;
   private evaluatedEnemyIds = new Set<string>();
   private seq = 0;
   private nearbyFullHealthPrompt: string | null = null;
   private fullHealthSubtitleCooldown = 0;
   public rng: SimulationRng;
 
+  private presenter: IHealthPickupPresenter | null = null;
+  /** Grow-only pool of render states, reused so a steady pickup count allocates nothing. */
+  private readonly renderStatePool: MutableHealthPickupRenderState[] = [];
+  /** Reused batch handed to the presenter; its lifetime never outlives a single `sync` call. */
+  private readonly renderBatch: MutableHealthPickupRenderState[] = [];
+
   constructor(
-    private readonly scene: THREE.Scene,
-    private readonly resourceManager: ResourceManager,
     private readonly vfx: VFXPool,
     private readonly audio: AudioManager,
     rng?: SimulationRng
@@ -83,91 +95,13 @@ export class HealthPickupManager implements IResettable {
     this.rng = rng ?? new SimulationRng(0x9e3779b9);
   }
 
-  private ensureSharedResources(scope: ResourceScope = 'mission:world'): SharedHeartResources {
-    if (this.sharedRes) return this.sharedRes;
-
-    const lobeGeo = new THREE.SphereGeometry(0.22, 12, 10);
-    const coneGeo = new THREE.ConeGeometry(0.31, 0.44, 12);
-    const crossHGeo = new THREE.BoxGeometry(0.24, 0.07, 0.28);
-    const crossVGeo = new THREE.BoxGeometry(0.07, 0.24, 0.28);
-    const ringGeo = new THREE.RingGeometry(0.42, 0.56, 20);
-    ringGeo.rotateX(-Math.PI / 2);
-
-    const heartMat = new THREE.MeshStandardMaterial({
-      color: 0xef4444,
-      emissive: 0xdc2626,
-      emissiveIntensity: 0.65,
-      roughness: 0.28,
-      metalness: 0.18,
-    });
-    const crossMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      emissive: 0xfef2f2,
-      emissiveIntensity: 0.85,
-      roughness: 0.2,
-      metalness: 0.1,
-    });
-    const ringMat = new THREE.MeshBasicMaterial({
-      color: 0xf87171,
-      side: THREE.DoubleSide,
-      transparent: true,
-      opacity: 0.68,
-    });
-
-    this.resourceManager.registerGeometry(lobeGeo, scope, 'health_pickup_lobe_geo');
-    this.resourceManager.registerGeometry(coneGeo, scope, 'health_pickup_cone_geo');
-    this.resourceManager.registerGeometry(crossHGeo, scope, 'health_pickup_cross_h_geo');
-    this.resourceManager.registerGeometry(crossVGeo, scope, 'health_pickup_cross_v_geo');
-    this.resourceManager.registerGeometry(ringGeo, scope, 'health_pickup_ring_geo');
-
-    this.resourceManager.registerMaterial(heartMat, scope, 'health_pickup_heart_mat');
-    this.resourceManager.registerMaterial(crossMat, scope, 'health_pickup_cross_mat');
-    this.resourceManager.registerMaterial(ringMat, scope, 'health_pickup_ring_mat');
-
-    this.sharedRes = {
-      lobeGeo,
-      coneGeo,
-      crossHGeo,
-      crossVGeo,
-      ringGeo,
-      heartMat,
-      crossMat,
-      ringMat,
-    };
-    return this.sharedRes;
-  }
-
-  private buildHeartMeshGroup(res: SharedHeartResources, scope: ResourceScope): THREE.Group {
-    const group = new THREE.Group();
-    const heartCore = new THREE.Group();
-
-    const leftLobe = new THREE.Mesh(res.lobeGeo, res.heartMat);
-    leftLobe.position.set(-0.14, 0.14, 0);
-    const rightLobe = new THREE.Mesh(res.lobeGeo, res.heartMat);
-    rightLobe.position.set(0.14, 0.14, 0);
-
-    const lowerTip = new THREE.Mesh(res.coneGeo, res.heartMat);
-    lowerTip.rotation.x = Math.PI;
-    lowerTip.position.set(0, -0.11, 0);
-
-    const crossH = new THREE.Mesh(res.crossHGeo, res.crossMat);
-    crossH.position.set(0, 0.05, 0);
-    const crossV = new THREE.Mesh(res.crossVGeo, res.crossMat);
-    crossV.position.set(0, 0.05, 0);
-
-    heartCore.add(leftLobe, rightLobe, lowerTip, crossH, crossV);
-    heartCore.position.y = 0.85;
-
-    const baseRing = new THREE.Mesh(res.ringGeo, res.ringMat);
-    baseRing.position.y = 0.05;
-
-    group.add(heartCore, baseRing);
-    this.scene.add(group);
-    this.resourceManager.register('object3d', scope, () => {
-      this.scene.remove(group);
-    });
-
-    return group;
+  /**
+   * Attaches (or detaches) the rendering presenter. The composition root owns the presenter's
+   * lifetime; the manager only pushes state into it.
+   */
+  public setPresenter(presenter: IHealthPickupPresenter | null): void {
+    this.presenter = presenter;
+    this.syncPresenter();
   }
 
   spawnMapMedStations(
@@ -200,10 +134,6 @@ export class HealthPickupManager implements IResettable {
     healAmount = HEALTH_PICKUP_HEAL_AMOUNT,
     armorAmount = 0
   ): HealthPickupItem {
-    const res = this.ensureSharedResources(scope);
-    const group = this.buildHeartMeshGroup(res, scope);
-    group.position.set(pos.x, pos.y, pos.z);
-
     const item: HealthPickupItem = {
       id: `heart_pickup_${++this.seq}`,
       source,
@@ -214,9 +144,11 @@ export class HealthPickupManager implements IResettable {
       armorAmount,
       collected: false,
       phase: (this.seq * 1.1) % (Math.PI * 2),
-      meshGroup: group,
+      spin: 0,
+      scope,
     };
     this.pickups.push(item);
+    this.syncPresenter();
     return item;
   }
 
@@ -285,12 +217,9 @@ export class HealthPickupManager implements IResettable {
       const p = this.pickups[i];
       if (p.collected) continue;
 
-      p.phase += dt * 2.8;
-      const heartCore = p.meshGroup.children[0];
-      if (heartCore) {
-        heartCore.position.y = 0.82 + Math.sin(p.phase) * 0.11;
-        heartCore.rotation.y += dt * 1.65;
-      }
+      // Animation is simulation state: the presenter only turns it into transforms.
+      p.phase += dt * BOB_RATE_RAD_PER_SEC;
+      p.spin += dt * SPIN_RATE_RAD_PER_SEC;
 
       if (!player.alive || inVehicle) continue;
 
@@ -307,8 +236,6 @@ export class HealthPickupManager implements IResettable {
           const armorRec = p.armorAmount > 0 ? player.restoreHealthAndArmor(0, p.armorAmount).armorAdded : 0;
           const actualHealed = needsHp ? Math.max(1, Math.round(healed)) : 0;
           p.collected = true;
-          p.meshGroup.visible = false;
-          this.scene.remove(p.meshGroup);
           this.vfx.spawnImpact(p.position.x, p.position.y + 0.9, p.position.z, 'metal');
           this.audio.play2D('ui_click', 6, 0.65);
           onPickupCollected?.(actualHealed);
@@ -330,6 +257,8 @@ export class HealthPickupManager implements IResettable {
         }
       }
     }
+
+    this.syncPresenter();
   }
 
   getNearbyFullHealthPrompt(): string | null {
@@ -367,15 +296,49 @@ export class HealthPickupManager implements IResettable {
   }
 
   clear(): void {
-    for (let i = 0; i < this.pickups.length; i++) {
-      const p = this.pickups[i];
-      p.meshGroup.visible = false;
-      this.scene.remove(p.meshGroup);
-    }
     this.pickups.length = 0;
     this.evaluatedEnemyIds.clear();
     this.nearbyFullHealthPrompt = null;
     this.fullHealthSubtitleCooldown = 0;
-    this.sharedRes = null;
+    // An empty batch tells the presenter to release every visual (and the shared geometry) it owns.
+    this.syncPresenter();
+  }
+
+  /** Builds the per-tick render batch in reusable storage and hands it to the presenter. */
+  private syncPresenter(): void {
+    const presenter = this.presenter;
+    if (!presenter) return;
+
+    let used = 0;
+    for (let i = 0; i < this.pickups.length; i++) {
+      const p = this.pickups[i];
+      if (p.collected) continue;
+      let state = this.renderStatePool[used];
+      if (!state) {
+        state = {
+          id: '',
+          kind: PICKUP_VISUAL_KIND,
+          resourceScope: p.scope,
+          x: 0,
+          y: 0,
+          z: 0,
+          bobPhase: 0,
+          spin: 0,
+        };
+        this.renderStatePool[used] = state;
+      }
+      state.id = p.id;
+      state.kind = PICKUP_VISUAL_KIND;
+      state.resourceScope = p.scope;
+      state.x = p.position.x;
+      state.y = p.position.y;
+      state.z = p.position.z;
+      state.bobPhase = p.phase;
+      state.spin = p.spin;
+      this.renderBatch[used] = state;
+      used++;
+    }
+    this.renderBatch.length = used;
+    presenter.sync(this.renderBatch);
   }
 }

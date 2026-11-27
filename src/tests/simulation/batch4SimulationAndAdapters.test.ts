@@ -267,7 +267,7 @@ describe('Batch 4: Headless SimulationSession, PresentationCueBuffer, Replay & D
       // 2. HealthPickupManager
       const scene = new THREE.Scene();
       const vfx = { spawnImpactSparks: () => {}, playExplosion: () => {} } as any;
-      const pickups = new HealthPickupManager(scene, rm, vfx, audio);
+      const pickups = new HealthPickupManager(vfx, audio);
       pickups.spawnPickup(new THREE.Vector3(5, 0, 5), 'drop', 'mission:world');
       expect(pickups.getActiveCount()).toBe(1);
       pickups.reset();

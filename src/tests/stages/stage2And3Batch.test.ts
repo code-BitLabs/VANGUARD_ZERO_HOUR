@@ -257,7 +257,7 @@ describe('Stage 2 Completion (TRN-02B) & Full Stage 3 (TRN-07, TRN-08, TRN-09) I
       const enemies = new EnemyManager(scene, resourceManager, vfx, audio, projectiles, coordinator, ballistics, telemetry);
       const vehicles = new VehicleManager(scene, resourceManager, vfx, audio, coordinator, ballistics, telemetry);
       const airCombat = new AirCombatManager(scene, resourceManager, vfx, audio, coordinator, ballistics, telemetry);
-      const healthPickups = new HealthPickupManager(scene, resourceManager, vfx, audio);
+      const healthPickups = new HealthPickupManager(vfx, audio);
       const monitor = new PerformanceMonitor();
       const mission = getMissionById(1);
       const director = new MissionDirector(mission, 'normal');

@@ -108,7 +108,7 @@ describe('Stage 5C — Physics, AI Locomotion, VFX, Diagnostics & Resource Scope
       const chunks = new WorldChunkManager();
       const vfx = new VFXPool(scene, res);
       const destruction = new DestructionSystem(collision.physicsWorld, vfx, audio);
-      const healthPickups = new HealthPickupManager(scene, res, vfx, audio);
+      const healthPickups = new HealthPickupManager(vfx, audio);
       const scope = `mission:${m.id}` as const;
 
       res.recordBaseline();
