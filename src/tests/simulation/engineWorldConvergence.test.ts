@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
-import { SimulationWorld } from '@/src/gameplay/simulation/SimulationWorld';
+import type { SimulationWorld } from '@/src/gameplay/simulation/SimulationWorld';
+import { createTestWorld } from '@/src/tests/harnesses/createTestWorld';
 import type { ResourceScope } from '@/src/core/ResourceManager';
 import type { EnemyUnit } from '@/src/gameplay/ai/EnemyTypes';
 import type { InputQueryPort } from '@/src/gameplay/contracts/GameplayPorts';
 
 function createWorld(): SimulationWorld {
-  return new SimulationWorld({ difficulty: 'normal', deploymentMode: 'solo', seed: 4242 });
+  return createTestWorld({ difficulty: 'normal', deploymentMode: 'solo', seed: 4242 });
 }
 
 const idleInput: InputQueryPort = {

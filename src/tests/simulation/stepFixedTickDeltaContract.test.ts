@@ -1,16 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { SimulationWorld } from '@/src/gameplay/simulation/SimulationWorld';
+import { createTestWorld } from '@/src/tests/harnesses/createTestWorld';
 
 describe('SimulationWorld.stepFixedTick dt contract', () => {
   it('advances exactly one tick per call regardless of the delta supplied', () => {
-    const world = new SimulationWorld();
+    const world = createTestWorld();
     const before = world.clock.tickIndex;
     world.stepFixedTick(Number.NaN);
     expect(world.clock.tickIndex).toBe(before + 1);
   });
 
   it('clamps a huge delta instead of simulating a giant step', () => {
-    const world = new SimulationWorld();
+    const world = createTestWorld();
     world.stepFixedTick(10);
     const t1 = world.clock.tickIndex;
     world.stepFixedTick(10);
@@ -20,7 +20,7 @@ describe('SimulationWorld.stepFixedTick dt contract', () => {
   });
 
   it('stays finite for zero and negative deltas', () => {
-    const world = new SimulationWorld();
+    const world = createTestWorld();
     world.stepFixedTick(0);
     world.stepFixedTick(-1);
     expect(Number.isFinite(world.clock.elapsedSec)).toBe(true);

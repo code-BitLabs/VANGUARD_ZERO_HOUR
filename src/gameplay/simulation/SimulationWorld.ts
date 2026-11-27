@@ -63,8 +63,14 @@ export interface SimulationCameraPose {
 }
 
 export interface SimulationWorldDeps {
-  readonly scene?: THREE.Scene;
-  readonly viewModelScene?: THREE.Scene;
+  /**
+   * Presentation deps are required. The composition root (`createSimulationStack`) builds the
+   * simulation camera and supplies the render scenes, so a caller can never silently create a
+   * parallel stack of its own. `camera` is the simulation's own camera — never `renderer.camera`.
+   */
+  readonly scene: THREE.Scene;
+  readonly viewModelScene: THREE.Scene;
+  readonly camera: THREE.PerspectiveCamera;
   readonly resourceManager?: ResourceManager;
   readonly audio?: AudioManager;
   readonly vfx?: VFXPool;
@@ -258,8 +264,8 @@ export class SimulationWorld implements IResettable {
   };
 
   constructor(
-    public config: SimulationWorldConfig = {},
-    deps: SimulationWorldDeps = {}
+    public config: SimulationWorldConfig,
+    deps: SimulationWorldDeps
   ) {
     this.clock = deps.clock ?? new SimulationClock(config.fixedDt ?? 1 / 60, 0);
     this.rng = deps.rng ?? new SimulationRng(config.seed ?? 1337);
@@ -269,9 +275,9 @@ export class SimulationWorld implements IResettable {
     this.ownsDestruction = deps.destruction === undefined;
     this.collisionWorld = deps.collisionWorld ?? new CollisionWorld();
     this.resourceManager = deps.resourceManager ?? new ResourceManager();
-    this.scene = deps.scene ?? new THREE.Scene();
-    this.viewModelScene = deps.viewModelScene ?? new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(75, 16 / 9, 0.1, 1000);
+    this.scene = deps.scene;
+    this.viewModelScene = deps.viewModelScene;
+    this.camera = deps.camera;
     this.audio = deps.audio ?? new AudioManager(this.resourceManager, {});
     this.vfx = deps.vfx ?? new VFXPool(this.scene, this.resourceManager);
     this.workerBridge = deps.workerBridge ?? null;

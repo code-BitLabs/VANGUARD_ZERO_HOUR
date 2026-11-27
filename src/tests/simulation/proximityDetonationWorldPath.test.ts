@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
-import { SimulationWorld } from '@/src/gameplay/simulation/SimulationWorld';
+import { createTestWorld } from '@/src/tests/harnesses/createTestWorld';
 
 describe('proximity detonation through the world tick', () => {
   it("passes the resolver's proximity array to the projectile update", () => {
-    const world = new SimulationWorld({ fixedDt: 1 / 60 });
+    const world = createTestWorld({ fixedDt: 1 / 60 });
     const spy = vi.spyOn(world.projectiles, 'update');
 
     world.stepFixedTick(1 / 60);

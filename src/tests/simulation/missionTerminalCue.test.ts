@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { getMissionById } from '@/src/data/missions';
 import { MissionAttemptContext } from '@/src/gameplay/missions/MissionCheckpoint';
 import { MissionDirector } from '@/src/gameplay/missions/MissionDirector';
-import { SimulationWorld } from '@/src/gameplay/simulation/SimulationWorld';
+import { createTestWorld } from '@/src/tests/harnesses/createTestWorld';
 
 function makeDirector(): MissionDirector {
   const attempt: MissionAttemptContext = {
@@ -25,7 +25,7 @@ function completeAllObjectives(dir: MissionDirector): void {
 
 describe('terminal mission cue ownership', () => {
   it('queues the terminal alert once on the victory tick', () => {
-    const world = new SimulationWorld({ fixedDt: 1 / 60 });
+    const world = createTestWorld({ fixedDt: 1 / 60 });
     const director = makeDirector();
     world.missionDirector = director;
     world.activeMissionConfig = getMissionById(1);

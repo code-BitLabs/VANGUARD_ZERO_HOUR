@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
-import { SimulationWorld } from '@/src/gameplay/simulation/SimulationWorld';
+import { createTestWorld } from '@/src/tests/harnesses/createTestWorld';
 import type { SustainmentContext } from '@/src/gameplay/interactables/SustainmentTypes';
 
 describe('sustainment tick context', () => {
   it('keeps every required field defined without a provider', () => {
-    const world = new SimulationWorld({ fixedDt: 1 / 60, difficulty: 'hard' });
+    const world = createTestWorld({ fixedDt: 1 / 60, difficulty: 'hard' });
     const jeep = world.vehicles.spawnVehicle(
       'military_jeep',
       { x: 6, y: 0, z: 0 },
@@ -33,7 +33,7 @@ describe('sustainment tick context', () => {
   });
 
   it('prefers the injected provider when one is configured', () => {
-    const world = new SimulationWorld({ fixedDt: 1 / 60 });
+    const world = createTestWorld({ fixedDt: 1 / 60 });
     const update = vi.spyOn(world.sustainment, 'update');
     const provided: SustainmentContext = {
       player: world.player,

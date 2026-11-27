@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { SimulationWorld } from '@/src/gameplay/simulation/SimulationWorld';
+import type { SimulationWorld } from '@/src/gameplay/simulation/SimulationWorld';
+import { createTestWorld } from '@/src/tests/harnesses/createTestWorld';
 import { getMissionById } from '@/src/data/missions';
 
 function configureSoloExtremeWorld(missionId: number): SimulationWorld {
-  const world = new SimulationWorld({ fixedDt: 1 / 60 });
+  const world = createTestWorld({ fixedDt: 1 / 60 });
   world.configureMission({
     deploymentMode: 'solo',
     difficulty: 'extreme',
@@ -38,7 +39,7 @@ describe('SimulationWorld.reset solo director context', () => {
   });
 
   it('falls back to an inactive default context when no mission is configured', () => {
-    const world = new SimulationWorld({ fixedDt: 1 / 60 });
+    const world = createTestWorld({ fixedDt: 1 / 60 });
     world.configureMission({
       deploymentMode: 'solo',
       difficulty: 'extreme',

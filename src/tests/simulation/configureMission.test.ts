@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { describe, expect, it, vi } from 'vitest';
-import { SimulationWorld } from '@/src/gameplay/simulation/SimulationWorld';
+import { createTestWorld } from '@/src/tests/harnesses/createTestWorld';
 
 function makeBridgeStub() {
   return {
@@ -11,7 +11,7 @@ function makeBridgeStub() {
 
 describe('SimulationWorld.configureMission', () => {
   it('writes deployment mode and difficulty so the solo path becomes reachable', () => {
-    const world = new SimulationWorld({ fixedDt: 1 / 60 });
+    const world = createTestWorld({ fixedDt: 1 / 60 });
     expect(world.config.deploymentMode).toBeUndefined();
 
     world.configureMission({
@@ -32,7 +32,7 @@ describe('SimulationWorld.configureMission', () => {
   });
 
   it('forwards cover nodes, waypoints, bridge and drone callback to their owners', () => {
-    const world = new SimulationWorld({ fixedDt: 1 / 60 });
+    const world = createTestWorld({ fixedDt: 1 / 60 });
     const cover = [new THREE.Vector3(1, 0, 1)];
     const waypoints = [new THREE.Vector3(5, 0, 5)];
     const bridge = makeBridgeStub();
@@ -62,7 +62,7 @@ describe('SimulationWorld.configureMission', () => {
   });
 
   it('keeps the previous worker bridge when configureMission is given null', () => {
-    const world = new SimulationWorld({ fixedDt: 1 / 60 });
+    const world = createTestWorld({ fixedDt: 1 / 60 });
     const bridge = makeBridgeStub();
 
     world.configureMission({
@@ -94,7 +94,7 @@ describe('SimulationWorld.configureMission', () => {
   });
 
   it('clears the worker bridge on reset so a disposed bridge cannot be reintroduced', () => {
-    const world = new SimulationWorld({ fixedDt: 1 / 60 });
+    const world = createTestWorld({ fixedDt: 1 / 60 });
     world.configureMission({
       deploymentMode: 'fireteam',
       difficulty: 'normal',
@@ -114,7 +114,7 @@ describe('SimulationWorld.configureMission', () => {
   });
 
   it('clears mission-scoped spawn callbacks on reset so a stale one cannot fire after unload', () => {
-    const world = new SimulationWorld({ fixedDt: 1 / 60 });
+    const world = createTestWorld({ fixedDt: 1 / 60 });
     const onSpawnDrone = vi.fn();
     const reinforcementSpawner = vi.fn();
     world.configureMission({
@@ -140,7 +140,7 @@ describe('SimulationWorld.configureMission', () => {
   });
 
   it('records that a sustainment context provider was supplied', () => {
-    const world = new SimulationWorld({ fixedDt: 1 / 60 });
+    const world = createTestWorld({ fixedDt: 1 / 60 });
     world.configureMission({
       deploymentMode: 'fireteam',
       difficulty: 'normal',

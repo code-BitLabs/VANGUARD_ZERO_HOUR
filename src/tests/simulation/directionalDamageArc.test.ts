@@ -7,7 +7,7 @@ import {
   PresentationCueBuffer,
   type UiFeedCue,
 } from '@/src/gameplay/simulation/PresentationCueBuffer';
-import { SimulationWorld } from '@/src/gameplay/simulation/SimulationWorld';
+import { createTestWorld } from '@/src/tests/harnesses/createTestWorld';
 import { AudioSettingsSchema } from '@/src/schemas/settings.schema';
 import { gameSessionStore } from '@/src/stores/gameSessionStore';
 
@@ -46,7 +46,7 @@ describe('Directional damage arcs (DMGARC-01)', () => {
   });
 
   it('wires the world-owned player callback into exactly one damage_arc cue', () => {
-    const world = new SimulationWorld({ fixedDt: 1 / 60 });
+    const world = createTestWorld({ fixedDt: 1 / 60 });
     world.player.spawn(0, 0, 0, 0);
 
     world.player.applyDamage(20, 5, 0);

@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { HudSnapshotPublisher } from '@/src/engine/adapters/HudSnapshotPublisher';
 import { PresentationCueBuffer, type UiFeedCue } from '@/src/gameplay/simulation/PresentationCueBuffer';
-import { SimulationWorld } from '@/src/gameplay/simulation/SimulationWorld';
+import type { SimulationWorld } from '@/src/gameplay/simulation/SimulationWorld';
+import { createTestWorld } from '@/src/tests/harnesses/createTestWorld';
 import { gameSessionStore } from '@/src/stores/gameSessionStore';
 
 function spawnOneEnemy(world: SimulationWorld) {
@@ -31,7 +32,7 @@ describe('Floating damage numbers (DMGNUM-01)', () => {
   });
 
   it('emits no damage_number cue when the setting is disabled', () => {
-    const world = new SimulationWorld({ fixedDt: 1 / 60 });
+    const world = createTestWorld({ fixedDt: 1 / 60 });
     const unit = spawnOneEnemy(world);
 
     // Prove the same hit path is live, so the negative assertion below is not vacuous.
@@ -45,7 +46,7 @@ describe('Floating damage numbers (DMGNUM-01)', () => {
   });
 
   it('emits exactly one damage_number cue per weapon hit when enabled', () => {
-    const world = new SimulationWorld({ fixedDt: 1 / 60 });
+    const world = createTestWorld({ fixedDt: 1 / 60 });
     world.setDamageNumbersEnabled(true);
     const unit = spawnOneEnemy(world);
 

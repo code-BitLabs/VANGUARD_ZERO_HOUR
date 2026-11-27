@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { getMissionById } from '@/src/data/missions';
 import { MissionDirector } from '@/src/gameplay/missions/MissionDirector';
-import { SimulationWorld } from '@/src/gameplay/simulation/SimulationWorld';
+import { createTestWorld } from '@/src/tests/harnesses/createTestWorld';
 
 interface MarkerPos {
   x: number;
@@ -61,7 +61,7 @@ describe('objective marker tracking by objective id', () => {
   });
 
   it('follows a live helicopter while leaving a static objective marker where mission data put it', () => {
-    const world = new SimulationWorld({ fixedDt: 1 / 60 });
+    const world = createTestWorld({ fixedDt: 1 / 60 });
     const mission = getMissionById(1);
     const director = new MissionDirector(mission, 'normal');
     world.missionDirector = director;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ExplosionEvent } from '@/src/gameplay/combat/ProjectileManager';
-import { SimulationWorld } from '@/src/gameplay/simulation/SimulationWorld';
+import { createTestWorld } from '@/src/tests/harnesses/createTestWorld';
 import { COLLISION_LAYER } from '@/src/physics/SpatialHash';
 import type { CollisionTag } from '@/src/physics/SpatialHash';
 
@@ -67,7 +67,7 @@ interface BlastOccluder {
  * remaining health a direct read-out of `damage * falloff * occlusion`.
  */
 function healthAfterBlast(occluder: BlastOccluder | null): number {
-  const world = new SimulationWorld({ fixedDt: FIXED_DT });
+  const world = createTestWorld({ fixedDt: FIXED_DT });
   world.enemies.spawnWave(
     'infantry',
     1,
