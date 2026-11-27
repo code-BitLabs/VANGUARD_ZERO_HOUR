@@ -35,6 +35,7 @@ import {
 } from './EnemyTacticalPerceptionSolver';
 import { SquadTacticsCoordinator } from './SquadTacticsCoordinator';
 import { stepEnemyAwarenessFsm } from './EnemyAiFsm';
+import type { EnemyFsmStepParams } from './EnemyAiFsm';
 import { BallisticSolver } from '@/src/gameplay/combat/BallisticSolver';
 import { CargoLiftManager, CargoLiftOccupantProxy } from '@/src/gameplay/interactables/CargoLiftManager';
 import { CombatEngagementCoordinator } from '@/src/gameplay/combat/CombatEngagementCoordinator';
@@ -115,6 +116,13 @@ export class EnemyManager implements IResettable {
   private readonly _proxPool: Array<{ position: THREE.Vector3; radius: number }> = [];
   private readonly _blipPool: MiniMapBlip[] = [];
   private readonly _liftProxyPool: CargoLiftOccupantProxy[] = [];
+  /**
+   * Single reusable parameter buffer for `stepEnemyAwarenessFsm`, which is called once per hostile per
+   * AI step. The callee is synchronous and retains neither the object nor any of its fields, so one
+   * buffer is safe; every field is rewritten before each call so values cannot cross hostiles.
+   * Null until the first AI step, because `unit` requires a real hostile.
+   */
+  private _fsmParams: EnemyFsmStepParams | null = null;
   private readonly enemyById = new Map<string, EnemyUnit>();
   private readonly separationGrid = new EnemySeparationGrid();
   private readonly livingSquadmatesBySquad = new Map<string, EnemyUnit[]>();
@@ -573,28 +581,51 @@ export class EnemyManager implements IResettable {
 
     // 3. FSM State Transitions
     const prevState = u.state;
-    stepEnemyAwarenessFsm({
-      unit: u,
-      dt,
-      dist,
-      rawLos: sensory.rawLos,
-      heardPlayer: sensory.heardPlayer,
-      closeProximitySense: sensory.closeProximitySense,
-      sharedSighting: sensory.sharedSighting,
-      lkpAgeSec: sensory.lkpAgeSec,
-      diffProfile,
-      attackRange: cfg.attackRange,
-      canUseRockets: cfg.canUseRockets ?? false,
-      coverNodes,
-      collision,
-      playerPosition: player.position,
-      coordinator: this.coordinator,
-      audio: this.audio,
-      findCover: (unit, nodes, targetPos, isRetreat, col) =>
-        this.findTacticalCover(unit, nodes, targetPos, isRetreat, col),
-      computeReactionDelay: (unit, d, profile, isAlerted) =>
-        this.computeReactionDelay(unit, d, profile, isAlerted),
-    });
+    // Refill the shared buffer instead of building a fresh 18-field object (and two closures) per
+    // hostile per step. Every field is assigned below, so reusing it cannot leak state between hosts.
+    let fsmParams = this._fsmParams;
+    if (fsmParams === null) {
+      fsmParams = {
+        unit: u,
+        dt,
+        dist,
+        rawLos: sensory.rawLos,
+        heardPlayer: sensory.heardPlayer,
+        closeProximitySense: sensory.closeProximitySense,
+        sharedSighting: sensory.sharedSighting,
+        lkpAgeSec: sensory.lkpAgeSec,
+        diffProfile,
+        attackRange: cfg.attackRange,
+        canUseRockets: cfg.canUseRockets ?? false,
+        coverNodes,
+        collision,
+        playerPosition: player.position,
+        coordinator: this.coordinator,
+        audio: this.audio,
+        findCover: (unit, nodes, targetPos, isRetreat, col) =>
+          this.findTacticalCover(unit, nodes, targetPos, isRetreat, col),
+        computeReactionDelay: (unit, d, profile, isAlerted) =>
+          this.computeReactionDelay(unit, d, profile, isAlerted),
+      };
+      this._fsmParams = fsmParams;
+    }
+    fsmParams.unit = u;
+    fsmParams.dt = dt;
+    fsmParams.dist = dist;
+    fsmParams.rawLos = sensory.rawLos;
+    fsmParams.heardPlayer = sensory.heardPlayer;
+    fsmParams.closeProximitySense = sensory.closeProximitySense;
+    fsmParams.sharedSighting = sensory.sharedSighting;
+    fsmParams.lkpAgeSec = sensory.lkpAgeSec;
+    fsmParams.diffProfile = diffProfile;
+    fsmParams.attackRange = cfg.attackRange;
+    fsmParams.canUseRockets = cfg.canUseRockets ?? false;
+    fsmParams.coverNodes = coverNodes;
+    fsmParams.collision = collision;
+    fsmParams.playerPosition = player.position;
+    fsmParams.coordinator = this.coordinator;
+    fsmParams.audio = this.audio;
+    stepEnemyAwarenessFsm(fsmParams);
 
     if (u.state !== prevState) {
       this.telemetry?.recordStateTransition(u.id, u.squadId, 'ground', prevState, u.state);
@@ -831,6 +862,9 @@ export class EnemyManager implements IResettable {
     this._proxPool.length = 0;
     this._blipPool.length = 0;
     this._liftProxyPool.length = 0;
+    // Drop the last unit the buffer pointed at; a cleared manager must not keep a dead mission's
+    // hostile, cover set, or collision world alive until the next AI step happens to overwrite them.
+    this._fsmParams = null;
     if (this.sniperLaserLine) {
       this.sniperLaserLine.visible = false;
     }
