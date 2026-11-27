@@ -2,6 +2,7 @@ import {
   intersectRayOrientedSlope,
   OrientedSlopeRayHit,
   OrientedSlopeRegion,
+  sampleSlopeTopAt,
 } from '@/src/physics/OrientedSlope';
 import { COLLISION_LAYER, SpatialAABB, SpatialHash } from '@/src/physics/SpatialHash';
 import {
@@ -44,6 +45,12 @@ export type {
   RaycastHitResult,
   CircleBoxContact2D,
 };
+
+/**
+ * Vertical margin used when testing a slope slab underside as a stand-up ceiling:
+ * a soffit this close to the feet is the floor deck the capsule stands on, not a ceiling.
+ */
+const SLOPE_CEILING_PROBE_MARGIN = 0.05;
 
 /**
  * Centralized collision-query and narrow-phase geometry system.
@@ -548,6 +555,9 @@ export class CollisionSystem {
    * Checks whether a vertical capsule volume at (x, feetY..feetY+targetHeight, z) is free of solid obstacles.
    * Used to prevent standing up from crouch/slide under low ceilings, overhangs, or door lintels,
    * and to verify step-up destination clearance.
+   *
+   * `slopes` is optional and appended so existing AABB-only call order stays valid: when supplied,
+   * inclined slope slabs count as potential ceilings too (ramp undersides, stair soffits).
    */
   hasVerticalCapsuleClearance(
     spatialHash: SpatialHash,
@@ -556,7 +566,8 @@ export class CollisionSystem {
     z: number,
     radius: number,
     targetHeight: number,
-    layerMask: number
+    layerMask: number,
+    slopes: readonly OrientedSlopeRegion[] = []
   ): { clear: boolean; blocker: SpatialAABB | null } {
     this.shapeCastsThisFrame++;
     const checkRadius = Math.max(0.1, radius - 0.03);
@@ -583,9 +594,65 @@ export class CollisionSystem {
         return out;
       }
     }
+    if (
+      slopes.length > 0 &&
+      this.slopeSlabBlocksCapsule(slopes, x, feetY, z, checkRadius, headY)
+    ) {
+      // A slope region is not a SpatialAABB, so there is no box blocker to report.
+      out.clear = false;
+      out.blocker = null;
+      return out;
+    }
     out.clear = true;
     out.blocker = null;
     return out;
+  }
+
+  /**
+   * True when an inclined slope slab crosses the capsule's head band from below, i.e. the capsule
+   * would enter the slab while standing up. The capsule footprint is sampled at its centre and
+   * four radius extremes along the slope basis; the lowest deck height across those samples is the
+   * tightest soffit overhead. A deck at or below the feet is the floor the capsule stands on and is
+   * deliberately not treated as a ceiling.
+   */
+  private slopeSlabBlocksCapsule(
+    slopes: readonly OrientedSlopeRegion[],
+    x: number,
+    feetY: number,
+    z: number,
+    radius: number,
+    headY: number
+  ): boolean {
+    for (let i = 0; i < slopes.length; i++) {
+      const slope = slopes[i];
+      // Offsets along the slope run (direction of height change) and its lateral axis.
+      const alongX = slope.dirX * radius;
+      const alongZ = slope.dirZ * radius;
+      const latX = -slope.dirZ * radius;
+      const latZ = slope.dirX * radius;
+
+      let minTopY = Infinity;
+      const centreTopY = sampleSlopeTopAt(slope, x, z);
+      if (centreTopY !== null && centreTopY < minTopY) minTopY = centreTopY;
+      const downhillTopY = sampleSlopeTopAt(slope, x - alongX, z - alongZ);
+      if (downhillTopY !== null && downhillTopY < minTopY) minTopY = downhillTopY;
+      const uphillTopY = sampleSlopeTopAt(slope, x + alongX, z + alongZ);
+      if (uphillTopY !== null && uphillTopY < minTopY) minTopY = uphillTopY;
+      const latLeftTopY = sampleSlopeTopAt(slope, x + latX, z + latZ);
+      if (latLeftTopY !== null && latLeftTopY < minTopY) minTopY = latLeftTopY;
+      const latRightTopY = sampleSlopeTopAt(slope, x - latX, z - latZ);
+      if (latRightTopY !== null && latRightTopY < minTopY) minTopY = latRightTopY;
+
+      if (minTopY === Infinity) continue;
+
+      const undersideY = minTopY - slope.thickness;
+      // Feet at or above the soffit: this is the deck underfoot, not an overhead barrier.
+      if (undersideY <= feetY + SLOPE_CEILING_PROBE_MARGIN) continue;
+      // Head clears the soffit.
+      if (undersideY >= headY - SLOPE_CEILING_PROBE_MARGIN) continue;
+      return true;
+    }
+    return false;
   }
 
   public hasVerticalCapsuleClearanceFast(

@@ -323,6 +323,7 @@ export class CollisionResponseSystem {
         iter,
         spatialHash,
         layerMask,
+        nearbySlopes,
         getTerrainHeightAt,
         pos,
         vel,
@@ -382,7 +383,7 @@ export class CollisionResponseSystem {
       maxSlopeDeg,
       state
     );
-    this.resolveSlabSupport(spatialHash, pos, radius, height, stepHeight, layerMask, state);
+    this.resolveSlabSupport(spatialHash, nearbySlopes, pos, radius, height, stepHeight, layerMask, state);
     this.applySteepSlopeRejection(
       pos,
       vel,
@@ -665,6 +666,7 @@ export class CollisionResponseSystem {
     iter: number,
     spatialHash: SpatialHash,
     layerMask: number,
+    nearbySlopes: readonly OrientedSlopeRegion[],
     getTerrainHeightAt: (x: number, z: number) => number,
     pos: THREE.Vector3,
     vel: THREE.Vector3,
@@ -754,7 +756,8 @@ export class CollisionResponseSystem {
           pos.z,
           ctx.radius * 0.9,
           ctx.height,
-          layerMask
+          layerMask,
+          nearbySlopes
         );
         if (clearance.clear) {
           pos.y = box.maxY;
@@ -785,7 +788,8 @@ export class CollisionResponseSystem {
           pos.z,
           ctx.radius * 0.9,
           ctx.height,
-          layerMask
+          layerMask,
+          nearbySlopes
         );
         if (clearance.clear) {
           pos.y = box.maxY;
@@ -866,7 +870,8 @@ export class CollisionResponseSystem {
           pos.z,
           radius * 0.85,
           height,
-          layerMask
+          layerMask,
+          nearbySlopes
         );
         if (clearance.clear) {
           state.surfaceY = this.slopeEvalScratch.topY;
@@ -952,6 +957,7 @@ export class CollisionResponseSystem {
 
   private resolveSlabSupport(
     spatialHash: SpatialHash,
+    nearbySlopes: readonly OrientedSlopeRegion[],
     pos: THREE.Vector3,
     radius: number,
     height: number,
@@ -982,7 +988,8 @@ export class CollisionResponseSystem {
             pos.z,
             radius * 0.85,
             height,
-            layerMask
+            layerMask,
+            nearbySlopes
           );
           if (clearance.clear) {
             state.surfaceY = box.maxY;
