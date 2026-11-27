@@ -31,9 +31,9 @@ export function buildComposedWorld(_options: {
     world,
     rendererCamera,
     dispose: () => {
-      // Use reset(), not world.dispose(): dispose() calls resourceManager.disposeAll(), which would
-      // tear down resources this harness still owns.
-      world.reset();
+      // The world owns the simulation systems it built; the harness owns the scene, VFX and resource
+      // manager it passed in, so it disposes those after the world is gone.
+      world.dispose();
       vfx.dispose();
       resources.disposeAll();
     },
