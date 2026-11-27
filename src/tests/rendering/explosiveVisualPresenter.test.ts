@@ -61,7 +61,7 @@ interface Rig {
   explosives: ExplosiveManager;
 }
 
-/** Records only what the nuke seam is judged on; every other presenter call is a no-op. */
+/** Records only what the presentation seams are judged on; every other presenter call is a no-op. */
 class RecordingPresenter implements IExplosiveVisualPresenter {
   public readonly nukeBlasts: {
     x: number;
@@ -70,6 +70,7 @@ class RecordingPresenter implements IExplosiveVisualPresenter {
     falloutRadiusMeters: number;
     reducedMotion: boolean;
   }[] = [];
+  public readonly chargeDetonations: { x: number; y: number; z: number }[] = [];
 
   public showPreview(_x: number, _y: number, _z: number, _normal: ExplosiveSurfaceNormal): void {}
   public hidePreview(): void {}
@@ -102,6 +103,9 @@ class RecordingPresenter implements IExplosiveVisualPresenter {
   ): void {
     this.nukeBlasts.push({ x, y, z, falloutRadiusMeters, reducedMotion });
   }
+  public spawnChargeDetonation(x: number, y: number, z: number): void {
+    this.chargeDetonations.push({ x, y, z });
+  }
   public dispose(): void {}
 }
 
@@ -130,7 +134,7 @@ function makeRig(withPresenter: boolean): Rig {
   const vehicles = new VehicleManager(scene, resources, vfx, audio, coordinator, undefined, telemetry);
   const airCombat = new AirCombatManager(scene, resources, vfx, audio, coordinator, undefined, telemetry);
   const destruction = new DestructionSystem(collision.physicsWorld, vfx, audio);
-  const explosives = new ExplosiveManager(vfx, audio, projectiles, telemetry);
+  const explosives = new ExplosiveManager(audio, projectiles, telemetry);
   if (withPresenter) {
     explosives.setVisualPresenter(new ExplosiveVisualPresenter(scene, resources, vfx, audio));
   }
@@ -340,5 +344,90 @@ describe('Strategic nuke detonation presentation seam', () => {
 
     expect(headless.player.health + headless.player.armor).toBeLessThan(vitalsBefore);
     expect(headless.explosives.getTelemetrySummary().falloutActive).toBe(true);
+  });
+});
+
+/** Placed-charge blast scale and cue parameters, asserted against the presenter's constants. */
+const CHARGE_DETONATION_SCALE = 1.8;
+const CHARGE_CUE_MAX_DISTANCE = 9;
+const CHARGE_CUE_VOLUME = 0.95;
+
+/** Plants one C4 through the real aimed-placement path. */
+function plantCharge(rig: Rig): void {
+  rig.explosives.setC4Priming(true);
+  rig.explosives.updatePreview(rig.camera, rig.collision, false);
+  expect(
+    rig.explosives.handleC4Action(rig.camera, rig.collision, rig.vehicles, 'mission:1', true)
+  ).toBe('placed');
+}
+
+/** World position of the planted charge's visual; only meaningful with a presenter attached. */
+function plantedChargePosition(rig: Rig): THREE.Vector3 {
+  return requireGroup(rig.scene, CHARGE_NAME).position.clone();
+}
+
+describe('Placed C4 detonation presentation seam', () => {
+  it('asks the presenter for exactly one charge detonation, at the charge position', () => {
+    const rig = makeRig(true);
+    plantCharge(rig);
+    const chargePos = plantedChargePosition(rig);
+
+    const recorder = new RecordingPresenter();
+    rig.explosives.setVisualPresenter(recorder);
+
+    rig.explosives.detonateAllC4();
+    tick(rig, 90);
+
+    expect(recorder.chargeDetonations).toHaveLength(1);
+    expect(recorder.chargeDetonations[0].x).toBeCloseTo(chargePos.x, 6);
+    expect(recorder.chargeDetonations[0].y).toBeCloseTo(chargePos.y, 6);
+    expect(recorder.chargeDetonations[0].z).toBeCloseTo(chargePos.z, 6);
+    // Gameplay still owns the charge accounting and the detonation itself.
+    expect(rig.explosives.getActiveC4Count()).toBe(0);
+    expect(rig.explosives.getTelemetrySummary().c4Detonations).toBe(1);
+  });
+
+  it('plays the blast effect and the spatial cue once through the real presenter', () => {
+    const rig = makeRig(true);
+    plantCharge(rig);
+    const chargePos = plantedChargePosition(rig);
+    const vfxSpy = vi.spyOn(rig.vfx, 'spawnExplosion');
+    const cueSpy = vi.spyOn(rig.audio, 'playSpatial');
+
+    rig.explosives.detonateAllC4();
+    tick(rig, 90);
+
+    expect(vfxSpy).toHaveBeenCalledTimes(1);
+    expect(vfxSpy).toHaveBeenCalledWith(
+      chargePos.x,
+      chargePos.y,
+      chargePos.z,
+      CHARGE_DETONATION_SCALE
+    );
+    const detonationCues = cueSpy.mock.calls.filter(([soundId]) => soundId === 'explosion');
+    expect(detonationCues).toHaveLength(1);
+    expect(detonationCues[0]).toEqual([
+      'explosion',
+      chargePos.x,
+      chargePos.y,
+      chargePos.z,
+      CHARGE_CUE_MAX_DISTANCE,
+      CHARGE_CUE_VOLUME,
+    ]);
+  });
+
+  it('detonates with no presenter attached: no throw, and the charge damage still resolves', () => {
+    const headless = makeRig(false);
+    plantCharge(headless);
+    const vfxSpy = vi.spyOn(headless.vfx, 'spawnExplosion');
+    const vitalsBefore = headless.player.health + headless.player.armor;
+
+    headless.explosives.detonateAllC4();
+    expect(() => tick(headless, 90)).not.toThrow();
+
+    expect(headless.player.health + headless.player.armor).toBeLessThan(vitalsBefore);
+    expect(headless.explosives.getTelemetrySummary().c4Detonations).toBe(1);
+    // Headless means no presentation at all: the manager no longer fires the effect itself.
+    expect(vfxSpy).not.toHaveBeenCalled();
   });
 });

@@ -350,12 +350,7 @@ export class SimulationWorld implements IResettable {
     this.combatFeedback = new CombatFeedbackDirector(this.audio);
     this.guidance = new TacticalGuidanceSystem();
 
-    this.explosives = new ExplosiveManager(
-      this.vfx,
-      this.audio,
-      this.projectiles,
-      this.telemetry
-    );
+    this.explosives = new ExplosiveManager(this.audio, this.projectiles, this.telemetry);
 
     this.combatDamage = new CombatDamageResolver({
       audio: this.audio,
