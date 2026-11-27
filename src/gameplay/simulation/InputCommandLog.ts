@@ -2,6 +2,7 @@ import type { InputQueryPort } from '../contracts/GameplayPorts';
 import type { ExtendedInputAction } from '@/src/schemas/settings.schema';
 import type { Difficulty } from '@/src/schemas/common.schema';
 import type { DeploymentMode } from '@/src/schemas/campaign.schema';
+import { ignoreSafely } from '@/src/core/safeIgnore';
 import {
   CompactInputFrameSchema,
   ReplayLogSchema,
@@ -152,8 +153,9 @@ export class InputCommandLog {
         log.frames = [...validatedLog.data.frames];
         return log;
       }
-    } catch {
-      // Malformed JSON fallback
+    } catch (error) {
+      // A corrupt replay yields an empty log, never a crash; the counter keeps the discard diagnosable.
+      ignoreSafely('replay:log-parse', error);
     }
     return new InputCommandLog();
   }

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { ignoreSafely } from './safeIgnore';
 
 export type ResourceScope = 'shared' | `mission:${string}` | `pool:${string}`;
 export type ResourceCategory =
@@ -114,13 +115,15 @@ export class ResourceManager {
     return this.register('audioNode', scope, () => {
       try {
         stoppable?.stop?.();
-      } catch {
-        // Ignore already-stopped audio nodes
+      } catch (error) {
+        // An already-stopped node must not block the rest of the teardown.
+        ignoreSafely('audio:voice-stop', error);
       }
       try {
         node.disconnect();
-      } catch {
-        // Ignore already-disconnected nodes
+      } catch (error) {
+        // An already-disconnected node must not block the rest of the teardown.
+        ignoreSafely('audio:node-disconnect', error);
       }
     });
   }
@@ -247,8 +250,10 @@ export class ResourceManager {
     set?.delete(entry.id);
     try {
       entry.disposeFn();
-    } catch {
-      // Protect unload sequence from single-item disposal errors
+    } catch (error) {
+      // One item failing to dispose must not abort the rest of the unload, but a disposal failure is
+      // exactly how a leak hides: `ignoreSafely` keeps the sequence intact and leaves the counter visible.
+      ignoreSafely('resources:dispose-entry', error);
     }
     this.totalDisposed++;
   }

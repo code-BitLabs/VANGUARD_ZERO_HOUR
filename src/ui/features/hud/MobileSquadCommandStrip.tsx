@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Radio, X } from 'lucide-react';
 import { HudSnapshot, SquadCommandSource, SquadOrderType } from '@/src/schemas/events.schema';
 import { MobileSquadStripRect } from './mobileHudLayoutEngine';
+import { ignoreSafely } from '@/src/core/safeIgnore';
 
 interface SlideChoice {
   order: SquadOrderType;
@@ -65,8 +66,9 @@ export function MobileSquadCommandStrip({
     setSelectedOrder(null);
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
-    } catch {
-      // Synthetic pointer events in headless tests may not support capture
+    } catch (error) {
+      // Synthetic pointer events in headless tests may not support capture.
+      ignoreSafely('squad-strip:capture-pointer', error);
     }
   };
 
@@ -92,8 +94,9 @@ export function MobileSquadCommandStrip({
       if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
         e.currentTarget.releasePointerCapture(e.pointerId);
       }
-    } catch {
-      // Ignore
+    } catch (error) {
+      // A capture the element no longer owns must not block issuing the order.
+      ignoreSafely('squad-strip:release-pointer', error);
     }
 
     if (e.type === 'pointercancel') return;

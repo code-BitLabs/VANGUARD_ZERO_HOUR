@@ -12,6 +12,7 @@ import {
 } from 'postprocessing';
 import type { Pass } from 'postprocessing';
 import type { ResolvedAntiAliasingConfig } from './AntiAliasingPolicy';
+import { ignoreSafely } from '@/src/core/safeIgnore';
 
 const BASE_VIGNETTE_DARKNESS = 0.42;
 const BASE_VIGNETTE_OFFSET = 0.35;
@@ -169,8 +170,9 @@ export class PostProcessingPipeline {
       this.vignetteEffect?.dispose();
       this.toneMappingEffect?.dispose();
       this.composer?.dispose();
-    } catch {
-      // Ignore errors when tearing down post-processing on a lost or destroyed WebGL context
+    } catch (error) {
+      // Teardown continues past a pass that cannot release its targets on a lost context.
+      ignoreSafely('post:dispose', error);
     }
     this.worldRenderPass = null;
     this.viewModelRenderPass = null;
@@ -185,8 +187,9 @@ export class PostProcessingPipeline {
     // Direct fallback rendering owns ACESFilmicToneMapping when EffectComposer is not active
     try {
       this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    } catch {
-      // Ignore on lost context
+    } catch (error) {
+      // The renderer may already be destroyed; the direct-render path cannot be reconfigured then.
+      ignoreSafely('post:restore-tonemapping', error);
     }
   }
 

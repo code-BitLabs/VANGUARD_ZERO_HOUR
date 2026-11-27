@@ -1,4 +1,5 @@
 import { ResourceManager, ResourceScope } from '@/src/core/ResourceManager';
+import { ignoreSafely } from '@/src/core/safeIgnore';
 import {
   AgentProfileId,
   getAgentProfileCode,
@@ -202,8 +203,9 @@ export class WorkerBridge {
     worker.onerror = null;
     try {
       worker.terminate();
-    } catch {
-      // Worker already terminated
+    } catch (error) {
+      // Worker already terminated: recovery/disposal must still proceed.
+      ignoreSafely('worker:terminate', error);
     }
   }
 

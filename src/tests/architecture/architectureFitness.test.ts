@@ -25,6 +25,18 @@ function walkSourceFiles(dir: string): string[] {
   return results;
 }
 
+const SWALLOW_ONLY_CATCH_RE = /catch\s*(?:\([^)]*\))?\s*\{([^}]*)\}/g;
+
+/** Counts catch blocks that discard the failure entirely; comments do not count as a handler. */
+function countSwallowedCatches(rawSource: string): number {
+  const stripped = rawSource.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
+  let swallowed = 0;
+  for (const match of stripped.matchAll(SWALLOW_ONLY_CATCH_RE)) {
+    if (match[1].trim() === '') swallowed++;
+  }
+  return swallowed;
+}
+
 function resolveImport(srcAbs: string, spec: string, fileSet: Set<string>): string | null {
   const cleanSpec = spec.replace(/^[a-z]+:/, '');
   let base: string;
@@ -587,24 +599,28 @@ describe('Architecture Fitness Gates (Rules A, A2, B, C, E, F)', () => {
 
   it('Rule N: swallow-only catch blocks may not increase (ratchet)', () => {
     // A catch whose body is empty (comments do not count) discards the failure: the player sees nothing and
-    // the team cannot diagnose it. 27 such sites remain; the count may only go down. Lowering it requires a
-    // real handler (log, rethrow, fallback, telemetry) - never deleting the catch itself. Best-effort
-    // failures that are genuinely non-fatal go through `ignoreSafely` (src/core/safeIgnore.ts), which
-    // counts them per scope and reports each scope once in a dev build.
-    const BASELINE = 27; // measured at 2026-11-27; may only decrease
-    const EMPTY_CATCH_RE = /catch\s*(?:\([^)]*\))?\s*\{([^}]*)\}/g;
+    // the team cannot diagnose it. Every remaining site has been classified; the count may only go down.
+    // Lowering it requires a real handler (log, rethrow, fallback, telemetry) - never deleting the catch
+    // itself. Best-effort failures that are genuinely non-fatal go through `ignoreSafely`
+    // (src/core/safeIgnore.ts), which counts them per scope and reports each scope once in a dev build.
+    const BASELINE = 0; // measured at 2026-11-27; may only decrease
     let swallowed = 0;
 
     for (const file of absFiles) {
       const rel = toRel(file);
       if (rel.includes('/tests/')) continue;
-      const content = fs.readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
-      for (const match of content.matchAll(EMPTY_CATCH_RE)) {
-        if (match[1].trim() === '') swallowed++;
-      }
+      swallowed += countSwallowedCatches(fs.readFileSync(file, 'utf8'));
     }
 
     expect(swallowed).toBeLessThanOrEqual(BASELINE);
+  });
+
+  it('Rule N probe: the swallow detector still recognises an empty catch', () => {
+    // At BASELINE 0 a silently-broken detector would look identical to a clean codebase. This probe keeps
+    // the scanner honest for the three shapes that matter: truly empty, comment-only, and a real handler.
+    expect(countSwallowedCatches('try { a(); } catch {}')).toBe(1);
+    expect(countSwallowedCatches('try { a(); } catch (e) { /* ignored */ }')).toBe(1);
+    expect(countSwallowedCatches('try { a(); } catch (e) { report(e); }')).toBe(0);
   });
 
   it('Rule O: only the composition root may construct SimulationWorld', () => {

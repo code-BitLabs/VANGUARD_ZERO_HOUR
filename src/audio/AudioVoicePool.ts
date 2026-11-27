@@ -4,6 +4,7 @@ import {
   type SoundId,
   WEAPON_SHOT_SOUNDS,
 } from './SfxSynthesizer';
+import { ignoreSafely } from '@/src/core/safeIgnore';
 
 export type VoiceCategory =
   | 'weapon_player'
@@ -146,8 +147,9 @@ export class AudioVoicePool {
     for (let i = 0; i < this.voices.length; i++) {
       try {
         this.voices[i].stop();
-      } catch {
-        // ignore errors on tear-down
+      } catch (error) {
+        // Teardown must reach every voice even when one node is already dead.
+        ignoreSafely('audio:voice-stop-teardown', error);
       }
     }
     this.voices.length = 0;

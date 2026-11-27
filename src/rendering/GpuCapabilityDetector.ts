@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { QualityTier } from '@/src/schemas/common.schema';
 import { GraphicsSettings, HardwareCapabilityProfile } from '@/src/schemas/settings.schema';
 import { clamp } from '@/src/core/math/scalar';
+import { ignoreSafely } from '@/src/core/safeIgnore';
 
 export interface GpuCapabilitySignals {
   webglVersion: 1 | 2 | 0;
@@ -100,8 +101,9 @@ export function gatherGpuSignals(
         );
         rendererHint = readRendererHint(gl);
       }
-    } catch {
-      // Keep safe defaults
+    } catch (error) {
+      // An unreadable capability probe keeps conservative defaults; the probe is optional entirely.
+      ignoreSafely('gpu:capability-probe', error);
     }
   }
 

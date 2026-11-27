@@ -8,6 +8,7 @@ import {
 } from '@/src/gameplay/diagnostics/HardwareReadinessHarness';
 import { Button } from '@/src/ui/primitives/Button';
 import { DialogShell } from '@/src/ui/primitives/DialogShell';
+import { ignoreSafely } from '@/src/core/safeIgnore';
 
 export interface HardwareQaModalProps {
   open: boolean;
@@ -101,8 +102,9 @@ export function HardwareQaModal({ open, onClose, gpuRenderer }: HardwareQaModalP
       await navigator.clipboard.writeText(buildPayload(kind));
       setCopied(kind);
       window.setTimeout(() => setCopied(null), 2000);
-    } catch {
-      // Clipboard API may be unavailable in restricted sandboxes
+    } catch (error) {
+      // Clipboard API is unavailable in restricted sandboxes; only the counter can record why.
+      ignoreSafely('hardware-qa:clipboard', error);
     }
   };
 

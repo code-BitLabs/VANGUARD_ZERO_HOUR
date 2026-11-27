@@ -1,4 +1,5 @@
 import { ResourceManager } from '@/src/core/ResourceManager';
+import { ignoreSafely } from '@/src/core/safeIgnore';
 import type { InputQueryPort } from '@/src/gameplay/contracts/GameplayPorts';
 import type { VehicleControlInput } from '@/src/gameplay/contracts/SimulationContracts';
 import {
@@ -710,8 +711,9 @@ export class InputManager implements InputQueryPort {
     this.virtualResetListeners.forEach((cb) => {
       try {
         cb();
-      } catch {
-        // Ignore listener errors
+      } catch (error) {
+        // One reset listener must not stop the others from clearing their own stale state.
+        ignoreSafely('input:virtual-reset-listener', error);
       }
     });
   };

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CSM } from 'three/examples/jsm/csm/CSM.js';
+import { ignoreSafely } from '@/src/core/safeIgnore';
 
 export type ShadowBackendKind = 'webgl_csm' | 'webgl_single_fallback' | 'webgpu_csm_node_seam';
 
@@ -214,8 +215,9 @@ export class ShadowCascadeController {
       if (light.shadow.map) {
         try {
           light.shadow.map.dispose();
-        } catch {
-          // ignore already lost context disposal error
+        } catch (error) {
+          // An already-released shadow target must not stop the remaining cascades from updating.
+          ignoreSafely('shadows:dispose-map', error);
         }
         light.shadow.map = null;
       }
@@ -321,8 +323,9 @@ export class ShadowCascadeController {
       }
       this.csm.remove();
       this.csm.dispose();
-    } catch {
-      // Ignore disposal errors in headless contexts
+    } catch (error) {
+      // Headless/partially-constructed CSM cannot finish teardown; `csm` is nulled regardless.
+      ignoreSafely('shadows:dispose-csm', error);
     }
     this.csm = null;
     this.initializedMaterials = new WeakSet<THREE.Material>();
