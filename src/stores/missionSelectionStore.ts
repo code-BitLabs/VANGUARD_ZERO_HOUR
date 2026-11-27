@@ -125,10 +125,23 @@ function loadPersistedPref(): PersistedCampaignPref {
 
 function savePersistedPref(pref: PersistedCampaignPref): void {
   try {
-    safeSetItem(CAMPAIGN_PREF_KEY, JSON.stringify(pref));
+    const written = safeSetItem(CAMPAIGN_PREF_KEY, JSON.stringify(pref));
+    if (!written.ok) {
+      // Campaign prefs are low-stakes: the in-memory store stays authoritative for the session, so a
+      // rejected write must never interrupt the player with a toast. A selection that silently fails to
+      // survive a reload is still diagnosable, so count the rejection under its own scope.
+      ignoreSafely(
+        'missionSelection:persist',
+        new Error(
+          written.quotaExceeded
+            ? 'campaign preference write rejected: quota exceeded'
+            : 'campaign preference write rejected: storage unavailable'
+        )
+      );
+    }
   } catch (error) {
-    // Persisting campaign preference is best-effort: the in-memory store stays authoritative for the
-    // session, but a serialization failure is worth counting rather than discarding.
+    // Only serialization can throw here (safeSetItem never throws); a distinct fault class deserves its
+    // own counter so a broken payload is not confused with a full disk.
     ignoreSafely('prefs:persist-campaign', error);
   }
 }

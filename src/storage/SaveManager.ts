@@ -12,6 +12,7 @@ import {
 } from '@/src/schemas/save.schema';
 import { migrateProgressionSave } from './migrations/saveMigrationPipeline';
 import { safeGetItem, safeRemoveItem, safeSetItem } from './safeStorage';
+import { ignoreSafely } from '@/src/core/safeIgnore';
 
 export const SAVE_KEY = 'vanguard_zero_hour_progression_v2';
 export const STAGING_KEY = 'vanguard_zero_hour_progression_staging';
@@ -180,7 +181,9 @@ export class SaveManager {
       // Phase 1: Stage new snapshot
       const staged = safeSetItem(STAGING_KEY, encoded);
       if (!staged.ok && staged.quotaExceeded) {
-        // Shed optional backup/staging slots to recover disk budget for primary save
+        // Shed optional backup/staging slots to recover disk budget for primary save. A shed that fails
+        // does not change the recovery attempt, so the results stay ignored; the primitive already counts
+        // the failure under `storage:remove-item`.
         safeRemoveItem(BACKUP_KEY);
         safeRemoveItem(STAGING_KEY);
         const directRetry = safeSetItem(SAVE_KEY, encoded);
@@ -196,6 +199,7 @@ export class SaveManager {
         if (prevCheck && prevCheck.validEnvelope && prevCheck.parsed) {
           const backupRes = safeSetItem(BACKUP_KEY, prev);
           if (!backupRes.ok && backupRes.quotaExceeded) {
+            // Cleanup of a backup that never landed: nothing downstream depends on the removal result.
             safeRemoveItem(BACKUP_KEY);
           }
         }
@@ -208,6 +212,8 @@ export class SaveManager {
         safeRemoveItem(STAGING_KEY);
         primaryRes = safeSetItem(SAVE_KEY, encoded);
       } else {
+        // Staging residue is ignored by loadProgression whenever the primary decodes cleanly, so a failed
+        // cleanup here is harmless and the primitive counts it.
         safeRemoveItem(STAGING_KEY);
       }
       return primaryRes.ok
@@ -221,9 +227,20 @@ export class SaveManager {
 
   static resetProgression(): ProgressionSave {
     const fresh = createDefaultProgressionSave();
-    safeRemoveItem(SAVE_KEY);
-    safeRemoveItem(STAGING_KEY);
-    safeRemoveItem(BACKUP_KEY);
+    const survivors: string[] = [];
+    for (const key of [SAVE_KEY, STAGING_KEY, BACKUP_KEY]) {
+      if (!safeRemoveItem(key).ok) survivors.push(key);
+    }
+    if (survivors.length > 0) {
+      // This is the wipe path: a slot that survives the delete is reloaded next session, so the reset
+      // silently failing to stick must be diagnosable rather than discarded. The caller still receives a
+      // clean in-memory profile - blocking the reset on a storage permission is a product decision that
+      // has not been taken.
+      ignoreSafely(
+        'storage:reset-progression',
+        new Error(`progression reset could not remove: ${survivors.join(', ')}`)
+      );
+    }
     return fresh;
   }
 

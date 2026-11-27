@@ -6,6 +6,7 @@ import {
   safeSetItem,
 } from '@/src/storage/safeStorage';
 import { getIgnoredFailureCount, resetIgnoredFailureTracking } from '@/src/core/safeIgnore';
+import { SaveManager } from '@/src/storage/SaveManager';
 
 const originalLocalStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
 
@@ -81,7 +82,7 @@ describe('safeStorage best-effort failure handling', () => {
     expect(getIgnoredFailureCount('storage:resolve-local-storage')).toBe(0);
   });
 
-  it('swallows a failing removeItem without throwing, and counts it', () => {
+  it('returns a failed result, does not throw, and counts a failing removeItem', () => {
     installStorage(
       memoryStorage({
         removeItem: () => {
@@ -90,16 +91,72 @@ describe('safeStorage best-effort failure handling', () => {
       })
     );
 
-    expect(() => safeRemoveItem('vanguard:test')).not.toThrow();
+    const result = safeRemoveItem('vanguard:test');
+
+    expect(result).toEqual({ ok: false, quotaExceeded: false, usedMemoryFallback: false });
     expect(getIgnoredFailureCount('storage:remove-item')).toBe(1);
   });
 
-  it('does not count a healthy removeItem', () => {
+  it('reports a quota-classified removal failure without throwing', () => {
+    const quotaError = new Error('quota exceeded');
+    quotaError.name = 'QuotaExceededError';
+    installStorage(
+      memoryStorage({
+        removeItem: () => {
+          throw quotaError;
+        },
+      })
+    );
+
+    expect(safeRemoveItem('vanguard:test')).toEqual({
+      ok: false,
+      quotaExceeded: true,
+      usedMemoryFallback: false,
+    });
+  });
+
+  it('reports a successful removeItem and does not count it', () => {
     installStorage(memoryStorage());
     safeSetItem('vanguard:test', 'value');
 
-    expect(() => safeRemoveItem('vanguard:test')).not.toThrow();
+    expect(safeRemoveItem('vanguard:test')).toEqual({
+      ok: true,
+      quotaExceeded: false,
+      usedMemoryFallback: false,
+    });
     expect(getIgnoredFailureCount('storage:remove-item')).toBe(0);
     expect(safeGetItem('vanguard:test')).toBeNull();
+  });
+
+  it('succeeds against the memory mirror when no persistent storage exists', () => {
+    installThrowingStorageAccess('SecurityError: storage blocked');
+
+    const result = safeRemoveItem('vanguard:test');
+
+    expect(result).toEqual({ ok: true, quotaExceeded: false, usedMemoryFallback: true });
+    expect(getIgnoredFailureCount('storage:remove-item')).toBe(0);
+  });
+
+  it('records a wipe path that cannot remove its slots under its own scope', () => {
+    installStorage(
+      memoryStorage({
+        removeItem: () => {
+          throw new Error('removal denied');
+        },
+      })
+    );
+
+    // The reset still hands back a clean in-memory profile; the surviving slots are the diagnosable part.
+    expect(SaveManager.resetProgression()).toMatchObject({ version: 2, xp: 0 });
+    expect(getIgnoredFailureCount('storage:reset-progression')).toBe(1);
+    expect(getIgnoredFailureCount('storage:remove-item')).toBe(3);
+  });
+
+  it('does not count a wipe path whose removals succeed', () => {
+    installStorage(memoryStorage());
+
+    SaveManager.resetProgression();
+
+    expect(getIgnoredFailureCount('storage:reset-progression')).toBe(0);
   });
 });
