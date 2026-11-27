@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ACTION_BITS } from '@/src/gameplay/simulation/InputCommandLog';
-import { SimulationWorld } from '@/src/gameplay/simulation/SimulationWorld';
+import type { SimulationWorld } from '@/src/gameplay/simulation/SimulationWorld';
+import { createTestWorld } from '@/src/tests/harnesses/createTestWorld';
 import type { PlayerInputFrame } from '@/src/gameplay/contracts/SimulationContracts';
 
 /**
@@ -23,7 +24,7 @@ const GOLDEN_FIXED_TICK_HASH = 2_951_946_762;
 const DIVERGING_TICK = 15;
 
 function makeWorld(): SimulationWorld {
-  const world = new SimulationWorld({
+  const world = createTestWorld({
     fixedDt: FIXED_DT,
     seed: SEED,
     difficulty: 'normal',

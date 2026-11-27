@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { SimulationWorld } from '@/src/gameplay/simulation/SimulationWorld';
+import type { SimulationWorld } from '@/src/gameplay/simulation/SimulationWorld';
+import { createTestWorld } from '@/src/tests/harnesses/createTestWorld';
 
 function makeBridgeStub() {
   return {
@@ -24,7 +25,7 @@ function configure(world: SimulationWorld, bridge: never): void {
 
 describe('worker bridge wiring', () => {
   it('keeps the bridge installed by configureMission across ticks', () => {
-    const world = new SimulationWorld({ fixedDt: 1 / 60 });
+    const world = createTestWorld({ fixedDt: 1 / 60 });
     const bridge = makeBridgeStub();
     configure(world, bridge);
 
@@ -38,7 +39,7 @@ describe('worker bridge wiring', () => {
   });
 
   it('passes null rather than a fabricated stub when no bridge is configured', () => {
-    const world = new SimulationWorld({ fixedDt: 1 / 60 });
+    const world = createTestWorld({ fixedDt: 1 / 60 });
     const update = vi.spyOn(world.enemies, 'update');
 
     world.stepFixedTick(1 / 60);

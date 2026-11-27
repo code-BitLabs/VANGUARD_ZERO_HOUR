@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ExplosionEvent } from '@/src/gameplay/combat/ProjectileManager';
-import { SimulationWorld } from '@/src/gameplay/simulation/SimulationWorld';
+import { createTestWorld } from '@/src/tests/harnesses/createTestWorld';
 import { COLLISION_LAYER } from '@/src/physics/SpatialHash';
 import type { CollisionTag } from '@/src/physics/SpatialHash';
 
@@ -65,7 +65,7 @@ function healthLostThroughBlast(
 
 /** Same blast, with an arbitrary occluder box on the blast->target segment. */
 function healthLostThroughBox(occluder: BlastOccluder | null): number {
-  const world = new SimulationWorld({ fixedDt: FIXED_DT });
+  const world = createTestWorld({ fixedDt: FIXED_DT });
   world.enemies.spawnWave(
     'infantry',
     1,

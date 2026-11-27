@@ -1,4 +1,4 @@
-import type * as THREE from 'three';
+import * as THREE from 'three';
 import type { AudioManager } from '@/src/audio/AudioManager';
 import type { ResourceManager } from '@/src/core/ResourceManager';
 import type { VFXPool } from '@/src/effects/VFXPool';
@@ -19,6 +19,10 @@ export interface SimulationStackInput {
  * `AudioManager` and `VFXPool`. That means gameplay code can reach presentation directly instead of
  * emitting cues. This factory is the single place that coupling enters the engine, so the audit and
  * eventual cue-based cutover have one owner. Do not widen this input without recording why.
+ *
+ * The simulation camera is allocated here, once, and is deliberately a different object from
+ * `renderer.camera`: the world owns the authoritative camera pose and the renderer only applies it.
+ * Never pass the render camera in.
  */
 export function createSimulationStack(input: SimulationStackInput): SimulationWorld {
   return new SimulationWorld(
@@ -26,6 +30,7 @@ export function createSimulationStack(input: SimulationStackInput): SimulationWo
     {
       scene: input.scene,
       viewModelScene: input.viewModelScene,
+      camera: new THREE.PerspectiveCamera(75, 16 / 9, 0.1, 1000),
       resourceManager: input.resources,
       audio: input.audio,
       vfx: input.vfx,

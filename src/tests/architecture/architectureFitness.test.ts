@@ -473,7 +473,6 @@ describe('Architecture Fitness Gates (Rules A, A2, B, C, E, F)', () => {
     const RENDER_CONSTRUCTION_ALLOWLIST = new Set<string>([
       'src/gameplay/combat/ExplosiveManager.ts', // C4 preview/blast meshes + blast geometries + Group
       'src/gameplay/combat/ProjectileManager.ts', // projectile meshes + cylinder geometries + Group
-      'src/gameplay/simulation/SimulationWorld.ts', // world Scene + view-model Scene + PerspectiveCamera
       'src/gameplay/squad/FriendlyOperatorRigBuilder.ts', // operator rig meshes + box/cylinder geometries + Groups + squad root Group
       'src/gameplay/vehicles/VehicleManager.ts', // vehicle/prewarm-probe Mesh + box geometry
     ]);
@@ -612,10 +611,10 @@ describe('Architecture Fitness Gates (Rules A, A2, B, C, E, F)', () => {
   });
 
   it('Rule O: only the composition root may construct SimulationWorld', () => {
-    // SimulationWorld still supplies defaults for omitted deps (Scene, camera, audio, VFX, resources).
-    // That is a hidden second composition root: any production caller using it would silently build a
-    // parallel stack whose ownership nobody tracks. Tests may construct it bare on purpose; production
-    // may not.
+    // SimulationWorld still defaults audio, VFX and the resource manager when omitted, and games
+    // still need exactly one owner for the presentation deps it now requires. Any second production
+    // construction site would build a parallel stack whose ownership nobody tracks. Tests may
+    // construct it directly (through the `createTestWorld` harness); production may not.
     const ALLOWED = 'src/engine/composition/createSimulationStack.ts';
     const violations: string[] = [];
 

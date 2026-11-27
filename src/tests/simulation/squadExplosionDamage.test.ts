@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createDefaultCoreRoster } from '@/src/data/squadRoster';
 import type { ExplosionEvent } from '@/src/gameplay/combat/ProjectileManager';
-import { SimulationWorld } from '@/src/gameplay/simulation/SimulationWorld';
+import type { SimulationWorld } from '@/src/gameplay/simulation/SimulationWorld';
+import { createTestWorld } from '@/src/tests/harnesses/createTestWorld';
 
 /**
  * SQD-01: a fireteam standing in a grenade blast must take radial damage. These tests drive the
@@ -33,7 +34,7 @@ describe('Squad vulnerability to radial explosions', () => {
   let world: SimulationWorld;
 
   beforeEach(() => {
-    world = new SimulationWorld({ fixedDt: 1 / 60 });
+    world = createTestWorld({ fixedDt: 1 / 60 });
     world.friendlySquad.initializeForMission({
       scene: null,
       resourceManager: null,

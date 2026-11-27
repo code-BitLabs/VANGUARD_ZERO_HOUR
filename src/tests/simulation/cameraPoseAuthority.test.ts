@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { SimulationWorld } from '@/src/gameplay/simulation/SimulationWorld';
+import type { SimulationWorld } from '@/src/gameplay/simulation/SimulationWorld';
+import { createTestWorld } from '@/src/tests/harnesses/createTestWorld';
 import { applyCameraPose } from '@/src/engine/frame/applyCameraPose';
 
 function configureMissionAt(world: SimulationWorld, baseFov: number): void {
@@ -19,7 +20,7 @@ function configureMissionAt(world: SimulationWorld, baseFov: number): void {
 
 describe('simulation camera pose authority', () => {
   it('seeds both poses before the first frame so Frame 0 is not the origin', () => {
-    const world = new SimulationWorld({ fixedDt: 1 / 60 });
+    const world = createTestWorld({ fixedDt: 1 / 60 });
     world.player.spawn(12, 0, -8, 0);
     world.player.syncCamera(world.camera, world.baseFov, 60, false, 0);
     world.seedCameraPose();
@@ -34,7 +35,7 @@ describe('simulation camera pose authority', () => {
   });
 
   it('clears mission-scoped pose on reset so a restart cannot flash the old camera', () => {
-    const world = new SimulationWorld({ fixedDt: 1 / 60 });
+    const world = createTestWorld({ fixedDt: 1 / 60 });
     world.player.spawn(12, 0, -8, 0);
     world.player.syncCamera(world.camera, world.baseFov, 60, false, 0);
     world.seedCameraPose();
@@ -50,7 +51,7 @@ describe('simulation camera pose authority', () => {
   });
 
   it('captures the camera pose every tick and keeps the previous one', () => {
-    const world = new SimulationWorld({ fixedDt: 1 / 60 });
+    const world = createTestWorld({ fixedDt: 1 / 60 });
 
     world.stepFixedTick(1 / 60);
     const first = world.cameraPose.position.clone();
@@ -62,7 +63,7 @@ describe('simulation camera pose authority', () => {
   });
 
   it('uses the configured base FOV instead of a hard-coded 75', () => {
-    const world = new SimulationWorld({ fixedDt: 1 / 60, difficulty: 'normal' });
+    const world = createTestWorld({ fixedDt: 1 / 60, difficulty: 'normal' });
     configureMissionAt(world, 96);
 
     world.stepFixedTick(1 / 60);
@@ -72,7 +73,7 @@ describe('simulation camera pose authority', () => {
   });
 
   it('adopts a mid-mission base FOV change on the next tick instead of waiting for a reload', () => {
-    const world = new SimulationWorld({ fixedDt: 1 / 60, difficulty: 'normal' });
+    const world = createTestWorld({ fixedDt: 1 / 60, difficulty: 'normal' });
     configureMissionAt(world, 75);
     world.player.spawn(0, 0, 0, 0);
     for (let i = 0; i < 30; i++) world.stepFixedTick(1 / 60);
