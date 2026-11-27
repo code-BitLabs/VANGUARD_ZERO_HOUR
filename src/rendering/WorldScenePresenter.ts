@@ -5,7 +5,7 @@ import { WeaponViewPresenter } from './viewmodels/WeaponViewPresenter';
  * Concrete Presentation Adapter for 3D Scene Visuals.
  *
  * Owns the first-person weapon viewmodel presenter. World visuals update themselves: cargo-lift
- * platforms are driven by `CargoLiftManager.syncPlatformAndGates`, and VFX are spawned directly
+ * platforms are driven by `CargoLiftManager.syncLiftCollidersAndGates`, and VFX are spawned directly
  * against `VFXPool` by the systems that own the effect.
  */
 export class WorldScenePresenter {

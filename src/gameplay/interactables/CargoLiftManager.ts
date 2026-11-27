@@ -119,7 +119,7 @@ export class CargoLiftManager {
       lastReportedWaitCost: -1,
     };
 
-    this.syncPlatformAndGates(runtime, true);
+    this.syncLiftCollidersAndGates(runtime, true);
     this.lifts.set(def.id, runtime);
     this.emitPortalUpdates(runtime);
   }
@@ -223,7 +223,7 @@ export class CargoLiftManager {
         r.state = 'boarding';
         r.targetFloorIndex = toFloorIndex;
         r.phaseTimerSec = BOARDING_GRACE_SEC;
-        this.syncPlatformAndGates(r, false);
+        this.syncLiftCollidersAndGates(r, false);
       }
       this.emitPortalUpdates(r);
     }
@@ -325,7 +325,7 @@ export class CargoLiftManager {
             // Ensure gates are open for boarding
             r.state = 'boarding';
             r.phaseTimerSec = BOARDING_GRACE_SEC;
-            this.syncPlatformAndGates(r, false);
+            this.syncLiftCollidersAndGates(r, false);
             return true;
           }
           // Call lift to this floor stop with priority ahead of AI background requests
@@ -374,212 +374,263 @@ export class CargoLiftManager {
 
   /**
    * Authoritative fixed-timestep lift simulation.
-   * Translates standing occupants' positions by exact platform displacement `deltaY`
-   * and updates platform & safety gate colliders in SpatialHash.
+   * Re-evaluates who stands on each deck, steps that lift's state machine, translates the
+   * carried occupants by the platform's exact displacement `deltaY`, then syncs the platform
+   * and safety gate colliders in SpatialHash.
    */
   updateFixed(dt: number, occupants: readonly CargoLiftOccupantProxy[]): void {
     this.simTimeSec += dt;
 
     for (const r of this.lifts.values()) {
-      // 1. Re-evaluate current physical occupants standing on platform deck
-      r.occupantIds.clear();
-      r.aiOccupantIds.clear();
-      r.playerOnBoard = false;
+      this.recomputeOccupants(r, occupants);
 
-      for (let i = 0; i < occupants.length; i++) {
-        const occ = occupants[i];
-        const inShaftHoriz =
-          Math.abs(occ.pos.x - r.def.centerX) <= r.def.halfWidth + 0.16 &&
-          Math.abs(occ.pos.z - r.def.centerZ) <= r.def.halfDepth + 0.16;
-        // Include jumping occupants inside the shaft above the deck (up to +1.8m) when traveling or doors_closing
-        const verticalMarginUp =
-          r.state === 'traveling' || r.state === 'doors_closing' || r.state === 'docking' ? 1.85 : 0.65;
-        const onDeck =
-          inShaftHoriz &&
-          occ.pos.y >= r.currentY - 0.42 &&
-          occ.pos.y <= r.currentY + verticalMarginUp;
-        if (!onDeck) continue;
-        if (r.occupantIds.size >= r.maxOccupants && !occ.isPlayer) continue;
-        if (!occ.isPlayer && r.aiOccupantIds.size >= r.maxAiOccupants) continue;
-        r.occupantIds.add(occ.id);
-        if (occ.isPlayer) {
-          r.playerOnBoard = true;
-        } else {
-          r.aiOccupantIds.add(occ.id);
-        }
-      }
+      const stateChanged = this.stepLiftStateMachine(r, dt, occupants);
 
-      // 2. Step state machine
-      let stateChanged = false;
-      switch (r.state) {
-        case 'idle': {
-          if (r.queue.length > 0) {
-            const nextReq = r.queue[0];
-            if (r.currentFloorIndex !== nextReq.fromFloorIndex) {
-              this.beginTravelToFloor(r, nextReq.fromFloorIndex, 'requested');
-              stateChanged = true;
-            } else {
-              r.state = 'boarding';
-              r.targetFloorIndex = nextReq.toFloorIndex;
-              r.phaseTimerSec = BOARDING_GRACE_SEC;
-              stateChanged = true;
-            }
-          }
-          break;
-        }
-
-        case 'requested': {
-          // Wait briefly if doors need to close before leaving current floor
-          r.state = 'doors_closing';
-          r.phaseTimerSec = DOORS_CLOSING_SEC;
-          stateChanged = true;
-          break;
-        }
-
-        case 'boarding': {
-          r.phaseTimerSec -= dt;
-          // Auto-depart once an AI requester has boarded or boarding window finishes
-          const topReq = r.queue[0];
-          const requesterAboard =
-            topReq &&
-            ((topReq.isPlayer && r.playerOnBoard) ||
-              (!topReq.isPlayer && r.aiOccupantIds.has(topReq.requesterId)));
-          if (r.phaseTimerSec <= 0 || requesterAboard) {
-            const destFloor = topReq
-              ? topReq.toFloorIndex
-              : this.pickNextPlayerFloorIndex(r);
-            if (destFloor !== r.currentFloorIndex) {
-              this.beginTravelToFloor(r, destFloor, 'doors_closing');
-            } else {
-              r.state = 'idle';
-              r.queue.shift();
-            }
-            stateChanged = true;
-          }
-          break;
-        }
-
-        case 'doors_closing': {
-          r.phaseTimerSec -= dt;
-          if (r.phaseTimerSec <= 0) {
-            r.state = 'traveling';
-            stateChanged = true;
-          }
-          break;
-        }
-
-        case 'traveling': {
-          const targetStop = r.def.stops[r.targetFloorIndex];
-          if (!targetStop) {
-            r.state = 'idle';
-            r.travelDirection = 'none';
-            stateChanged = true;
-            break;
-          }
-
-          const diff = targetStop.elevationY - r.currentY;
-          const step = r.def.speedMetersPerSec * dt;
-          let nextY =
-            Math.abs(diff) <= step
-              ? targetStop.elevationY
-              : r.currentY + Math.sign(diff) * step;
-
-          // Swept headroom verification against shaft ceiling
-          if (nextY > r.currentY && r.def.shaftCeilingY !== undefined) {
-            let maxOccHead = 1.9;
-            for (let i = 0; i < occupants.length; i++) {
-              const occ = occupants[i];
-              if (r.occupantIds.has(occ.id)) {
-                maxOccHead = Math.max(maxOccHead, occ.height);
-              }
-            }
-            const maxSafeY = r.def.shaftCeilingY - maxOccHead - 0.1;
-            if (nextY > maxSafeY) {
-              nextY = Math.max(r.currentY, maxSafeY);
-            }
-          }
-
-          const prevY = r.currentY;
-          const deltaY = nextY - prevY;
-          r.currentY = nextY;
-
-          // Swept carry for all physical occupants inside shaft XZ:
-          // handles standing, crouching, mid-doors_closing entry, AND jumping on an ascending/descending deck!
-          if (Math.abs(deltaY) > 1e-6) {
-            for (let i = 0; i < occupants.length; i++) {
-              const occ = occupants[i];
-              if (!r.occupantIds.has(occ.id)) continue;
-              const isStandingOnDeck = Math.abs(occ.pos.y - prevY) <= 0.45;
-              if (deltaY > 0) {
-                if (isStandingOnDeck) {
-                  occ.pos.y += deltaY;
-                  if (occ.vel && occ.vel.y < 0) occ.vel.y = 0;
-                } else if (occ.pos.y >= prevY - 0.45 && occ.pos.y <= nextY + 0.08) {
-                  // Swept catch: rising deck met jumping/descending occupant feet
-                  occ.pos.y = nextY;
-                  if (occ.vel && occ.vel.y < 0) occ.vel.y = 0;
-                }
-              } else {
-                // Descending: carry standing occupants cleanly downward so they never float/bounce
-                if (isStandingOnDeck) {
-                  occ.pos.y = nextY;
-                  if (occ.vel) {
-                    occ.vel.y = Math.min(occ.vel.y, deltaY / Math.max(1e-4, dt));
-                  }
-                }
-              }
-            }
-          }
-
-          if (Math.abs(targetStop.elevationY - r.currentY) < 1e-3) {
-            r.currentY = targetStop.elevationY;
-            r.currentFloorIndex = r.targetFloorIndex;
-            r.travelDirection = 'none';
-            r.state = 'docking';
-            r.phaseTimerSec = DOCKING_SEC;
-            stateChanged = true;
-          }
-          break;
-        }
-
-        case 'docking': {
-          r.phaseTimerSec -= dt;
-          if (r.phaseTimerSec <= 0) {
-            r.state = 'doors_opening';
-            r.phaseTimerSec = DOORS_OPENING_SEC;
-            stateChanged = true;
-          }
-          break;
-        }
-
-        case 'doors_opening': {
-          r.phaseTimerSec -= dt;
-          if (r.phaseTimerSec <= 0) {
-            // A ticket is complete when the carriage reaches its DESTINATION. A ticket whose FROM
-            // floor is the arrival floor is a pickup still waiting to board: it must survive until
-            // the requester is aboard (or is cancelled). Pruning it here is why a player's [E]
-            // call never boarded and the lift departed empty.
-            r.queue = r.queue.filter((q) => q.toFloorIndex !== r.currentFloorIndex);
-            r.state = r.aiOccupantIds.size > 0 ? 'unloading' : 'idle';
-            r.phaseTimerSec = UNLOADING_GRACE_SEC;
-            stateChanged = true;
-          }
-          break;
-        }
-
-        case 'unloading': {
-          r.phaseTimerSec -= dt;
-          if (r.phaseTimerSec <= 0 || r.aiOccupantIds.size === 0) {
-            r.state = 'idle';
-            stateChanged = true;
-          }
-          break;
-        }
-      }
-
-      this.syncPlatformAndGates(r, false);
+      this.syncLiftCollidersAndGates(r);
       if (stateChanged) {
         this.emitPortalUpdates(r);
+      }
+    }
+  }
+
+  /**
+   * Phase 1: re-evaluate the occupants physically standing on this deck and enforce capacity.
+   * Jumping occupants inside the shaft above the deck count while the carriage is moving.
+   */
+  private recomputeOccupants(
+    r: LiftRuntime,
+    occupants: readonly CargoLiftOccupantProxy[]
+  ): void {
+    r.occupantIds.clear();
+    r.aiOccupantIds.clear();
+    r.playerOnBoard = false;
+
+    const verticalMarginUp =
+      r.state === 'traveling' || r.state === 'doors_closing' || r.state === 'docking' ? 1.85 : 0.65;
+
+    for (let i = 0; i < occupants.length; i++) {
+      const occ = occupants[i];
+      const inShaftHoriz =
+        Math.abs(occ.pos.x - r.def.centerX) <= r.def.halfWidth + 0.16 &&
+        Math.abs(occ.pos.z - r.def.centerZ) <= r.def.halfDepth + 0.16;
+      const onDeck =
+        inShaftHoriz &&
+        occ.pos.y >= r.currentY - 0.42 &&
+        occ.pos.y <= r.currentY + verticalMarginUp;
+      if (!onDeck) continue;
+      if (r.occupantIds.size >= r.maxOccupants && !occ.isPlayer) continue;
+      if (!occ.isPlayer && r.aiOccupantIds.size >= r.maxAiOccupants) continue;
+      r.occupantIds.add(occ.id);
+      if (occ.isPlayer) {
+        r.playerOnBoard = true;
+      } else {
+        r.aiOccupantIds.add(occ.id);
+      }
+    }
+  }
+
+  /** Phase 2: advance the lift state machine one fixed step. Returns whether the state changed. */
+  private stepLiftStateMachine(
+    r: LiftRuntime,
+    dt: number,
+    occupants: readonly CargoLiftOccupantProxy[]
+  ): boolean {
+    let stateChanged = false;
+    switch (r.state) {
+      case 'idle': {
+        if (r.queue.length > 0) {
+          const nextReq = r.queue[0];
+          if (r.currentFloorIndex !== nextReq.fromFloorIndex) {
+            this.beginTravelToFloor(r, nextReq.fromFloorIndex, 'requested');
+            stateChanged = true;
+          } else {
+            r.state = 'boarding';
+            r.targetFloorIndex = nextReq.toFloorIndex;
+            r.phaseTimerSec = BOARDING_GRACE_SEC;
+            stateChanged = true;
+          }
+        }
+        break;
+      }
+
+      case 'requested': {
+        // Wait briefly if doors need to close before leaving current floor
+        r.state = 'doors_closing';
+        r.phaseTimerSec = DOORS_CLOSING_SEC;
+        stateChanged = true;
+        break;
+      }
+
+      case 'boarding': {
+        r.phaseTimerSec -= dt;
+        // Auto-depart once an AI requester has boarded or boarding window finishes
+        const topReq = r.queue[0];
+        const requesterAboard =
+          topReq &&
+          ((topReq.isPlayer && r.playerOnBoard) ||
+            (!topReq.isPlayer && r.aiOccupantIds.has(topReq.requesterId)));
+        if (r.phaseTimerSec <= 0 || requesterAboard) {
+          const destFloor = topReq
+            ? topReq.toFloorIndex
+            : this.pickNextPlayerFloorIndex(r);
+          if (destFloor !== r.currentFloorIndex) {
+            this.beginTravelToFloor(r, destFloor, 'doors_closing');
+          } else {
+            r.state = 'idle';
+            r.queue.shift();
+          }
+          stateChanged = true;
+        }
+        break;
+      }
+
+      case 'doors_closing': {
+        r.phaseTimerSec -= dt;
+        if (r.phaseTimerSec <= 0) {
+          r.state = 'traveling';
+          stateChanged = true;
+        }
+        break;
+      }
+
+      case 'traveling': {
+        stateChanged = this.stepTraveling(r, dt, occupants);
+        break;
+      }
+
+      case 'docking': {
+        r.phaseTimerSec -= dt;
+        if (r.phaseTimerSec <= 0) {
+          r.state = 'doors_opening';
+          r.phaseTimerSec = DOORS_OPENING_SEC;
+          stateChanged = true;
+        }
+        break;
+      }
+
+      case 'doors_opening': {
+        r.phaseTimerSec -= dt;
+        if (r.phaseTimerSec <= 0) {
+          // A ticket is complete when the carriage reaches its DESTINATION. A ticket whose FROM
+          // floor is the arrival floor is a pickup still waiting to board: it must survive until
+          // the requester is aboard (or is cancelled). Pruning it here is why a player's [E]
+          // call never boarded and the lift departed empty.
+          r.queue = r.queue.filter((q) => q.toFloorIndex !== r.currentFloorIndex);
+          r.state = r.aiOccupantIds.size > 0 ? 'unloading' : 'idle';
+          r.phaseTimerSec = UNLOADING_GRACE_SEC;
+          stateChanged = true;
+        }
+        break;
+      }
+
+      case 'unloading': {
+        r.phaseTimerSec -= dt;
+        if (r.phaseTimerSec <= 0 || r.aiOccupantIds.size === 0) {
+          r.state = 'idle';
+          stateChanged = true;
+        }
+        break;
+      }
+    }
+    return stateChanged;
+  }
+
+  /**
+   * Phase 2 (`traveling`): advance the carriage toward its target stop, clamp it under the shaft
+   * ceiling, translate the carried occupants by the resulting displacement and dock on arrival.
+   * Returns whether the state changed.
+   */
+  private stepTraveling(
+    r: LiftRuntime,
+    dt: number,
+    occupants: readonly CargoLiftOccupantProxy[]
+  ): boolean {
+    const targetStop = r.def.stops[r.targetFloorIndex];
+    if (!targetStop) {
+      r.state = 'idle';
+      r.travelDirection = 'none';
+      return true;
+    }
+
+    const diff = targetStop.elevationY - r.currentY;
+    const step = r.def.speedMetersPerSec * dt;
+    let nextY =
+      Math.abs(diff) <= step
+        ? targetStop.elevationY
+        : r.currentY + Math.sign(diff) * step;
+
+    // Swept headroom verification against shaft ceiling
+    const ceilingY = r.def.shaftCeilingY;
+    if (nextY > r.currentY && ceilingY !== undefined) {
+      let maxOccHead = 1.9;
+      for (let i = 0; i < occupants.length; i++) {
+        const occ = occupants[i];
+        if (r.occupantIds.has(occ.id)) {
+          maxOccHead = Math.max(maxOccHead, occ.height);
+        }
+      }
+      const maxSafeY = ceilingY - maxOccHead - 0.1;
+      if (nextY > maxSafeY) {
+        nextY = Math.max(r.currentY, maxSafeY);
+      }
+    }
+
+    const prevY = r.currentY;
+    const deltaY = nextY - prevY;
+    r.currentY = nextY;
+
+    // Swept carry for all physical occupants inside shaft XZ:
+    // handles standing, crouching, mid-doors_closing entry, AND jumping on an ascending/descending deck!
+    if (Math.abs(deltaY) > 1e-6) {
+      this.translateOccupants(r, prevY, nextY, dt, occupants);
+    }
+
+    if (Math.abs(targetStop.elevationY - r.currentY) < 1e-3) {
+      r.currentY = targetStop.elevationY;
+      r.currentFloorIndex = r.targetFloorIndex;
+      r.travelDirection = 'none';
+      r.state = 'docking';
+      r.phaseTimerSec = DOCKING_SEC;
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Phase 3: carry occupants that stand on the deck by the platform's exact displacement.
+   * `prevY`/`nextY` are passed in rather than re-derived so the standing test and the
+   * descending velocity clamp see the same values the carriage was moved by.
+   */
+  private translateOccupants(
+    r: LiftRuntime,
+    prevY: number,
+    nextY: number,
+    dt: number,
+    occupants: readonly CargoLiftOccupantProxy[]
+  ): void {
+    const deltaY = nextY - prevY;
+
+    for (let i = 0; i < occupants.length; i++) {
+      const occ = occupants[i];
+      if (!r.occupantIds.has(occ.id)) continue;
+      const isStandingOnDeck = Math.abs(occ.pos.y - prevY) <= 0.45;
+      if (deltaY > 0) {
+        if (isStandingOnDeck) {
+          occ.pos.y += deltaY;
+          if (occ.vel && occ.vel.y < 0) occ.vel.y = 0;
+        } else if (occ.pos.y >= prevY - 0.45 && occ.pos.y <= nextY + 0.08) {
+          // Swept catch: rising deck met jumping/descending occupant feet
+          occ.pos.y = nextY;
+          if (occ.vel && occ.vel.y < 0) occ.vel.y = 0;
+        }
+      } else {
+        // Descending: carry standing occupants cleanly downward so they never float/bounce
+        if (isStandingOnDeck) {
+          occ.pos.y = nextY;
+          if (occ.vel) {
+            occ.vel.y = Math.min(occ.vel.y, deltaY / Math.max(1e-4, dt));
+          }
+        }
       }
     }
   }
@@ -611,7 +662,7 @@ export class CargoLiftManager {
       r.aiOccupantIds.clear();
       r.playerOnBoard = false;
       r.lastReportedWaitCost = -1;
-      this.syncPlatformAndGates(r, true);
+      this.syncLiftCollidersAndGates(r, true);
       this.emitPortalUpdates(r);
     }
   }
@@ -634,7 +685,7 @@ export class CargoLiftManager {
       r.playerOnBoard = false;
       r.queue.length = 0;
       r.lastReportedWaitCost = -1;
-      this.syncPlatformAndGates(r, true);
+      this.syncLiftCollidersAndGates(r, true);
       this.emitPortalUpdates(r);
     }
   }
@@ -693,7 +744,7 @@ export class CargoLiftManager {
     );
   }
 
-  private syncPlatformAndGates(r: LiftRuntime, force: boolean): void {
+  private syncLiftCollidersAndGates(r: LiftRuntime, force = false): void {
     const plat = r.def.platformCollider;
     const targetMaxY = r.currentY;
     const targetMinY = r.currentY - r.def.deckThickness;
