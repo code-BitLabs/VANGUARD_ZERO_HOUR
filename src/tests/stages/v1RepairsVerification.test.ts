@@ -118,7 +118,7 @@ describe('V1 Final Production Repairs & Stress Verification', () => {
     const vfx = new VFXPool(scene, rm);
     const telemetry = new CombatTelemetryRecorder();
     const ballistics = new BallisticSolver(vfx, telemetry);
-    const projectiles = new ProjectileManager(scene, rm, vfx, audio);
+    const projectiles = new ProjectileManager(vfx, audio);
     const collision = new CollisionWorld();
     const enemies = new EnemyManager(scene, rm, vfx, audio, projectiles, undefined, ballistics, telemetry);
     const air = new AirCombatManager(scene, rm, vfx, audio, undefined, ballistics, telemetry);
@@ -402,7 +402,7 @@ describe('V1 Final Production Repairs & Stress Verification', () => {
     const vfx = new VFXPool(scene, rm);
     const telemetry = new CombatTelemetryRecorder();
     const ballistics = new BallisticSolver(vfx, telemetry);
-    const projectiles = new ProjectileManager(scene, rm, vfx, audio);
+    const projectiles = new ProjectileManager(vfx, audio);
     const collision = new CollisionWorld();
 
     const enemies = new EnemyManager(scene, rm, vfx, audio, projectiles, undefined, ballistics, telemetry);

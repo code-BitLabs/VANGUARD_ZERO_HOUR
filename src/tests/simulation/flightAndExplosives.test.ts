@@ -58,7 +58,7 @@ describe('Flight Physics, Gameplay Feel, Explosive Weapons & Advanced Diagnostic
     telemetry = new CombatTelemetryRecorder();
     coordinator = new CombatEngagementCoordinator(telemetry);
     collision = new CollisionWorld();
-    projectiles = new ProjectileManager(scene, resources, vfx, audio, telemetry);
+    projectiles = new ProjectileManager(vfx, audio, telemetry);
     player = new PlayerController(audio);
     player.spawn(0, 0, 0, 0);
     enemies = new EnemyManager(scene, resources, vfx, audio, projectiles, coordinator, undefined, telemetry);
@@ -73,7 +73,7 @@ describe('Flight Physics, Gameplay Feel, Explosive Weapons & Advanced Diagnostic
       const localScene = new THREE.Scene();
       const localRes = new ResourceManager();
       const localVfx = new VFXPool(localScene, localRes);
-      const localProj = new ProjectileManager(localScene, localRes, localVfx, audio, telemetry);
+      const localProj = new ProjectileManager(localVfx, audio, telemetry);
       const localCol = new CollisionWorld();
 
       localProj.spawn({

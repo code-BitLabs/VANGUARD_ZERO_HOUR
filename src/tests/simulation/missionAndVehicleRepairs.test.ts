@@ -58,7 +58,7 @@ describe('Mission Filtering, Initial Enemy Grace, Vehicle Turret & OBB Collision
     const vfx = new VFXPool(scene, rm);
     const telemetry = new CombatTelemetryRecorder();
     const ballistics = new BallisticSolver(null, telemetry);
-    const projectiles = new ProjectileManager(scene, rm, vfx, audio, telemetry);
+    const projectiles = new ProjectileManager(vfx, audio, telemetry);
     const enemies = new EnemyManager(scene, rm, vfx, audio, projectiles, undefined, ballistics, telemetry);
     enemies.setDifficulty('normal');
 

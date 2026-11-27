@@ -172,7 +172,7 @@ describe('Vehicle Camera System, Rig Integrity, Grenade CCD & Destruction Parity
   });
 
   it('reflects grenades accurately on thin walls without phantom early impact or tunneling (fixed sweptSphereTest args)', () => {
-    const projectiles = new ProjectileManager(scene, resources, vfx, audio, telemetry);
+    const projectiles = new ProjectileManager(vfx, audio, telemetry);
     // Thin wall 0.35m thick at z = -5.0..-5.35
     collision.addStaticBox({
       id: 'thin_wall',
@@ -335,7 +335,7 @@ describe('Vehicle Camera System, Rig Integrity, Grenade CCD & Destruction Parity
     const { ExplosiveManager } = await import('@/src/gameplay/combat/ExplosiveManager');
     const { EnemyManager } = await import('@/src/gameplay/ai/EnemyManager');
     const { AirCombatManager } = await import('@/src/gameplay/vehicles/AirCombatManager');
-    const projectiles = new ProjectileManager(scene, resources, vfx, audio, telemetry);
+    const projectiles = new ProjectileManager(vfx, audio, telemetry);
     const explosives = new ExplosiveManager(scene, resources, vfx, audio, projectiles, telemetry);
     const enemies = new EnemyManager(scene, resources, vfx, audio, projectiles, coordinator, undefined, telemetry);
     const airCombat = new AirCombatManager(scene, resources, vfx, audio, coordinator, undefined, telemetry);

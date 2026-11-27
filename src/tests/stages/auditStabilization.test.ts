@@ -25,6 +25,7 @@ import { VehicleManager } from '@/src/gameplay/vehicles/VehicleManager';
 import { WeaponSystem } from '@/src/gameplay/weapons/WeaponSystem';
 import { CollisionWorld } from '@/src/physics/CollisionWorld';
 import { COLLISION_LAYER } from '@/src/physics/SpatialHash';
+import { ProjectileVisualPresenter } from '@/src/rendering/ProjectileVisualPresenter';
 import { ProgressionSaveSchema } from '@/src/schemas/save.schema';
 import { SettingsBundleSchema } from '@/src/schemas/settings.schema';
 import { VFXPool } from '@/src/effects/VFXPool';
@@ -263,7 +264,8 @@ describe('Stage 10 Audit Stabilization Suite (AUD-01 .. AUD-12)', () => {
     vehicles.clear();
     expect(scene.children.some((c) => c instanceof THREE.Mesh && c.material === charredVehMat)).toBe(false);
 
-    const projectiles = new ProjectileManager(scene, rm, vfx, audio, telemetry);
+    const projectiles = new ProjectileManager(vfx, audio, telemetry);
+    projectiles.setPresenter(new ProjectileVisualPresenter(scene, rm));
     const projRoot = scene.getObjectByName('projectile_pool_root') as THREE.Group;
     const distinctMats = new Set(
       projRoot.children.map((c) => (c as THREE.Mesh).material)
@@ -292,7 +294,7 @@ describe('Stage 10 Audit Stabilization Suite (AUD-01 .. AUD-12)', () => {
     const coordinator = new CombatEngagementCoordinator(telemetry);
     const ballistics = new BallisticSolver(vfx, telemetry);
     const collisionWorld = new CollisionWorld();
-    const projectiles = new ProjectileManager(scene, rm, vfx, audio, telemetry);
+    const projectiles = new ProjectileManager(vfx, audio, telemetry);
     const enemies = new EnemyManager(scene, rm, vfx, audio, projectiles, coordinator, ballistics, telemetry);
     const workerBridge = new WorkerBridge(rm, 'mission:1');
     const player = new PlayerController(audio);
@@ -363,7 +365,7 @@ describe('Stage 10 Audit Stabilization Suite (AUD-01 .. AUD-12)', () => {
     const coordinator = new CombatEngagementCoordinator(telemetry);
     const ballistics = new BallisticSolver(vfx, telemetry);
     const collisionWorld = new CollisionWorld();
-    const projectiles = new ProjectileManager(scene, rm, vfx, audio, telemetry);
+    const projectiles = new ProjectileManager(vfx, audio, telemetry);
     const explosives = new ExplosiveManager(scene, rm, vfx, audio, projectiles, telemetry);
     const destruction = new DestructionSystem(collisionWorld.physicsWorld, vfx, audio);
     const player = new PlayerController(audio);
@@ -429,7 +431,7 @@ describe('Stage 10 Audit Stabilization Suite (AUD-01 .. AUD-12)', () => {
     const coordinator = new CombatEngagementCoordinator(telemetry);
     const ballistics = new BallisticSolver(vfx, telemetry);
     const collisionWorld = new CollisionWorld();
-    const projectiles = new ProjectileManager(scene, rm, vfx, audio, telemetry);
+    const projectiles = new ProjectileManager(vfx, audio, telemetry);
     const explosives = new ExplosiveManager(scene, rm, vfx, audio, projectiles, telemetry);
     const player = new PlayerController(audio);
     const weapons = new WeaponSystem(viewModelScene, audio, vfx, projectiles);

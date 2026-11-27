@@ -180,7 +180,7 @@ describe('Environment-Gated Dev Mode & Memory Leak Prevention', () => {
     const vmScene = new THREE.Scene();
     const vfx = new VFXPool(scene, rm);
     const audio = new AudioManager(rm, SettingsBundleSchema.parse({}).audio);
-    const proj = new ProjectileManager(scene, rm, vfx, audio);
+    const proj = new ProjectileManager(vfx, audio);
     const explosives = new ExplosiveManager(scene, rm, vfx, audio, proj);
     const weapons = new WeaponSystem(
       vmScene,

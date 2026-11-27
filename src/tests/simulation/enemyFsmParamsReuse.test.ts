@@ -57,7 +57,7 @@ function buildHarness(): AiHarness {
   const vfx = new VFXPool(scene, resourceManager);
   const telemetry = new CombatTelemetryRecorder();
   const ballistics = new BallisticSolver(vfx, telemetry);
-  const projectiles = new ProjectileManager(scene, resourceManager, vfx, audio);
+  const projectiles = new ProjectileManager(vfx, audio);
   const collision = new CollisionWorld();
 
   const player = new PlayerController(audio);

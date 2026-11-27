@@ -66,7 +66,7 @@ describe('Squad and vehicle contracts', () => {
     collision = new CollisionWorld();
     player = new PlayerController(audio);
     player.spawn(0, 0, 0, 0);
-    projectiles = new ProjectileManager(scene, resources, vfx, audio, telemetry);
+    projectiles = new ProjectileManager(vfx, audio, telemetry);
     ballistics = new BallisticSolver(vfx, telemetry);
     vehicles = new VehicleManager(
       scene,

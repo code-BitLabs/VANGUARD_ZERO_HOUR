@@ -25,7 +25,7 @@ describe('Mission 2 & Core Gameplay Abnormalities Regression Suite', () => {
     const audio = new AudioManager(res, AudioSettingsSchema.parse({ muted: true }));
     const vfx = new VFXPool(scene, res);
     const collision = new CollisionWorld();
-    const projectiles = new ProjectileManager(scene, res, vfx, audio);
+    const projectiles = new ProjectileManager(vfx, audio);
     const vehicles = new VehicleManager(scene, res, vfx, audio);
     const explosives = new ExplosiveManager(scene, res, vfx, audio, projectiles);
 

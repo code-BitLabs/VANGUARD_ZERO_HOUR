@@ -171,7 +171,7 @@ describe('TRN-04: Mid-Mission Checkpoints', () => {
     const rm = new ResourceManager();
     const audio = new AudioManager(rm, SettingsBundleSchema.parse({}).audio);
     const vfx = new VFXPool(new THREE.Scene(), rm);
-    const proj = new ProjectileManager(new THREE.Scene(), rm, vfx, audio);
+    const proj = new ProjectileManager(vfx, audio);
     const ws = new WeaponSystem(new THREE.Scene(), audio, vfx, proj);
 
     // Mission 1 has recommendedLoadout ['assault_rifle', 'sniper_rifle', 'rocket_launcher']

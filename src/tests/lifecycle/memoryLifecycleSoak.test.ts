@@ -113,7 +113,7 @@ describe('Stage 10 PERF-12 — Multi-Mission Memory Lifecycle & Unload Soak Test
     const decals = new SurfaceDecalManager(scene, 64, 85, resourceManager);
     decals.prewarm();
     const audio = new AudioManager(resourceManager, audioSettingsStore.getState());
-    const projectiles = new ProjectileManager(scene, resourceManager, vfx, audio);
+    const projectiles = new ProjectileManager(vfx, audio);
     const destruction = new DestructionSystem(collisionWorld.physicsWorld, vfx, audio);
     const enemies = new EnemyManager(scene, resourceManager, vfx, audio, projectiles);
 

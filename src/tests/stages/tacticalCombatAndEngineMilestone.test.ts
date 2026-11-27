@@ -74,7 +74,7 @@ function createCombatHarness() {
   const telemetry = new CombatTelemetryRecorder();
   const coordinator = new CombatEngagementCoordinator(telemetry);
   const ballistics = new BallisticSolver(vfx, telemetry);
-  const projectiles = new ProjectileManager(scene, rm, vfx, audio, telemetry);
+  const projectiles = new ProjectileManager(vfx, audio, telemetry);
   const enemies = new EnemyManager(scene, rm, vfx, audio, projectiles, coordinator, ballistics, telemetry);
   const collision = createFlatCollisionWorld();
   const cleanup = () => {
@@ -501,7 +501,7 @@ describe('VANGUARD: ZERO HOUR — Tactical Combat, AI Scenarios & Rendering Corr
       const rm = new ResourceManager();
       const audio = createTestAudio(rm);
       const vfx = new VFXPool(worldScene, rm);
-      const projectiles = new ProjectileManager(worldScene, rm, vfx, audio);
+      const projectiles = new ProjectileManager(vfx, audio);
       const weapons = new WeaponSystem(vmScene, audio, vfx, projectiles);
       const input = new InputManager(rm, settingsStore.getState().input);
       const cam = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 300);

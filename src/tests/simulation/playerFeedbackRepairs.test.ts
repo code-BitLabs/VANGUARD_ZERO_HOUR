@@ -386,7 +386,7 @@ describe('VANGUARD: ZERO HOUR — Player Feedback Repairs (FND-14 through FND-19
       const worldScene = new THREE.Scene();
       const vfx = new VFXPool(worldScene, resourceManager);
       const telemetry = new CombatTelemetryRecorder();
-      const projectiles = new ProjectileManager(worldScene, resourceManager, vfx, audio, telemetry);
+      const projectiles = new ProjectileManager(vfx, audio, telemetry);
       const weapons = new WeaponSystem(viewScene, audio, vfx, projectiles);
 
       weapons.resetLoadout('assault_rifle');

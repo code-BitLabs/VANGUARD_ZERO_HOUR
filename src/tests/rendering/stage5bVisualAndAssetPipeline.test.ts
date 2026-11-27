@@ -392,7 +392,7 @@ describe('Stage 5B — Context-Adaptive Tactical HUD, Radar Intelligence & Actio
 
     const vfx = new VFXPool(scene, rm);
     const audio = new AudioManager(rm, SettingsBundleSchema.parse({}).audio);
-    const projectiles = new ProjectileManager(scene, rm, vfx, audio);
+    const projectiles = new ProjectileManager(vfx, audio);
     const telemetry = new CombatTelemetryRecorder();
     const coordinator = new CombatEngagementCoordinator(telemetry);
     const ballistics = new BallisticSolver(vfx, telemetry);

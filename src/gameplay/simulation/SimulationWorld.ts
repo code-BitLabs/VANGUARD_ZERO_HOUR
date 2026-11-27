@@ -290,8 +290,6 @@ export class SimulationWorld implements IResettable {
     this.coordinator = new CombatEngagementCoordinator(this.telemetry);
     this.ballistics = new BallisticSolver(this.vfx, this.telemetry);
     this.projectiles = new ProjectileManager(
-      this.scene,
-      this.resourceManager,
       this.vfx,
       this.audio,
       this.telemetry

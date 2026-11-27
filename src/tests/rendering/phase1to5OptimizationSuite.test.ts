@@ -299,7 +299,7 @@ describe('Phases 1–5 Engineering, Rendering, Memory & Architecture Regression 
       const collision = new CollisionWorld();
       const vfx = new VFXPool(scene, rm);
       const audio = new AudioManager(rm, audioSettingsStore.getState());
-      const projectiles = new ProjectileManager(scene, rm, vfx, audio);
+      const projectiles = new ProjectileManager(vfx, audio);
       const enemies = new EnemyManager(scene, rm, vfx, audio, projectiles);
       const entityScope = 'mission:1:entities' as const;
 

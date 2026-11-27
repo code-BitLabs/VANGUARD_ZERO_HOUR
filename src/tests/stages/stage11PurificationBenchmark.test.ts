@@ -131,7 +131,7 @@ describe('Stage 11 Algorithmic Purification & Multi-Mission Regression Benchmark
     const telemetry = new CombatTelemetryRecorder();
     const coordinator = new CombatEngagementCoordinator(telemetry);
     const ballistics = new BallisticSolver(vfx, telemetry);
-    const projectiles = new ProjectileManager(scene, res, vfx, audio);
+    const projectiles = new ProjectileManager(vfx, audio);
     const em = new EnemyManager(scene, res, vfx, audio, projectiles, coordinator, ballistics, telemetry);
 
     // Populate cover pillars + nodes
