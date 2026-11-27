@@ -1,0 +1,719 @@
+[
+  {
+    "config": {
+      "id": "wt_a",
+      "x": 0,
+      "z": 0,
+      "baseY": 0,
+      "rampSide": "+x",
+      "runDirZ": 1,
+      "slopedTerrain": false,
+      "wireColliderMeshes": false
+    },
+    "surfaceId": 100,
+    "materialRequests": {
+      "count": 7,
+      "digest": "f3186e3c8b74b024165dccc61050fc1fc771009194fbec0fadfde89ba973ee6a"
+    },
+    "scene": {
+      "chunks": 2,
+      "digest": "391d470b48f72bf57adce744828108c15f482b6840df5ed0539f3ec9bb91a91d"
+    },
+    "staticBoxes": {
+      "count": 18,
+      "digest": "a35adc7fb908ef10ff507400bb65bc41160eff82ae076d4a9b9914b5690b0e7a"
+    },
+    "ladders": {
+      "count": 1,
+      "digest": "a47181c521c9a30e5d09c63704e99118df20328e1f4a1a14a92d4f394961730f"
+    },
+    "bvhGeometryCount": 0,
+    "coverNodes": [
+      [
+        -1.1,
+        9,
+        -1.2
+      ],
+      [
+        -1.1,
+        9,
+        1.2
+      ]
+    ],
+    "elevatedSurfaces": {
+      "count": 1,
+      "digest": "390774655903efbf09e0b44b590bb7844bdff04b630e073f8d1d185e7504ea87"
+    },
+    "navPortals": {
+      "count": 1,
+      "digest": "18568a48f8f274e8b332c2f81bfe38d1fd82c6d81df86c69873f85ddbbd18a2e"
+    },
+    "cargoLifts": {
+      "count": 0,
+      "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "colliderMeshes": null,
+    "reconciliation": {
+      "count": 1,
+      "digest": "a12ab24ed3a2ad44cd7502c666c9c85eac4f43fa65053937ca11a3b54f3260fb"
+    }
+  },
+  {
+    "config": {
+      "id": "wt_b",
+      "x": 0,
+      "z": 0,
+      "baseY": 0,
+      "rampSide": "+x",
+      "runDirZ": -1,
+      "slopedTerrain": false,
+      "wireColliderMeshes": true
+    },
+    "surfaceId": 100,
+    "materialRequests": {
+      "count": 7,
+      "digest": "f3186e3c8b74b024165dccc61050fc1fc771009194fbec0fadfde89ba973ee6a"
+    },
+    "scene": {
+      "chunks": 2,
+      "digest": "929afeaeb9be2672eea44c990ac7e5a51b7a4f44ce7f6e46df253864325cefb3"
+    },
+    "staticBoxes": {
+      "count": 18,
+      "digest": "6ab51035a750ea97aa140c18d7de237fb151f3354f8f3dc3313eae03ecf6367c"
+    },
+    "ladders": {
+      "count": 1,
+      "digest": "1987eca7f939b133d9cc68e138602fe395bbb4acff9d237d6463d8afa947c1da"
+    },
+    "bvhGeometryCount": 0,
+    "coverNodes": [
+      [
+        -1.1,
+        9,
+        -1.2
+      ],
+      [
+        -1.1,
+        9,
+        1.2
+      ]
+    ],
+    "elevatedSurfaces": {
+      "count": 1,
+      "digest": "dbc7af3a485cc9c45cddb9c882cdb8df1cd5c45af2ff2db8b49cf7526c6932ca"
+    },
+    "navPortals": {
+      "count": 1,
+      "digest": "bf0aee26b21441d3d6a7ad1e27cb24486d86bccc79a54680fb965aa97a66b4fb"
+    },
+    "cargoLifts": {
+      "count": 0,
+      "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "colliderMeshes": [
+      [
+        "wt_b_leg_NW",
+        "wt_b_steel_merged"
+      ],
+      [
+        "wt_b_leg_NE",
+        "wt_b_steel_merged"
+      ],
+      [
+        "wt_b_leg_SW",
+        "wt_b_steel_merged"
+      ],
+      [
+        "wt_b_leg_SE",
+        "wt_b_steel_merged"
+      ],
+      [
+        "wt_b_deck",
+        "wt_b_steel_merged"
+      ],
+      [
+        "wt_b_canopy_roof",
+        "wt_b_steel_merged"
+      ],
+      [
+        "wt_b_parapet_z_-1",
+        "wt_b_parapets_merged"
+      ],
+      [
+        "wt_b_parapet_z_1",
+        "wt_b_parapets_merged"
+      ],
+      [
+        "wt_b_parapet_opp_0",
+        "wt_b_parapets_merged"
+      ],
+      [
+        "wt_b_parapet_opp_1",
+        "wt_b_parapets_merged"
+      ],
+      [
+        "wt_b_stair_flight1",
+        ""
+      ],
+      [
+        "wt_b_stair_flight2",
+        ""
+      ]
+    ],
+    "reconciliation": {
+      "count": 1,
+      "digest": "6ed10aed31f45ef6135996d3ae0385f1db5c186089be22be7d1c9e5f4c13fb91"
+    }
+  },
+  {
+    "config": {
+      "id": "wt_c",
+      "x": 0,
+      "z": 0,
+      "baseY": 0,
+      "rampSide": "-x",
+      "runDirZ": 1,
+      "slopedTerrain": false,
+      "wireColliderMeshes": false
+    },
+    "surfaceId": 100,
+    "materialRequests": {
+      "count": 7,
+      "digest": "f3186e3c8b74b024165dccc61050fc1fc771009194fbec0fadfde89ba973ee6a"
+    },
+    "scene": {
+      "chunks": 2,
+      "digest": "ecef3f48723f6106d3a12b53ca56aedcfa70a845e3f63da488bc47e32cc7f090"
+    },
+    "staticBoxes": {
+      "count": 18,
+      "digest": "4e274b046aa2d5a6b7903c145a7e31cbda087bc0d92dce735278402647652fdd"
+    },
+    "ladders": {
+      "count": 1,
+      "digest": "898396c8948dd97fcd0a682fec2b4a063f2825059c3c1be450d6c746e0237efd"
+    },
+    "bvhGeometryCount": 0,
+    "coverNodes": [
+      [
+        1.1,
+        9,
+        -1.2
+      ],
+      [
+        1.1,
+        9,
+        1.2
+      ]
+    ],
+    "elevatedSurfaces": {
+      "count": 1,
+      "digest": "bd01d6d9960977b8a49d92bd371615b1f5737e5e9c4bbbf6cb997be67b8453c0"
+    },
+    "navPortals": {
+      "count": 1,
+      "digest": "aeb3b1afa21345ff83f0ec51d7a96425a2f317ef72524f2cb0c4a11cdfde60d2"
+    },
+    "cargoLifts": {
+      "count": 0,
+      "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "colliderMeshes": null,
+    "reconciliation": {
+      "count": 1,
+      "digest": "3e154c6d34fd9e2a50fcf62f0b99a40d04842962645f870df6c2dace741fc001"
+    }
+  },
+  {
+    "config": {
+      "id": "wt_d",
+      "x": 0,
+      "z": 0,
+      "baseY": 0,
+      "rampSide": "-x",
+      "runDirZ": -1,
+      "slopedTerrain": false,
+      "wireColliderMeshes": true
+    },
+    "surfaceId": 100,
+    "materialRequests": {
+      "count": 7,
+      "digest": "f3186e3c8b74b024165dccc61050fc1fc771009194fbec0fadfde89ba973ee6a"
+    },
+    "scene": {
+      "chunks": 2,
+      "digest": "181fae3f8a924be476304f185923a115324fc8516a01c23508b288e8774cf57b"
+    },
+    "staticBoxes": {
+      "count": 18,
+      "digest": "8283de47c7b240a4d0dad6ddca6895d07b70b2e09f75a5530930d41380ea147f"
+    },
+    "ladders": {
+      "count": 1,
+      "digest": "6dc96c11f349b19060b3b0569e0ba80ec0ac953a05b38f8d1fc184f494392149"
+    },
+    "bvhGeometryCount": 0,
+    "coverNodes": [
+      [
+        1.1,
+        9,
+        -1.2
+      ],
+      [
+        1.1,
+        9,
+        1.2
+      ]
+    ],
+    "elevatedSurfaces": {
+      "count": 1,
+      "digest": "8378757e7d8a9cd3bbe27fee0e317df529628f8b35335c0683d99508728e12ef"
+    },
+    "navPortals": {
+      "count": 1,
+      "digest": "fc534a8913a29943d05ef56152a8eaf813b8f343c512436c224f429c9e32f900"
+    },
+    "cargoLifts": {
+      "count": 0,
+      "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "colliderMeshes": [
+      [
+        "wt_d_leg_NW",
+        "wt_d_steel_merged"
+      ],
+      [
+        "wt_d_leg_NE",
+        "wt_d_steel_merged"
+      ],
+      [
+        "wt_d_leg_SW",
+        "wt_d_steel_merged"
+      ],
+      [
+        "wt_d_leg_SE",
+        "wt_d_steel_merged"
+      ],
+      [
+        "wt_d_deck",
+        "wt_d_steel_merged"
+      ],
+      [
+        "wt_d_canopy_roof",
+        "wt_d_steel_merged"
+      ],
+      [
+        "wt_d_parapet_z_-1",
+        "wt_d_parapets_merged"
+      ],
+      [
+        "wt_d_parapet_z_1",
+        "wt_d_parapets_merged"
+      ],
+      [
+        "wt_d_parapet_opp_0",
+        "wt_d_parapets_merged"
+      ],
+      [
+        "wt_d_parapet_opp_1",
+        "wt_d_parapets_merged"
+      ],
+      [
+        "wt_d_stair_flight1",
+        ""
+      ],
+      [
+        "wt_d_stair_flight2",
+        ""
+      ]
+    ],
+    "reconciliation": {
+      "count": 1,
+      "digest": "4ad3367c287c7b5100689bfd6c1f48c479c146331270719539d166de62851e69"
+    }
+  },
+  {
+    "config": {
+      "id": "wt_e",
+      "x": 123.5,
+      "z": -88.25,
+      "baseY": -1.35,
+      "rampSide": "+x",
+      "runDirZ": 1,
+      "slopedTerrain": true,
+      "wireColliderMeshes": true
+    },
+    "surfaceId": 100,
+    "materialRequests": {
+      "count": 7,
+      "digest": "f3186e3c8b74b024165dccc61050fc1fc771009194fbec0fadfde89ba973ee6a"
+    },
+    "scene": {
+      "chunks": 1,
+      "digest": "20ba342a88526eece5476d501466111d8ecf26ff367df55271b4b1251ae66bbe"
+    },
+    "staticBoxes": {
+      "count": 18,
+      "digest": "cecacb702206125af6b92d52dfefa70012f65f63b988f408144dc22ca0aec3e2"
+    },
+    "ladders": {
+      "count": 1,
+      "digest": "e3eef84a0071b7a03ce88c5b980ad2b36492618268c11b4a7c915e245fedaeae"
+    },
+    "bvhGeometryCount": 0,
+    "coverNodes": [
+      [
+        122.4,
+        7.65,
+        -89.45
+      ],
+      [
+        122.4,
+        7.65,
+        -87.05
+      ]
+    ],
+    "elevatedSurfaces": {
+      "count": 1,
+      "digest": "4dd311b48cbfd560e2b48c3998b9a7c3581a9dcfb474b52a12cdb05c83f054d4"
+    },
+    "navPortals": {
+      "count": 1,
+      "digest": "e35c81aebe33f2cf912aa16b57810c577180d0c4cae4895936f5221e91389823"
+    },
+    "cargoLifts": {
+      "count": 0,
+      "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "colliderMeshes": [
+      [
+        "wt_e_leg_NW",
+        "wt_e_steel_merged"
+      ],
+      [
+        "wt_e_leg_NE",
+        "wt_e_steel_merged"
+      ],
+      [
+        "wt_e_leg_SW",
+        "wt_e_steel_merged"
+      ],
+      [
+        "wt_e_leg_SE",
+        "wt_e_steel_merged"
+      ],
+      [
+        "wt_e_deck",
+        "wt_e_steel_merged"
+      ],
+      [
+        "wt_e_canopy_roof",
+        "wt_e_steel_merged"
+      ],
+      [
+        "wt_e_parapet_z_-1",
+        "wt_e_parapets_merged"
+      ],
+      [
+        "wt_e_parapet_z_1",
+        "wt_e_parapets_merged"
+      ],
+      [
+        "wt_e_parapet_opp_0",
+        "wt_e_parapets_merged"
+      ],
+      [
+        "wt_e_parapet_opp_1",
+        "wt_e_parapets_merged"
+      ],
+      [
+        "wt_e_stair_flight1",
+        ""
+      ],
+      [
+        "wt_e_stair_flight2",
+        ""
+      ]
+    ],
+    "reconciliation": {
+      "count": 1,
+      "digest": "ae752c90f3c97863c7ef8c6cb6b7afaa43bf30ba29481b26dc58d53b471b3f57"
+    }
+  },
+  {
+    "config": {
+      "id": "wt_f",
+      "x": -64.75,
+      "z": 141.5,
+      "baseY": 2.25,
+      "rampSide": "-x",
+      "runDirZ": -1,
+      "slopedTerrain": true,
+      "wireColliderMeshes": true
+    },
+    "surfaceId": 100,
+    "materialRequests": {
+      "count": 7,
+      "digest": "f3186e3c8b74b024165dccc61050fc1fc771009194fbec0fadfde89ba973ee6a"
+    },
+    "scene": {
+      "chunks": 1,
+      "digest": "40d28877be65b68fa6093d31559dae47584e2601c7fe6537d497e8c607b33874"
+    },
+    "staticBoxes": {
+      "count": 18,
+      "digest": "232e805676d7a947a1ea6973678d429ffe984316935986da9d14f1e73076a696"
+    },
+    "ladders": {
+      "count": 1,
+      "digest": "e4a19fce23228b75b9fc3cd4c3c544ab35be75a5374b3f1e16632dcd24c49619"
+    },
+    "bvhGeometryCount": 0,
+    "coverNodes": [
+      [
+        -63.65,
+        11.25,
+        140.3
+      ],
+      [
+        -63.65,
+        11.25,
+        142.7
+      ]
+    ],
+    "elevatedSurfaces": {
+      "count": 1,
+      "digest": "14b4e7885ba2d7b7f3bce77a4ef6e8e8c75d57f48f04c689e75d026b0aa4fed4"
+    },
+    "navPortals": {
+      "count": 1,
+      "digest": "351bb1c4682470bc045ae652a8bf469940809e01322008d694f7d42246071fa3"
+    },
+    "cargoLifts": {
+      "count": 0,
+      "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "colliderMeshes": [
+      [
+        "wt_f_leg_NW",
+        "wt_f_steel_merged"
+      ],
+      [
+        "wt_f_leg_NE",
+        "wt_f_steel_merged"
+      ],
+      [
+        "wt_f_leg_SW",
+        "wt_f_steel_merged"
+      ],
+      [
+        "wt_f_leg_SE",
+        "wt_f_steel_merged"
+      ],
+      [
+        "wt_f_deck",
+        "wt_f_steel_merged"
+      ],
+      [
+        "wt_f_canopy_roof",
+        "wt_f_steel_merged"
+      ],
+      [
+        "wt_f_parapet_z_-1",
+        "wt_f_parapets_merged"
+      ],
+      [
+        "wt_f_parapet_z_1",
+        "wt_f_parapets_merged"
+      ],
+      [
+        "wt_f_parapet_opp_0",
+        "wt_f_parapets_merged"
+      ],
+      [
+        "wt_f_parapet_opp_1",
+        "wt_f_parapets_merged"
+      ],
+      [
+        "wt_f_stair_flight1",
+        ""
+      ],
+      [
+        "wt_f_stair_flight2",
+        ""
+      ]
+    ],
+    "reconciliation": {
+      "count": 1,
+      "digest": "c56f420803c9f2d417f41c7bedc939394c702e9fe6d549cee6b52938c8c063a0"
+    }
+  },
+  {
+    "config": {
+      "id": "wt_g",
+      "x": 17.125,
+      "z": 9.0625,
+      "baseY": -6.5,
+      "rampSide": "+x",
+      "runDirZ": -1,
+      "slopedTerrain": true,
+      "wireColliderMeshes": false
+    },
+    "surfaceId": 100,
+    "materialRequests": {
+      "count": 7,
+      "digest": "f3186e3c8b74b024165dccc61050fc1fc771009194fbec0fadfde89ba973ee6a"
+    },
+    "scene": {
+      "chunks": 1,
+      "digest": "7d96fefcaaeda4ce7be696dbfa1cfd4896f0f561989e8eb35de49ea14dcba4a8"
+    },
+    "staticBoxes": {
+      "count": 18,
+      "digest": "0af8a9d45b46b6292c8919ea372d252915c5f341d6244cd9d48968c50974d352"
+    },
+    "ladders": {
+      "count": 1,
+      "digest": "c04df6b58dd74280115634b3f15050330aee0988cf4f0b793501ed58236ad96c"
+    },
+    "bvhGeometryCount": 0,
+    "coverNodes": [
+      [
+        16.025,
+        2.5,
+        7.8625
+      ],
+      [
+        16.025,
+        2.5,
+        10.2625
+      ]
+    ],
+    "elevatedSurfaces": {
+      "count": 1,
+      "digest": "13124f6fbdfb13ccab793780b2831d1d2da908fa9fddeb620069ccdae933dda5"
+    },
+    "navPortals": {
+      "count": 1,
+      "digest": "bfecc5f8bbbbd58816bfe0e755f0deeb14739c08e1ca535a57ae7d3721f44ff1"
+    },
+    "cargoLifts": {
+      "count": 0,
+      "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "colliderMeshes": null,
+    "reconciliation": {
+      "count": 1,
+      "digest": "ad5caf884a0b3e4635f3051bac38c7079f7ba9140bd90b35b339696d71a8e041"
+    }
+  },
+  {
+    "config": {
+      "id": "wt_h",
+      "x": -3.5,
+      "z": 44.25,
+      "baseY": 11.75,
+      "rampSide": "-x",
+      "runDirZ": 1,
+      "slopedTerrain": false,
+      "wireColliderMeshes": true
+    },
+    "surfaceId": 100,
+    "materialRequests": {
+      "count": 7,
+      "digest": "f3186e3c8b74b024165dccc61050fc1fc771009194fbec0fadfde89ba973ee6a"
+    },
+    "scene": {
+      "chunks": 1,
+      "digest": "d21a668fbfa5af9e04e5337e54a1161e9049dc1cb702bd2c090c8f439223337b"
+    },
+    "staticBoxes": {
+      "count": 18,
+      "digest": "2e6aa013acd77e8124fb81ff05815ff2bf247ec4af1053fa571d0fe15e596cbe"
+    },
+    "ladders": {
+      "count": 1,
+      "digest": "ca6850b65cc87e1dd2b9199e63943fb8a8bf007d7a1b343619879f36645b1476"
+    },
+    "bvhGeometryCount": 0,
+    "coverNodes": [
+      [
+        -2.4,
+        20.75,
+        43.05
+      ],
+      [
+        -2.4,
+        20.75,
+        45.45
+      ]
+    ],
+    "elevatedSurfaces": {
+      "count": 1,
+      "digest": "7de681cdf259a36384e9768f1febefc43d0977207e01e74436083cd795c89b14"
+    },
+    "navPortals": {
+      "count": 1,
+      "digest": "c1e1a1b1a9c604fc4c334c86f42a427f56eeb22c43dfcd2813bc185433542aa3"
+    },
+    "cargoLifts": {
+      "count": 0,
+      "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "colliderMeshes": [
+      [
+        "wt_h_leg_NW",
+        "wt_h_steel_merged"
+      ],
+      [
+        "wt_h_leg_NE",
+        "wt_h_steel_merged"
+      ],
+      [
+        "wt_h_leg_SW",
+        "wt_h_steel_merged"
+      ],
+      [
+        "wt_h_leg_SE",
+        "wt_h_steel_merged"
+      ],
+      [
+        "wt_h_deck",
+        "wt_h_steel_merged"
+      ],
+      [
+        "wt_h_canopy_roof",
+        "wt_h_steel_merged"
+      ],
+      [
+        "wt_h_parapet_z_-1",
+        "wt_h_parapets_merged"
+      ],
+      [
+        "wt_h_parapet_z_1",
+        "wt_h_parapets_merged"
+      ],
+      [
+        "wt_h_parapet_opp_0",
+        "wt_h_parapets_merged"
+      ],
+      [
+        "wt_h_parapet_opp_1",
+        "wt_h_parapets_merged"
+      ],
+      [
+        "wt_h_stair_flight1",
+        ""
+      ],
+      [
+        "wt_h_stair_flight2",
+        ""
+      ]
+    ],
+    "reconciliation": {
+      "count": 1,
+      "digest": "e018b14398724bc7140ae07893c2b45f91458b20cafa40b04cb815223fb5b3c8"
+    }
+  }
+]
