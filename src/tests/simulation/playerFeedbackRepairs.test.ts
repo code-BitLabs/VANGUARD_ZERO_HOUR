@@ -314,7 +314,7 @@ describe('VANGUARD: ZERO HOUR — Player Feedback Repairs (FND-14 through FND-19
     it('heals damaged players (+35 HP clamped to 100), does not consume at full health, and prevents duplicate enemy drops or double-dispose', () => {
       const scene = new THREE.Scene();
       const vfx = new VFXPool(scene, resourceManager);
-      const manager = new HealthPickupManager(scene, resourceManager, vfx, audio);
+      const manager = new HealthPickupManager(vfx, audio);
       const player = new PlayerController(audio);
 
       manager.spawnPickup({ x: 0, y: 0, z: 0 }, 'map_station', 'mission:1');

@@ -473,7 +473,6 @@ describe('Architecture Fitness Gates (Rules A, A2, B, C, E, F)', () => {
     const RENDER_CONSTRUCTION_ALLOWLIST = new Set<string>([
       'src/gameplay/combat/ExplosiveManager.ts', // C4 preview/blast meshes + blast geometries + Group
       'src/gameplay/combat/ProjectileManager.ts', // projectile meshes + cylinder geometries + Group
-      'src/gameplay/interactables/HealthPickupManager.ts', // pickup meshes + box/cone/ring geometries + Groups
       'src/gameplay/simulation/SimulationWorld.ts', // world Scene + view-model Scene + PerspectiveCamera
       'src/gameplay/squad/FriendlyOperatorRigBuilder.ts', // operator rig meshes + box/cylinder geometries + Groups
       'src/gameplay/squad/FriendlySquadManager.ts', // squad root Group

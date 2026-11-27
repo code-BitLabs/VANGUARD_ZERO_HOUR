@@ -338,13 +338,7 @@ export class SimulationWorld implements IResettable {
     );
     this.airCombat.rng = this.rng.createChildStream('air');
 
-    this.healthPickups = new HealthPickupManager(
-      this.scene,
-      this.resourceManager,
-      this.vfx,
-      this.audio,
-      this.rng
-    );
+    this.healthPickups = new HealthPickupManager(this.vfx, this.audio, this.rng);
     this.sustainment = new SustainmentEconomyManager();
     this.friendlySquad = new FriendlySquadManager();
     this.cargoLifts = new CargoLiftManager(this.collisionWorld);

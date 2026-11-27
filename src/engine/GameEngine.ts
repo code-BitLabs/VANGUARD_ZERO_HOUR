@@ -68,6 +68,7 @@ import type { GpuCapabilityReport } from '@/src/rendering/GpuCapabilityDetector'
 import { GraphicsAdaptiveCoordinator } from '@/src/engine/adapters/GraphicsAdaptiveCoordinator';
 import { WorldScenePresenter } from '@/src/rendering/WorldScenePresenter';
 import { PerceptionLaserPresenter } from '@/src/rendering/PerceptionLaserPresenter';
+import { HealthPickupPresenter } from '@/src/rendering/HealthPickupPresenter';
 import { HudSnapshotPublisher } from '@/src/engine/adapters/HudSnapshotPublisher';
 import { InputManager } from '@/src/engine/input/InputManager';
 import { MissionLifecycleLoader } from '@/src/engine/lifecycle/MissionLifecycleLoader';
@@ -297,6 +298,11 @@ export class GameEngine implements GameCommandPort {
     // manager a presenter; the manager keeps only the visibility and endpoint decision.
     this.world.enemies.setPerceptionLaserPresenter(
       new PerceptionLaserPresenter(this.renderer.scene, this.resourceManager)
+    );
+    // Pickup meshes, geometries and materials are render objects: the manager keeps spawn/collect
+    // rules and pushes render state here, and this presenter owns the resource registrations.
+    this.world.healthPickups.setPresenter(
+      new HealthPickupPresenter(this.renderer.scene, this.resourceManager)
     );
     this.ballistics.perfTimer = () => performance.now();
     this.weapons.setProgressionPort({
