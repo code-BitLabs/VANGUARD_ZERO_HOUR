@@ -77,6 +77,50 @@ export interface MissionCheckpointSnapshot {
   randomStreams?: MissionRandomStreamStates;
 }
 
+/**
+ * Minimal contract for a random stream a checkpoint can rewind.
+ *
+ * Structural rather than `SimulationRng` so the checkpoint module does not need to know which
+ * simulation systems own streams; both restore paths pass the actual generators.
+ */
+export interface RandomStreamSink {
+  setState(state: number): void;
+}
+
+/** The five generators a checkpoint snapshots: the world stream plus the four manager children. */
+export interface CheckpointRandomTargets {
+  /** World stream; optional because a caller may not own one. Its seed is mission-dependent. */
+  world?: RandomStreamSink;
+  ballistics: RandomStreamSink;
+  weapons: RandomStreamSink;
+  enemies: RandomStreamSink;
+  airCombat: RandomStreamSink;
+}
+
+/**
+ * Applies a snapshot's random position to the live streams. Shared by the in-place and full-rebuild
+ * restart paths so the two cannot drift: any stream added to the snapshot is restored in one place.
+ *
+ * Fields are optional on older snapshots. A missing field leaves that stream exactly where it is —
+ * no throw and no partial restore — which preserves the behaviour of snapshots captured before the
+ * streams were checkpointed.
+ */
+export function applyCheckpointRandomState(
+  targets: CheckpointRandomTargets,
+  snapshot: MissionCheckpointSnapshot | null | undefined
+): void {
+  if (!snapshot) return;
+  if (snapshot.rngState !== undefined) {
+    targets.world?.setState(snapshot.rngState);
+  }
+  const streams = snapshot.randomStreams;
+  if (!streams) return;
+  targets.ballistics.setState(streams.ballistics);
+  targets.weapons.setState(streams.weapons);
+  targets.enemies.setState(streams.enemies);
+  targets.airCombat.setState(streams.airCombat);
+}
+
 export interface CheckpointHazardPoint {
   x: number;
   z: number;

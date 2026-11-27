@@ -28,13 +28,16 @@ function makeRestorer(overrides: Record<string, unknown> = {}) {
 
   const deps = {
     systems: {
-      weapons: { getActiveState: () => ({ config: { id: 'rifle' } }) },
+      weapons: {
+        getActiveState: () => ({ config: { id: 'rifle' } }),
+        rng: { setState: vi.fn() },
+      },
       collisionWorld: {},
       projectiles: {},
       explosives: {},
-      enemies: {},
+      enemies: { rng: { setState: vi.fn() } },
       vehicles: {},
-      airCombat: {},
+      airCombat: { rng: { setState: vi.fn() } },
       healthPickups: {},
       sustainment: {},
       friendlySquad: {},
@@ -43,6 +46,7 @@ function makeRestorer(overrides: Record<string, unknown> = {}) {
       player: {},
       coordinator: {},
       telemetry: {},
+      ballistics: { rng: { setState: vi.fn() } },
     },
     state: Object.assign(new MissionRuntimeState(), { workerBridge }),
     mission: {
@@ -76,7 +80,7 @@ function makeRestorer(overrides: Record<string, unknown> = {}) {
     surfaceDecals: {},
     rulesEngine: {},
     simClock: {},
-    rng: {},
+    rng: { setState: vi.fn() },
     telemetry: { recordMissionRestart: vi.fn() },
     telemetryPublisher: {},
     hudPublisher: {},

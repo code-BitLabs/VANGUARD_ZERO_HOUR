@@ -12,6 +12,7 @@ import { HealthPickupManager } from '@/src/gameplay/interactables/HealthPickupMa
 import {
   MissionCheckpointSnapshot,
   MissionRandomStreamStates,
+  applyCheckpointRandomState,
   selectMissionCheckpointAnchor,
 } from '@/src/gameplay/missions/MissionCheckpoint';
 import { MissionDirector } from '@/src/gameplay/missions/MissionDirector';
@@ -189,16 +190,17 @@ export class MissionSession {
     if (ctx.simClock && ctx.snapshot?.simulationTick !== undefined) {
       ctx.simClock.reset(ctx.snapshot.simulationTick);
     }
-    if (ctx.rng && ctx.snapshot?.rngState !== undefined) {
-      ctx.rng.setState(ctx.snapshot.rngState);
-    }
-    const streams = ctx.snapshot?.randomStreams;
-    if (streams) {
-      ctx.ballistics.rng.setState(streams.ballistics);
-      ctx.weapons.rng.setState(streams.weapons);
-      ctx.enemies.rng.setState(streams.enemies);
-      ctx.airCombat.rng.setState(streams.airCombat);
-    }
+    // The shared restore helper keeps this path and the full-rebuild path on the same rule.
+    applyCheckpointRandomState(
+      {
+        world: ctx.rng,
+        ballistics: ctx.ballistics.rng,
+        weapons: ctx.weapons.rng,
+        enemies: ctx.enemies.rng,
+        airCombat: ctx.airCombat.rng,
+      },
+      ctx.snapshot
+    );
     ctx.player.snapInterpolation();
 
     return restoredCount;
