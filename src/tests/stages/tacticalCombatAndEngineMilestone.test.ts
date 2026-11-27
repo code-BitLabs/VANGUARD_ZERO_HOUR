@@ -861,6 +861,7 @@ describe('VANGUARD: ZERO HOUR — Tactical Combat, AI Scenarios & Rendering Corr
           isEnemyAlive: () => false,
           getEnemyPos: () => null,
           isVehicleBoardable: () => false,
+          isVehicleBoardingTargetValid: () => false,
           getVehiclePos: () => null,
         }
       );

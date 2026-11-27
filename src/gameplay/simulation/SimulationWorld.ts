@@ -219,6 +219,10 @@ export class SimulationWorld implements IResettable {
         v && v.alive && !v.hostile && v.passengerOccupantIds.length < v.maxPassengerSeats
       );
     },
+    isVehicleBoardingTargetValid: (id) => {
+      const v = this.vehicles.getVehicleById(id);
+      return Boolean(v && v.alive && !v.hostile);
+    },
     getVehiclePos: (id) => {
       const v = this.vehicles.getVehicleById(id);
       return v && v.alive ? { x: v.position.x, y: v.position.y, z: v.position.z } : null;

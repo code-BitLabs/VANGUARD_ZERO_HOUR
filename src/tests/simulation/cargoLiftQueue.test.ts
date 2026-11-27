@@ -162,6 +162,20 @@ describe('cargo lift request queue pruning', () => {
     expect(h.info().state).toBe('idle');
   });
 
+  it('queues a single call ticket when the player presses [E] three times at the same call pad', () => {
+    const h = createHarness(1); // carriage parked one floor above the caller
+    const callPad = h.def.stops[0].boardingWaitPos;
+    const playerPos = new THREE.Vector3(callPad.x, callPad.y, callPad.z);
+
+    expect(h.manager.tryPlayerInteract(playerPos)).toBe(true);
+    expect(h.manager.tryPlayerInteract(playerPos)).toBe(true);
+    expect(h.manager.tryPlayerInteract(playerPos)).toBe(true);
+
+    expect(h.manager.getPendingRequestCount(h.def.id)).toBe(1);
+    expect(h.info().state).toBe('requested');
+    expect(h.info().currentFloorIndex).toBe(1);
+  });
+
   it('still prunes tickets whose destination is the current floor', () => {
     const h = createHarness(0);
     const ai: CargoLiftOccupantProxy = {

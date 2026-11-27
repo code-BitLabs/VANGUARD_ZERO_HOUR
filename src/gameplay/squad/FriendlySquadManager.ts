@@ -330,6 +330,7 @@ export class FriendlySquadManager implements IResettable {
         reviveChargesRemaining: archetype.autonomousReviveCharges,
         reviveChannelSec: 0,
         revivingTargetId: null,
+        stabilizingTargetId: null,
         inVehicleId: null,
         fireCooldownSec: 0.4 + idx * 0.15,
         muzzleFlashTimerSec: 0,
@@ -486,6 +487,7 @@ export class FriendlySquadManager implements IResettable {
       // Cancel any active rescue channel cleanly if the rescuer (e.g., Medic) gets downed
       op.revivingTargetId = null;
       op.reviveChannelSec = 0;
+      op.stabilizingTargetId = null;
 
       // Atomically release vehicle seat reservation if downed while mounted/boarding
       if (op.inVehicleId) {
@@ -689,6 +691,20 @@ export class FriendlySquadManager implements IResettable {
 
   }
 
+  /**
+   * Free passenger seats on the vehicle the squad is currently ordered to board.
+   * `undefined` when the active intent is not a board order so the planner keeps its default.
+   */
+  private freeSeatsOnBoardTarget(
+    intent: ValidatedSquadIntent | null,
+    vehicles: readonly SquadVehicleSeatView[]
+  ): number | undefined {
+    if (!intent || intent.order !== 'BOARD_VEHICLE' || !intent.targetVehicleId) return undefined;
+    const vehicle = vehicles.find((candidate) => candidate.id === intent.targetVehicleId);
+    if (!vehicle) return undefined;
+    return Math.max(0, vehicle.maxPassengerSeats - vehicle.occupantIds.length);
+  }
+
   /** Phase 5: bounded nav drain + staggered planner. Returns nav solves for this tick. */
   private runTacticalPlanner(safeDt: number, params: SquadUpdateParams): number {
     // 5. Staggered 5 Hz Tactical Planner + Bounded Nav Request Drain (max 2 solves/tick)
@@ -737,6 +753,7 @@ export class FriendlySquadManager implements IResettable {
           threatBoard: this.threatBoard,
           slotIndex: op.roleSlotIndex,
           playerRevivingOperatorId: this.playerRevivingOperatorId,
+          boardTargetFreeSeats: this.freeSeatsOnBoardTarget(intent, params.vehicles),
         });
 
         if (op.pendingImmediateCommandAck) {
@@ -841,24 +858,30 @@ export class FriendlySquadManager implements IResettable {
     return true;
   }
 
-  /** EXIT_VEHICLE order. Falls through to normal locomotion in the same tick. */
+  /** Movement/combat orders dismount through the seat-release path; only a live board order keeps a crew seated. */
   private handleVehicleDismount(
     op: FriendlyOperatorRuntime,
     params: SquadUpdateParams
   ): void {
-    // Dismount if ordered EXIT_VEHICLE
+    if (!op.inVehicleId) return;
+
+    // SQD-01d: every order except boarding the seat this operator already occupies dismounts.
+    // Previously only EXIT_VEHICLE did, so FOLLOW/ATTACK/REGROUP left the squad mounted forever.
     const opIntent = this.intentRouter.getActiveIntentForOperator(op.id);
-    if (opIntent?.order === 'EXIT_VEHICLE' && op.inVehicleId) {
-      const veh = params.vehicles.find((v) => v.id === op.inVehicleId);
-      const exitPos = veh?.releaseSeat(op.id, params.collision);
-      if (exitPos) {
-        op.position.set(exitPos.x, exitPos.y, exitPos.z);
-      }
-      op.inVehicleId = null;
-      op.state = 'EXECUTE_FORMATION';
+    const staysSeatedForBoarding =
+      opIntent?.order === 'BOARD_VEHICLE' &&
+      (opIntent.targetVehicleId === null || opIntent.targetVehicleId === op.inVehicleId);
+    if (staysSeatedForBoarding) return;
+
+    const veh = params.vehicles.find((v) => v.id === op.inVehicleId);
+    const exitPos = veh?.releaseSeat(op.id, params.collision);
+    if (exitPos) {
+      op.position.set(exitPos.x, exitPos.y, exitPos.z);
     }
-
-
+    op.inVehicleId = null;
+    op.state = 'EXECUTE_FORMATION';
+    op.squadStuckAccumSec = 0;
+    this.navScheduler.enqueue(op.id);
   }
 
   /** Goal point before avoidance. Writes into goalScratch so this stays allocation-free. */
@@ -918,57 +941,67 @@ export class FriendlySquadManager implements IResettable {
     safeDt: number
   ): boolean {
     // Handle Medic Rescue or Non-Medic Stabilization when within triage range
-    if (
+    const isTriageDirective =
       (directive.microState === 'RESCUE_ALLY' || directive.microState === 'STABILIZE_ALLY') &&
-      directive.rescueAllyId
-    ) {
-      const ally = this.operators.find((a) => a.id === directive.rescueAllyId);
-      if (ally && ally.state === 'DOWNED') {
-        const allyDist = op.position.distanceTo(ally.position);
-        if (allyDist <= 2.6) {
-          op.state = directive.microState;
-          ally.stabilizedTimerSec = Math.max(ally.stabilizedTimerSec, 0.5);
+      directive.rescueAllyId !== null;
+    const ally = isTriageDirective
+      ? this.operators.find((a) => a.id === directive.rescueAllyId) ?? null
+      : null;
 
-          if (directive.microState === 'RESCUE_ALLY') {
-            const triageBonus = op.record.unlockedSpecializations.includes('combat_triage') ? 0.88 : 1.0;
-            const requiredSec = MEDIC_REVIVE_CHANNEL_SEC * triageBonus;
-            op.revivingTargetId = ally.id;
-            op.reviveChannelSec += safeDt;
-            if (op.reviveChannelSec >= requiredSec && op.reviveChargesRemaining > 0) {
-              op.reviveChargesRemaining--;
-              op.revivesThisOp++;
-              const hpFrac = op.record.unlockedSpecializations.includes('combat_triage') ? 0.65 : 0.55;
-              this.completeOperatorRevive(ally, hpFrac);
-              op.revivingTargetId = null;
-              op.reviveChannelSec = 0;
-              this.pendingTelemetry.medicRevivesThisTick += 1;
-              this.pendingTelemetry.revivedEventsThisTick.push({
-                operatorId: ally.id,
-                callsign: ally.record.callsign,
-                role: ally.role,
-                byMedic: true,
-                rescuerCallsign: op.record.callsign,
-              });
-              this.emitCallout(
-                `${op.record.callsign} revived ${ally.record.callsign}! (${op.reviveChargesRemaining} med charges left)`,
-                true
-              );
-            }
-          } else {
-            // Emergency Stabilization pauses bleedout for 10s while covering
-            ally.stabilizedTimerSec = Math.max(ally.stabilizedTimerSec, STABILIZE_DURATION_SEC);
-            this.emitCallout(
-              `${op.record.callsign} stabilized ${ally.record.callsign} — commander triage needed!`
-            );
-            this.tryOperatorFire(op, directive, params.enemies);
-          }
-          this.syncOperatorRig(op, safeDt, params.enemies);
-          return true;
-        }
-      }
+    if (!ally || ally.state !== 'DOWNED' || op.position.distanceTo(ally.position) > 2.6) {
+      // Channel broken (order changed, casualty recovered, or stepped out of range): a later
+      // attempt starts a fresh stabilization instead of inheriting a stale one.
+      op.stabilizingTargetId = null;
+      return false;
     }
 
-    return false;
+    op.state = directive.microState;
+
+    if (directive.microState === 'RESCUE_ALLY') {
+      // A live medic channel keeps pausing bleed-out for as long as it runs.
+      ally.stabilizedTimerSec = Math.max(ally.stabilizedTimerSec, 0.5);
+      op.stabilizingTargetId = null;
+
+      const triageBonus = op.record.unlockedSpecializations.includes('combat_triage') ? 0.88 : 1.0;
+      const requiredSec = MEDIC_REVIVE_CHANNEL_SEC * triageBonus;
+      op.revivingTargetId = ally.id;
+      op.reviveChannelSec += safeDt;
+      if (op.reviveChannelSec >= requiredSec && op.reviveChargesRemaining > 0) {
+        op.reviveChargesRemaining--;
+        op.revivesThisOp++;
+        const hpFrac = op.record.unlockedSpecializations.includes('combat_triage') ? 0.65 : 0.55;
+        this.completeOperatorRevive(ally, hpFrac);
+        op.revivingTargetId = null;
+        op.reviveChannelSec = 0;
+        this.pendingTelemetry.medicRevivesThisTick += 1;
+        this.pendingTelemetry.revivedEventsThisTick.push({
+          operatorId: ally.id,
+          callsign: ally.record.callsign,
+          role: ally.role,
+          byMedic: true,
+          rescuerCallsign: op.record.callsign,
+        });
+        this.emitCallout(
+          `${op.record.callsign} revived ${ally.record.callsign}! (${op.reviveChargesRemaining} med charges left)`,
+          true
+        );
+      }
+    } else {
+      // SQD-01c: emergency stabilization pauses bleed-out for one 10 s window per continuous
+      // channel. Re-arming it every tick let a non-medic beside a casualty hold bleed-out open
+      // forever, so the window is applied only when this operator starts stabilizing this ally.
+      if (op.stabilizingTargetId !== ally.id) {
+        op.stabilizingTargetId = ally.id;
+        ally.stabilizedTimerSec = Math.max(ally.stabilizedTimerSec, STABILIZE_DURATION_SEC);
+        this.emitCallout(
+          `${op.record.callsign} stabilized ${ally.record.callsign} — commander triage needed!`
+        );
+      }
+      this.tryOperatorFire(op, directive, params.enemies);
+    }
+
+    this.syncOperatorRig(op, safeDt, params.enemies);
+    return true;
   }
 
   /** Returns true when the operator boarded or transferred vehicles this tick. */

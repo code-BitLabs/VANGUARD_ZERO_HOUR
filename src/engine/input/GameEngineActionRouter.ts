@@ -74,6 +74,10 @@ export class GameEngineActionRouter {
         v && v.alive && !v.hostile && v.passengerOccupantIds.length < v.maxPassengerSeats
       );
     },
+    isVehicleBoardingTargetValid: (id: string) => {
+      const v = this.deps.vehicles.getVehicleById(id);
+      return Boolean(v && v.alive && !v.hostile);
+    },
     getVehiclePos: (id: string) => {
       const v = this.deps.vehicles.getVehicleById(id);
       return v && v.alive ? { x: v.position.x, y: v.position.y, z: v.position.z } : null;

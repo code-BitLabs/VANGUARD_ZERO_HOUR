@@ -133,6 +133,8 @@ export interface FriendlyOperatorRuntime extends BipedLocomotionUnit {
   reviveChargesRemaining: number;
   reviveChannelSec: number;
   revivingTargetId: string | null;
+  /** Casualty currently held in one continuous emergency-stabilization channel, if any. */
+  stabilizingTargetId: string | null;
   inVehicleId: string | null;
   fireCooldownSec: number;
   muzzleFlashTimerSec: number;
