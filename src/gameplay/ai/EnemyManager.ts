@@ -416,6 +416,9 @@ export class EnemyManager implements IResettable {
     const px = player.position.x;
     const py = player.position.y;
     const pz = player.position.z;
+    // The tick's separation snapshot: built from pre-tick positions so every unit in this tick sees
+    // one consistent world. The grid only self-rebuilds when the array *changes* (identity/length), so
+    // a new tick with the same array must be announced here or the grid would keep last tick's cells.
     this.separationGrid.rebuild(this.enemies);
     this.rebuildLivingSquadmatesCache();
 
@@ -473,11 +476,10 @@ export class EnemyManager implements IResettable {
           this.enemyById.delete(u.id);
           this.enemies[i] = this.enemies[this.enemies.length - 1];
           this.enemies.pop();
-          // The separation grid stores indices into `this.enemies` and was built before this loop.
-          // The swap-pop just moved the tail into slot `i` and shortened the array, so the rest of
-          // this tick would dereference a stale index (undefined, or a unit that is no longer there).
-          // Rebuilding only on the tick a corpse expires keeps ticks without removals bit-identical.
-          this.separationGrid.rebuild(this.enemies);
+          // No grid rebuild here: the swap-pop shortens `this.enemies`, and `EnemySeparationGrid`
+          // detects that from the array it recorded at build time and rebuilds itself before its next
+          // neighbour lookup. One owner for the invariant, so a future mutation of this array cannot
+          // silently reintroduce R40's stale-index crash.
           i--;
           continue;
         }

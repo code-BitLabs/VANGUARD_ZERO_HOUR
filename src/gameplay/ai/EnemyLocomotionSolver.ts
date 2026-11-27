@@ -18,10 +18,26 @@ const SEP_GRID_DIM = 160; // covers [-160, 160) m cleanly
 const SEP_GRID_HALF_EXTENT = 160;
 const SEP_GRID_CELL_COUNT = SEP_GRID_DIM * SEP_GRID_DIM;
 
+/**
+ * Bucketed separation index over `units` array **indices**.
+ *
+ * The grid stores indices, so any mutation of the array it describes (swap-pop, `pop`, `splice`) makes
+ * every stored index a lie: a tail entry can point past the end or at a unit that moved into the
+ * removal hole. R40 (`TypeError … reading 'alive'`) was exactly that after a mid-tick corpse removal.
+ * Because that staleness is invisible at every call site, the grid owns the invariant itself: it
+ * records the array it was built from and re-checks it before the first neighbour lookup.
+ *
+ * Freshness is an identity + length comparison (two register-sized reads, no allocation). That is the
+ * whole class of mutation this array sees in a tick; a same-length content shuffle would not be
+ * caught, so callers must still rebuild explicitly after any reordering that keeps the length.
+ */
 export class EnemySeparationGrid {
   private readonly head = new Int32Array(SEP_GRID_CELL_COUNT);
   private next = new Int32Array(128);
   private overflowIndices: number[] = [];
+  /** The array these indices describe, and the length they were built over. */
+  private builtFrom: readonly EnemyLocomotionUnit[] | null = null;
+  private builtLength = -1;
 
   rebuild(units: readonly EnemyLocomotionUnit[]): void {
     this.head.fill(-1);
@@ -42,6 +58,8 @@ export class EnemySeparationGrid {
       this.next[i] = this.head[cellIdx];
       this.head[cellIdx] = i;
     }
+    this.builtFrom = units;
+    this.builtLength = units.length;
   }
 
   accumulateSeparation(
@@ -49,6 +67,10 @@ export class EnemySeparationGrid {
     units: readonly EnemyLocomotionUnit[],
     out: { vx: number; vz: number }
   ): void {
+    // Freshness gate before any neighbour lookup: a stale index here is a crash, not a wrong number.
+    if (units !== this.builtFrom || units.length !== this.builtLength) {
+      this.rebuild(units);
+    }
     const cx = Math.floor((u.position.x + SEP_GRID_HALF_EXTENT) * SEP_GRID_INV_CELL);
     const cz = Math.floor((u.position.z + SEP_GRID_HALF_EXTENT) * SEP_GRID_INV_CELL);
     const rSqMax = SEPARATION_RADIUS * SEPARATION_RADIUS;
