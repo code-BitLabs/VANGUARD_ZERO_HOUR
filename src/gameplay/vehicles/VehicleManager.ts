@@ -16,7 +16,7 @@ import {
 import { Difficulty, MapId } from '@/src/schemas/common.schema';
 import { MiniMapBlip, VehicleCameraMode } from '@/src/schemas/events.schema';
 import { VehicleType } from '@/src/schemas/mission.schema';
-import { buildVehicleRig } from '@/src/world/rigs/VehicleRigBuilder';
+import { buildVehicleRig, type BuiltVehicleRig } from '@/src/world/rigs/VehicleRigBuilder';
 import type { IMaterialPrewarmProbe } from '@/src/gameplay/contracts/MaterialPrewarmContracts';
 import { BallisticSolver } from '@/src/gameplay/combat/BallisticSolver';
 import { CombatEngagementCoordinator } from '@/src/gameplay/combat/CombatEngagementCoordinator';
@@ -43,6 +43,99 @@ export type { VehicleEntity } from './VehicleTypes';
 export const VEHICLE_REVERSE_ENTER_SPEED = 0.45;
 export const VEHICLE_REVERSE_EXIT_SPEED = 0.85;
 export const VEHICLE_REVERSE_CONFIRM_SEC = 0.16;
+
+const VEHICLE_DISPLAY_NAMES: Record<VehicleType, string> = {
+  military_jeep: 'Strike Jeep',
+  armored_truck: 'Armored Extraction Truck',
+  enemy_technical: 'Hostile Technical',
+  enemy_apc: 'Hostile APC',
+};
+
+const VEHICLE_MAX_HEALTH: Record<VehicleType, number> = {
+  military_jeep: 380,
+  armored_truck: 620,
+  enemy_technical: 280,
+  enemy_apc: 460,
+};
+
+const VEHICLE_MAX_SPEED: Record<VehicleType, number> = {
+  military_jeep: 28,
+  armored_truck: 23,
+  enemy_technical: 16,
+  enemy_apc: 13,
+};
+
+/** Un-projected collision box of an archetype; the collider projects it against yaw. */
+interface VehicleDimensions {
+  readonly isHeavy: boolean;
+  readonly halfWidth: number;
+  readonly halfLength: number;
+}
+
+function getVehicleDimensions(type: VehicleType): VehicleDimensions {
+  const isHeavy = type === 'armored_truck' || type === 'enemy_apc';
+  return {
+    isHeavy,
+    halfWidth: isHeavy ? 1.48 : 1.25,
+    halfLength: isHeavy ? 2.75 : 2.25,
+  };
+}
+
+/** Yaw-projected static AABB; `halfExtX/Z` keep the un-projected box for OBB tests. */
+function createVehicleCollider(
+  id: string,
+  pos: { x: number; y: number; z: number },
+  groundY: number,
+  yaw: number,
+  dimensions: VehicleDimensions
+): SpatialAABB {
+  const { halfWidth, halfLength } = dimensions;
+  const cosY = Math.abs(Math.cos(yaw));
+  const sinY = Math.abs(Math.sin(yaw));
+  const worldHalfX = halfWidth * cosY + halfLength * sinY;
+  const worldHalfZ = halfWidth * sinY + halfLength * cosY;
+
+  return {
+    id: `collider_${id}`,
+    minX: pos.x - worldHalfX,
+    minY: groundY,
+    minZ: pos.z - worldHalfZ,
+    maxX: pos.x + worldHalfX,
+    maxY: groundY + 2.4,
+    maxZ: pos.z + worldHalfZ,
+    layer: COLLISION_LAYER.VEHICLE,
+    tag: 'vehicle',
+    entityId: id,
+    yaw,
+    centerX: pos.x,
+    centerZ: pos.z,
+    halfExtX: halfWidth,
+    halfExtZ: halfLength,
+  };
+}
+
+/**
+ * Everything `buildVehicleEntity` reads, resolved by `spawnVehicle` in its original evaluation order.
+ * Carried as one object because the entity literal needs ~15 spawn locals; passing them positionally
+ * would re-introduce the long parameter list this split exists to remove.
+ */
+interface VehicleConstructionContext {
+  readonly id: string;
+  readonly squadId: string;
+  readonly type: VehicleType;
+  readonly hostile: boolean;
+  readonly isConvoyTarget: boolean;
+  readonly difficulty: Difficulty;
+  /** `this.seq` *after* the id increment — several fields derive from its low bits. */
+  readonly spawnSeq: number;
+  readonly posX: number;
+  readonly posY: number;
+  readonly posZ: number;
+  readonly yaw: number;
+  readonly dimensions: VehicleDimensions;
+  readonly collider: SpatialAABB;
+  readonly rig: BuiltVehicleRig;
+}
 
 export class VehicleManager implements IResettable {
   public reset(): void {
@@ -222,32 +315,11 @@ export class VehicleManager implements IResettable {
     scope: ResourceScope
   ): VehicleEntity {
     this.collisionRef = collision;
-    const names: Record<VehicleType, string> = {
-      military_jeep: 'Strike Jeep',
-      armored_truck: 'Armored Extraction Truck',
-      enemy_technical: 'Hostile Technical',
-      enemy_apc: 'Hostile APC',
-    };
-    const maxHpMap: Record<VehicleType, number> = {
-      military_jeep: 380,
-      armored_truck: 620,
-      enemy_technical: 280,
-      enemy_apc: 460,
-    };
-    const maxSpeedMap: Record<VehicleType, number> = {
-      military_jeep: 28,
-      armored_truck: 23,
-      enemy_technical: 16,
-      enemy_apc: 13,
-    };
 
-    const y = collision.getGroundHeightAt(pos.x, pos.z);
-    const rig = buildVehicleRig(type, hostile, scope, this.resourceManager);
-    rig.root.position.set(pos.x, y, pos.z);
-    rig.root.rotation.order = 'YXZ';
-    rig.root.rotation.y = yaw;
-    this.scene.add(rig.root);
-    this.resourceManager.register('object3d', scope, () => this.scene.remove(rig.root));
+    // Ground height, rig construction and `this.seq` must stay in this order: the id is derived from
+    // the post-increment sequence, and several entity fields read its low bits.
+    const groundY = collision.getGroundHeightAt(pos.x, pos.z);
+    const rig = this.buildAndRegisterVehicleRig(type, pos, groundY, yaw, hostile, scope);
 
     const id = `veh_${++this.seq}`;
     const squadId = hostile ? 'squad_armor_convoy' : 'squad_friendly';
@@ -255,56 +327,76 @@ export class VehicleManager implements IResettable {
       this.coordinator?.registerUnit(id, squadId);
     }
 
-    const isHeavy = type === 'armored_truck' || type === 'enemy_apc';
-    const halfW = isHeavy ? 1.48 : 1.25;
-    const halfL = isHeavy ? 2.75 : 2.25;
-    const cosY = Math.abs(Math.cos(yaw));
-    const sinY = Math.abs(Math.sin(yaw));
-    const worldHalfX = halfW * cosY + halfL * sinY;
-    const worldHalfZ = halfW * sinY + halfL * cosY;
-
-    const collider: SpatialAABB = {
-      id: `collider_${id}`,
-      minX: pos.x - worldHalfX,
-      minY: y,
-      minZ: pos.z - worldHalfZ,
-      maxX: pos.x + worldHalfX,
-      maxY: y + 2.4,
-      maxZ: pos.z + worldHalfZ,
-      layer: COLLISION_LAYER.VEHICLE,
-      tag: 'vehicle',
-      entityId: id,
-      yaw,
-      centerX: pos.x,
-      centerZ: pos.z,
-      halfExtX: halfW,
-      halfExtZ: halfL,
-    };
+    const dimensions = getVehicleDimensions(type);
+    const collider = createVehicleCollider(id, pos, groundY, yaw, dimensions);
     collision.registerStaticCollider(collider);
 
-    const weaponProf = ENEMY_WEAPON_PROFILES[type === 'enemy_apc' ? 'enemy_autocannon' : 'enemy_lmg'];
-    const diffProf = DIFFICULTY_COMBAT_PROFILES[this.difficulty];
-
-    const handlingSpec = getVehicleHandlingSpec(type);
-    const entity: VehicleEntity = {
+    const entity = this.buildVehicleEntity({
       id,
       squadId,
       type,
-      displayName: names[type],
       hostile,
       isConvoyTarget,
+      difficulty: this.difficulty,
+      spawnSeq: this.seq,
+      posX: pos.x,
+      posY: groundY,
+      posZ: pos.z,
+      yaw,
+      dimensions,
+      collider,
+      rig,
+    });
+    this.vehicles.push(entity);
+    this.vehicleById.set(entity.id, entity);
+    return entity;
+  }
+
+  /** Builds the visual rig, places it in the world and ties its removal to the resource scope. */
+  private buildAndRegisterVehicleRig(
+    type: VehicleType,
+    pos: { x: number; y: number; z: number },
+    groundY: number,
+    yaw: number,
+    hostile: boolean,
+    scope: ResourceScope
+  ): BuiltVehicleRig {
+    const rig = buildVehicleRig(type, hostile, scope, this.resourceManager);
+    rig.root.position.set(pos.x, groundY, pos.z);
+    rig.root.rotation.order = 'YXZ';
+    rig.root.rotation.y = yaw;
+    this.scene.add(rig.root);
+    this.resourceManager.register('object3d', scope, () => this.scene.remove(rig.root));
+    return rig;
+  }
+
+  /** Initialises the authoritative entity record for a freshly spawned vehicle. */
+  private buildVehicleEntity(ctx: VehicleConstructionContext): VehicleEntity {
+    const { dimensions, rig, hostile } = ctx;
+    const handlingSpec = getVehicleHandlingSpec(ctx.type);
+    const weaponProf =
+      ENEMY_WEAPON_PROFILES[ctx.type === 'enemy_apc' ? 'enemy_autocannon' : 'enemy_lmg'];
+    const diffProf = DIFFICULTY_COMBAT_PROFILES[ctx.difficulty];
+
+    return {
+      id: ctx.id,
+      squadId: ctx.squadId,
+      type: ctx.type,
+      displayName: VEHICLE_DISPLAY_NAMES[ctx.type],
+      hostile,
+      isConvoyTarget: ctx.isConvoyTarget,
       alive: true,
       occupiedByPlayer: false,
-      health: maxHpMap[type],
-      maxHealth: maxHpMap[type],
+      health: VEHICLE_MAX_HEALTH[ctx.type],
+      maxHealth: VEHICLE_MAX_HEALTH[ctx.type],
       turretAmmo: handlingSpec.maxTurretAmmo,
       maxTurretAmmo: handlingSpec.maxTurretAmmo,
       lastDamagedAtSec: -999,
-      position: new THREE.Vector3(pos.x, y, pos.z),
-      centerPos: new THREE.Vector3(pos.x, y + 1.2, pos.z),
-      yaw,
+      position: new THREE.Vector3(ctx.posX, ctx.posY, ctx.posZ),
+      centerPos: new THREE.Vector3(ctx.posX, ctx.posY + 1.2, ctx.posZ),
+      yaw: ctx.yaw,
       speed: 0,
-      maxSpeed: maxSpeedMap[type],
+      maxSpeed: VEHICLE_MAX_SPEED[ctx.type],
       steerAngle: 0,
       driveGear: 'NEUTRAL_HOLD',
       reverseConfirmTimer: 0,
@@ -316,13 +408,13 @@ export class VehicleManager implements IResettable {
       chassisHeave: 0,
       chassisHeaveVel: 0,
       prevSpeed: 0,
-      prevTerrainY: y,
+      prevTerrainY: ctx.posY,
       wheelRestY: rig.wheelRestY,
       wheelLocalPositions: rig.wheelLocalPositions,
       wheelCompression: [0, 0, 0, 0],
       wheelVelocity: [0, 0, 0, 0],
-      halfWidth: halfW,
-      halfLength: halfL,
+      halfWidth: dimensions.halfWidth,
+      halfLength: dimensions.halfLength,
       state: 'UNAWARE',
       hasLos: false,
       losBlockerId: null,
@@ -333,9 +425,11 @@ export class VehicleManager implements IResettable {
       detectedPlayer: false,
       lastKnownPosition: null,
       lkpTimestampSec: -999,
-      initialGraceTimerSec: hostile ? diffProf.airInitialGraceSec * 0.55 + (this.seq % 3) * 0.35 : 0,
+      initialGraceTimerSec: hostile
+        ? diffProf.airInitialGraceSec * 0.55 + (ctx.spawnSeq % 3) * 0.35
+        : 0,
       reactionTimerSec: 0,
-      turretFireCooldown: 1.0 + (this.seq % 3) * 0.4,
+      turretFireCooldown: 1.0 + (ctx.spawnSeq % 3) * 0.4,
       burstShotsRemaining: 0,
       burstShotIndex: 0,
       ammoInMag: weaponProf.magazineSize,
@@ -350,8 +444,8 @@ export class VehicleManager implements IResettable {
       waypointIndex: -1,
       stuckTimerSec: 0,
       avoidanceTimerSec: 0,
-      avoidanceSteerDir: this.seq % 2 === 0 ? 1 : -1,
-      collider,
+      avoidanceSteerDir: ctx.spawnSeq % 2 === 0 ? 1 : -1,
+      collider: ctx.collider,
       meshRoot: rig.root,
       chassisGroup: rig.chassisGroup,
       wheels: rig.wheels,
@@ -362,11 +456,8 @@ export class VehicleManager implements IResettable {
       turretOpticLocal: rig.turretOpticLocal,
       fpvHiddenMeshes: rig.fpvHiddenMeshes,
       passengerOccupantIds: [],
-      maxPassengerSeats: hostile ? 0 : isHeavy ? 3 : 2,
+      maxPassengerSeats: hostile ? 0 : dimensions.isHeavy ? 3 : 2,
     };
-    this.vehicles.push(entity);
-    this.vehicleById.set(entity.id, entity);
-    return entity;
   }
 
   public resetVehicleSuspension(veh: VehicleEntity): void {
