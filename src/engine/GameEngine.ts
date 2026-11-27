@@ -49,6 +49,7 @@ import {
 import { WeaponSystem } from '@/src/gameplay/weapons/WeaponSystem';
 import { CollisionWorld, RayHit } from '@/src/physics/CollisionWorld';
 import { Difficulty } from '@/src/schemas/common.schema';
+import type { AudioSettings } from '@/src/schemas/settings.schema';
 import { MissionConfig } from '@/src/schemas/mission.schema';
 import { WeaponId } from '@/src/schemas/weapon.schema';
 import type { MissionResultPayload } from '@/src/schemas/campaign.schema';
@@ -249,17 +250,16 @@ export class GameEngine implements GameCommandPort {
     return new GameEngine(container);
   }
 
+  /**
+   * Wiring order is load-bearing. Field initialisers have already run, and each step reads only the
+   * fields assigned above it, so the order of these calls stays identical to the flat body this was
+   * split from: resource registration order and listener registration points are observable at
+   * runtime even when they are invisible to tests.
+   */
   private constructor(container: HTMLElement) {
     const audioSettings = this.stores.audioSettings;
 
-    const rendering = createRenderingStack({
-      container,
-      resources: this.resourceManager,
-      graphics: this.stores.settings.graphics,
-      audio: audioSettings,
-      onContextLost: () => this.contextLoss.handleLost(),
-      onContextRestored: () => this.contextLoss.handleRestored(),
-    });
+    const rendering = this.buildRenderingStack(container, audioSettings);
     this.assetManager = rendering.assetManager;
     this.renderer = rendering.renderer;
     this.pbrLibrary = rendering.pbrLibrary;
@@ -270,7 +270,66 @@ export class GameEngine implements GameCommandPort {
     this.debugRenderer = rendering.debugRenderer;
     this.vfx = rendering.vfx;
 
-    const inputAudio = createInputAudioStack({
+    const inputAudio = this.buildInputAudioStack(audioSettings);
+    this.audio = inputAudio.audio;
+    this.input = inputAudio.input;
+    this.pointerLockPolicy = inputAudio.pointerLockPolicy;
+    this.attachSpatialAcoustics();
+
+    this.world = this.buildSimulationStack();
+    this.worldScenePresenter = this.buildWorldScenePresenter();
+    this.projectilePresenter = this.attachPresenters();
+
+    this.wireCombatPorts();
+    const presentation = this.buildPresentationServices();
+    this.impactPresentation = presentation.impactPresentation;
+    this.optionalObjectives = presentation.optionalObjectives;
+
+    this.audioAdapter = this.buildAudioAdapter();
+    this.installPerfProbe();
+    this.installPortalStateBridge();
+
+    const inputRouting = this.buildInputRoutingStack();
+    this.actionRouter = inputRouting.actionRouter;
+    this.downedCoordinator = inputRouting.downedCoordinator;
+
+    const frameRuntime = this.createFrameRuntime();
+    this.frameOrchestrator = frameRuntime.orchestrator;
+    this.loop = frameRuntime.loop;
+    this.graphicsCoordinator = frameRuntime.graphicsCoordinator;
+    this.telemetryPublisher = frameRuntime.telemetryPublisher;
+    this.missionLoader = frameRuntime.missionLoader;
+    const application = this.createMissionApplicationServices();
+    this.sustainmentService = application.sustainmentService;
+    this.interactionService = application.interactionService;
+    this.debriefCoordinator = application.debriefCoordinator;
+    this.settingsCoordinator = application.settingsCoordinator;
+    const recovery = this.createDeploymentServices();
+    this.deployment = recovery.deployment;
+    this.checkpointRestorer = recovery.checkpointRestorer;
+    this.lifecycle.start();
+    this.lifecycle.send({ type: 'READY' });
+
+    // Keep the 3D scene cleared and GameLoop idle on opaque menu screens (started when deploying into a mission)
+    this.clearWorldState();
+    this.resourceManager.recordBaseline();
+    this.loop.stop();
+    this.registerE2eBridgeIfAllowed();
+  }
+
+  private buildRenderingStack(container: HTMLElement, audioSettings: AudioSettings) {
+    return createRenderingStack({
+      container,
+      resources: this.resourceManager,
+      graphics: this.stores.settings.graphics,
+      audio: audioSettings,
+      onContextLost: () => this.contextLoss.handleLost(),
+      onContextRestored: () => this.contextLoss.handleRestored(),
+    });
+  }
+
+  private buildInputAudioStack(audioSettings: AudioSettings) {
+    return createInputAudioStack({
       resources: this.resourceManager,
       canvas: this.renderer.renderer.domElement,
       audio: audioSettings,
@@ -282,21 +341,36 @@ export class GameEngine implements GameCommandPort {
       resume: () => this.resumeMission(),
       now: () => performance.now(),
     });
-    this.audio = inputAudio.audio;
-    this.input = inputAudio.input;
-    this.pointerLockPolicy = inputAudio.pointerLockPolicy;
-    // The two stacks are built independently, so the composition root is the only place that owns
-    // both instances: attaching here gives the radio-ducking setting its single production owner.
-    this.audio.attachSpatialAcoustics(this.spatialAcoustics);
+  }
 
-    this.world = createSimulationStack({
+  /**
+   * The two stacks are built independently, so the composition root is the only place that owns
+   * both instances: attaching here gives the radio-ducking setting its single production owner.
+   */
+  private attachSpatialAcoustics(): void {
+    this.audio.attachSpatialAcoustics(this.spatialAcoustics);
+  }
+
+  private buildSimulationStack() {
+    return createSimulationStack({
       resources: this.resourceManager,
       scene: this.renderer.scene,
       viewModelScene: this.renderer.viewModelScene,
       audio: this.audio,
       vfx: this.vfx,
     });
-    this.worldScenePresenter = new WorldScenePresenter(this.renderer.viewModelScene);
+  }
+
+  private buildWorldScenePresenter(): WorldScenePresenter {
+    return new WorldScenePresenter(this.renderer.viewModelScene);
+  }
+
+  /**
+   * Hands every simulation manager the render-side presenter it pushes state into. Each presenter is
+   * still constructed at the point its manager needs it, because `ResourceManager` records
+   * registrations in creation order. Returns the projectile presenter, which the facade owns.
+   */
+  private attachPresenters(): ProjectileVisualPresenter {
     this.world.weapons.setViewPresenter(this.worldScenePresenter.weaponPresenter);
     // The sniper perception laser is a render object, so the composition root hands the enemy
     // manager a presenter; the manager keeps only the visibility and endpoint decision.
@@ -310,11 +384,11 @@ export class GameEngine implements GameCommandPort {
     );
     // Projectile meshes, bodies and skins are render objects: the manager keeps flight, homing,
     // collision and detonation, and pushes pose/kind here. Engine-owned, like the pickup presenter.
-    this.projectilePresenter = new ProjectileVisualPresenter(
+    const projectilePresenter = new ProjectileVisualPresenter(
       this.renderer.scene,
       this.resourceManager
     );
-    this.world.projectiles.setPresenter(this.projectilePresenter);
+    this.world.projectiles.setPresenter(projectilePresenter);
     // Same rule for ordnance visuals: the explosive manager keeps placement/fuse/detonation logic
     // and this presenter owns the C4 wireframe, charge meshes and airstrike rings.
     this.world.explosives.setVisualPresenter(
@@ -323,6 +397,10 @@ export class GameEngine implements GameCommandPort {
     // The charred-wreck material is only drawn once a vehicle dies; this probe compiles its shader
     // program at mission load instead of during combat.
     this.world.vehicles.setPrewarmProbe(new MaterialPrewarmProbe(this.renderer.scene));
+    return projectilePresenter;
+  }
+
+  private wireCombatPorts(): void {
     this.ballistics.perfTimer = () => performance.now();
     this.weapons.setProgressionPort({
       getSaveSnapshot: () => ({
@@ -332,7 +410,10 @@ export class GameEngine implements GameCommandPort {
       spendRequisition: (cost) => this.stores.progression.spendRequisition(cost),
       getUpgradeLevel: (wId, stat) => this.stores.progression.getUpgradeLevel(wId, stat),
     });
-    this.impactPresentation = new ImpactPresentationService({
+  }
+
+  private buildPresentationServices() {
+    const impactPresentation = new ImpactPresentationService({
       collisionWorld: this.collisionWorld,
       chunkManager: this.chunkManager,
       battlefieldVfx: this.battlefieldVfx,
@@ -341,7 +422,7 @@ export class GameEngine implements GameCommandPort {
       enemies: this.enemies,
       getWorldData: () => this.worldData,
     });
-    this.optionalObjectives = new MissionOptionalObjectiveReporter({
+    const optionalObjectives = new MissionOptionalObjectiveReporter({
       getActiveMissionId: () => this.activeMission?.id ?? null,
       encounter: this.encounterDirector,
       addScore: (points) => {
@@ -351,7 +432,10 @@ export class GameEngine implements GameCommandPort {
       showSubtitle: (message, durationSec) =>
         this.missionDirector?.showSubtitle(message, durationSec),
     });
+    return { impactPresentation, optionalObjectives };
+  }
 
+  private buildAudioAdapter(): AudioPresentationAdapter {
     const combatWiring = createCombatWiringStack({
       systems: this.world,
       audio: this.audio,
@@ -383,8 +467,10 @@ export class GameEngine implements GameCommandPort {
         this.missionState.recordWeaponKill(weaponId);
       },
     });
-    this.audioAdapter = combatWiring.audioAdapter;
+    return combatWiring.audioAdapter;
+  }
 
+  private installPerfProbe(): void {
     this.perfProbe.registerWindowApi(
       () => ({
         screen: this.stores.ui.screen,
@@ -414,7 +500,9 @@ export class GameEngine implements GameCommandPort {
           this.startMission(missionId, difficulty),
       })
     );
+  }
 
+  private installPortalStateBridge(): void {
     this.cargoLiftManager.onPortalStateChange((u) => {
       this.missionState.workerBridge?.updatePortalState(
         u.portalId,
@@ -423,8 +511,10 @@ export class GameEngine implements GameCommandPort {
         u.activeOccupants
       );
     });
+  }
 
-    const inputRouting = createInputRoutingStack({
+  private buildInputRoutingStack() {
+    return createInputRoutingStack({
       systems: this.world,
       input: this.input,
       audio: this.audio,
@@ -459,30 +549,6 @@ export class GameEngine implements GameCommandPort {
       onDefeated: () =>
         dispatchMissionDefeat(this.missionDirector, (victory) => this.completeMission(victory)),
     });
-    this.actionRouter = inputRouting.actionRouter;
-    this.downedCoordinator = inputRouting.downedCoordinator;
-    const frameRuntime = this.createFrameRuntime();
-    this.frameOrchestrator = frameRuntime.orchestrator;
-    this.loop = frameRuntime.loop;
-    this.graphicsCoordinator = frameRuntime.graphicsCoordinator;
-    this.telemetryPublisher = frameRuntime.telemetryPublisher;
-    this.missionLoader = frameRuntime.missionLoader;
-    const application = this.createMissionApplicationServices();
-    this.sustainmentService = application.sustainmentService;
-    this.interactionService = application.interactionService;
-    this.debriefCoordinator = application.debriefCoordinator;
-    this.settingsCoordinator = application.settingsCoordinator;
-    const recovery = this.createDeploymentServices();
-    this.deployment = recovery.deployment;
-    this.checkpointRestorer = recovery.checkpointRestorer;
-    this.lifecycle.start();
-    this.lifecycle.send({ type: 'READY' });
-
-    // Keep the 3D scene cleared and GameLoop idle on opaque menu screens (started when deploying into a mission)
-    this.clearWorldState();
-    this.resourceManager.recordBaseline();
-    this.loop.stop();
-    this.registerE2eBridgeIfAllowed();
   }
 
   /**
