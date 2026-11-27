@@ -72,6 +72,16 @@ export class FriendlySquadVisualPalette extends ScopedVisualPalette {
     return mat;
   }
 
+  /**
+   * Squad root transform node. Render construction lives here, so the manager only parents rigs and
+   * beacons into it (same scene parent, same add/remove lifecycle).
+   */
+  buildSquadRoot(): THREE.Group {
+    const root = new THREE.Group();
+    root.name = 'FriendlySquadRoot';
+    return root;
+  }
+
   buildOperatorRig(role: SquadRoleId, customization: OperatorCustomization): FriendlyOperatorRig {
     const archetype = SQUAD_ARCHETYPE_FLYWEIGHTS[role];
     const camo =

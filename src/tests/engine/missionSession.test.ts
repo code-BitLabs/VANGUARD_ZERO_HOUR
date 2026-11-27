@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
+import { createDefaultCoreRoster } from '@/src/data/squadRoster';
+import { FriendlySquadManager } from '@/src/gameplay/squad/FriendlySquadManager';
 import { MissionSession } from '@/src/engine/lifecycle/MissionSession';
 import type { CheckpointCaptureContext } from '@/src/engine/lifecycle/MissionSession';
 
@@ -60,6 +62,34 @@ describe('MissionSession', () => {
       makeCaptureContext({ disableCheckpoints: true })
     );
     expect(snapshot).toBeNull();
+  });
+
+  it('captures fireteam state into the snapshot and omits it when no squad is deployed (solo)', () => {
+    const squad = new FriendlySquadManager();
+    squad.initializeForMission({
+      scene: null,
+      resourceManager: null,
+      scope: null,
+      roster: createDefaultCoreRoster(),
+      preferredSquadIds: ['vanguard_2', 'bulwark_3', 'lifeline_6'],
+      spawnOrigin: { x: 0, y: 0, z: 0 },
+      difficulty: 'normal',
+    });
+    const wounded = squad.getOperators()[0];
+    wounded.health = 41;
+    wounded.armor = 3;
+
+    const session = new MissionSession();
+    const withSquad = session.captureSnapshot(makeCaptureContext({ friendlySquad: squad }));
+    const squadRecord = withSquad?.squadOperators?.find((r) => r.id === wounded.id);
+    expect(squadRecord?.health).toBe(41);
+    expect(squadRecord?.armor).toBe(3);
+    expect(withSquad?.squadOperators).toHaveLength(squad.getOperators().length);
+
+    const solo = session.captureSnapshot(makeCaptureContext());
+    expect(solo?.squadOperators).toBeUndefined();
+    // Everything else the snapshot carries is unchanged by the absence of a fireteam.
+    expect(solo?.healthAtCheckpoint).toBe(80);
   });
 
   it('refuses an in-place reset without a complete mission context', () => {

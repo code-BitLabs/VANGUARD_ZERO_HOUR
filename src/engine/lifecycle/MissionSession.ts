@@ -39,6 +39,8 @@ export interface CheckpointCaptureContext {
   readonly weapons: WeaponSystem;
   readonly explosives: ExplosiveManager;
   readonly sustainment: SustainmentEconomyManager;
+  /** Present in fireteam mode; absent in solo mode, which deploys no fireteam. */
+  readonly friendlySquad?: FriendlySquadManager;
   readonly disableCheckpoints: boolean;
   readonly simClock?: SimulationClock;
   readonly rng?: SimulationRng;
@@ -104,6 +106,7 @@ export class MissionSession {
       bypassedObjectiveIds: bypassedIds,
       destroyedTargetIds,
       sustainmentSnapshot: ctx.sustainment.captureSnapshot(),
+      squadOperators: ctx.friendlySquad?.captureCheckpointState(),
       playerSpawn: anchor,
       healthAtCheckpoint: ctx.player.health,
       armorAtCheckpoint: ctx.player.armor,
