@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { QualityTier } from '@/src/schemas/common.schema';
 import { ResourceManager, ResourceScope } from './ResourceManager';
+import { ignoreSafely } from './safeIgnore';
 import {
   ALL_PROCEDURAL_PATTERNS,
   ProceduralPattern,
@@ -216,8 +217,9 @@ export class AssetManager {
           if (!this.baseTextureSources.has(baseKey)) {
             this.registerBaseGpuTriple(pattern, size, pixels);
           }
-        } catch {
-          // Worker fallback handled cleanly on synchronous access
+        } catch (error) {
+          // Prewarming is an optimisation: synchronous access still synthesizes on demand.
+          ignoreSafely('assets:pattern-prewarm', error);
         }
       })
     );
@@ -327,8 +329,9 @@ export class AssetManager {
     if (this.synthWorker) {
       try {
         this.synthWorker.terminate();
-      } catch {
-        // Ignore already-terminated worker
+      } catch (error) {
+        // Already-terminated workers are not a failure the caller can act on; only the counter matters.
+        ignoreSafely('assets:synth-worker-terminate', error);
       }
       this.synthWorker = null;
     }

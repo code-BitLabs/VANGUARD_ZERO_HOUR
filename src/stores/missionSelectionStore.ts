@@ -9,6 +9,7 @@ import {
 import { Difficulty, DifficultySchema } from '@/src/schemas/common.schema';
 import { safeGetItem, safeSetItem } from '@/src/storage/safeStorage';
 import { settingsStore } from '@/src/stores/settingsStore';
+import { ignoreSafely } from '@/src/core/safeIgnore';
 
 const CAMPAIGN_PREF_KEY = 'vanguard_zero_hour_campaign_pref_v1';
 
@@ -125,8 +126,10 @@ function loadPersistedPref(): PersistedCampaignPref {
 function savePersistedPref(pref: PersistedCampaignPref): void {
   try {
     safeSetItem(CAMPAIGN_PREF_KEY, JSON.stringify(pref));
-  } catch {
-    // Ignore storage failures
+  } catch (error) {
+    // Persisting campaign preference is best-effort: the in-memory store stays authoritative for the
+    // session, but a serialization failure is worth counting rather than discarding.
+    ignoreSafely('prefs:persist-campaign', error);
   }
 }
 

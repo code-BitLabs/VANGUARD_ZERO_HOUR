@@ -1,5 +1,6 @@
 import { MusicTrackMetadata, synthesizeMusicTrackPcm } from './MusicCatalog';
 import type { AudioSynthWorkerResponse } from '@/src/workers/audioSynth.worker';
+import { ignoreSafely } from '@/src/core/safeIgnore';
 
 interface PendingSynthJob {
   timerId: ReturnType<typeof setTimeout>;
@@ -151,8 +152,9 @@ export class MusicSynthWorkerClient {
     if (!this.worker) return;
     try {
       this.worker.terminate();
-    } catch {
-      // ignore
+    } catch (error) {
+      // Terminating a worker that is already gone must not fail disposal.
+      ignoreSafely('music:worker-terminate', error);
     }
     this.worker = null;
   }

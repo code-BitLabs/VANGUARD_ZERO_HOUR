@@ -1,3 +1,5 @@
+import { ignoreSafely } from '@/src/core/safeIgnore';
+
 export interface GameLoopCallbacks {
   sampleInput: () => void;
   fixedStep: (fixedDt: number) => void;
@@ -74,8 +76,9 @@ export class GameLoop {
     if (this.pendingSync && this.softwareGlCtx) {
       try {
         this.softwareGlCtx.deleteSync(this.pendingSync);
-      } catch {
-        // ignore lost context
+      } catch (error) {
+        // A lost context cannot delete its fences; the pacing path must still release the handle.
+        ignoreSafely('gameloop:delete-sync', error);
       }
     }
     this.pendingSync = null;
@@ -287,8 +290,9 @@ export class GameLoop {
     this.lastFrameErrorReportMs = nowMs;
     try {
       this.callbacks.onFrameError?.(error);
-    } catch {
+    } catch (sinkError) {
       // A throwing sink must not become the uncaught rAF error this catch exists to prevent.
+      ignoreSafely('gameloop:frame-error-sink', sinkError);
     }
   }
 }

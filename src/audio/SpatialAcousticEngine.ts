@@ -1,5 +1,6 @@
 import { ImpactSurfaceMaterial } from '@/src/schemas/worldBlueprint.schema';
 import { AudioDynamicRange } from '@/src/schemas/settings.schema';
+import { ignoreSafely } from '@/src/core/safeIgnore';
 
 export type { ImpactSurfaceMaterial };
 
@@ -355,8 +356,9 @@ export class SpatialAcousticEngine {
       this.sharedConvolver?.disconnect();
       this.sharedSpaceFilter?.disconnect();
       this.sharedWetGain?.disconnect();
-    } catch {
-      // Ignore already-disconnected nodes
+    } catch (error) {
+      // Already-disconnected nodes must not block the shared bus teardown.
+      ignoreSafely('audio:spatial-disconnect', error);
     }
     this.sharedConvolver = null;
     this.sharedSpaceFilter = null;

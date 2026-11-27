@@ -1,3 +1,5 @@
+import { ignoreSafely } from '@/src/core/safeIgnore';
+
 const memoryStorageFallback = new Map<string, string>();
 const memoryFallbackActiveKeys = new Set<string>();
 
@@ -6,8 +8,9 @@ function resolveBrowserLocalStorage(): Storage | null {
     if (typeof globalThis !== 'undefined' && 'localStorage' in globalThis && globalThis.localStorage) {
       return globalThis.localStorage;
     }
-  } catch {
-    // Restricted iframe / sandboxed privacy mode throws SecurityError accessing window.localStorage
+  } catch (error) {
+    // Restricted iframe / sandboxed privacy mode throws SecurityError accessing window.localStorage.
+    ignoreSafely('storage:resolve-local-storage', error);
   }
   return null;
 }
@@ -81,8 +84,10 @@ export function safeRemoveItem(key: string): void {
   if (!storage) return;
   try {
     storage.removeItem(key);
-  } catch {
-    // Ignore storage removal errors in restricted environments
+  } catch (error) {
+    // Restricted environments refuse removal. Callers cannot act on it, but a key that survives a
+    // delete is a persistence surprise, so keep it countable instead of discarding it.
+    ignoreSafely('storage:remove-item', error);
   }
 }
 

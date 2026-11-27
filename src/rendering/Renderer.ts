@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { ResourceManager } from '@/src/core/ResourceManager';
+import { ignoreSafely } from '@/src/core/safeIgnore';
 import { QualityTier } from '@/src/schemas/common.schema';
 import { AntiAliasingMode } from '@/src/schemas/settings.schema';
 import { SceneLights } from '@/src/world/LightingRig';
@@ -676,8 +677,9 @@ export class EngineRenderer {
         this.renderer.compile(this.scene, this.camera);
         this.renderer.compile(this.viewModelScene, this.viewModelCamera);
       }
-    } catch {
-      // Ignore precompile errors in mocked/headless or context-lost situations
+    } catch (error) {
+      // Precompiling is a warm-up: mocked/headless or context-lost renderers simply stay cold.
+      ignoreSafely('renderer:precompile', error);
     }
   }
 
@@ -753,8 +755,9 @@ export class EngineRenderer {
       try {
         gl.endQuery(this.gpuTimerExt.TIME_ELAPSED_EXT);
         this.pendingGpuQueries.push(activeQuery);
-      } catch {
-        // Ignore query errors on driver quirks
+      } catch (error) {
+        // Driver quirks end the query without submitting it; the frame must still be presented.
+        ignoreSafely('renderer:gpu-end-query', error);
       }
     }
 
@@ -815,8 +818,9 @@ export class EngineRenderer {
       try {
         const gl = this.renderer.getContext() as WebGL2RenderingContext;
         for (const q of this.pendingGpuQueries) gl.deleteQuery(q);
-      } catch {
-        // Ignore on already-lost context
+      } catch (error) {
+        // A lost context owns no queries; disposal continues without them.
+        ignoreSafely('renderer:gpu-delete-queries', error);
       }
       this.pendingGpuQueries.length = 0;
     }
