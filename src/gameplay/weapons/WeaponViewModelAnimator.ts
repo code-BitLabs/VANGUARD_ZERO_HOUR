@@ -15,6 +15,8 @@ export interface ViewModelTransformContext {
   config: ResolvedWeaponProfile;
   player: PlayerController;
   inVehicle: boolean;
+  /** Authoritative presence decision from WeaponSystem; never re-derived here. */
+  viewModelVisible: boolean;
   isAds: boolean;
   isScoped: boolean;
   isReloading: boolean;
@@ -376,7 +378,7 @@ export class WeaponViewModelAnimator {
         rotation: { x: rotX, y: rotY, z: rotZ },
         fov: cfg.adsFov,
         muzzleFlashIntensity: flashActive ? Math.min(1, ctx.muzzleFlashTimer / 0.055) : 0,
-        visible: !ctx.inVehicle && !ctx.isScoped,
+        visible: ctx.viewModelVisible,
         slideOrBoltRotationZ,
         slideOrBoltVisible,
       },

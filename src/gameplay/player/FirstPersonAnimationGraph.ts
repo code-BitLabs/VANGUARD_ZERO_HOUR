@@ -217,10 +217,15 @@ export class FirstPersonAnimationGraph implements IResettable {
 
   /**
    * Explicitly records and executes deterministic interruption recovery.
+   *
+   * `weaponIdAfterSwitch` lets the caller that owns the weapon switch (WeaponSystem) hand the
+   * new identity over in the same call, so the next `evaluate` does not re-detect the switch
+   * and record the same event twice.
    */
   handleInterruption(
     reason: AnimationInterruptionReason,
-    reloadStageAtInterrupt: 'READY' | 'MAG_OUT' | 'MAG_IN' | 'CHAMBER' = this.lastReloadStage
+    reloadStageAtInterrupt: 'READY' | 'MAG_OUT' | 'MAG_IN' | 'CHAMBER' = this.lastReloadStage,
+    weaponIdAfterSwitch?: WeaponId
   ): InterruptionSemanticRecord {
     const rec: InterruptionSemanticRecord = {
       interruptedState: this.currentState,
@@ -238,6 +243,10 @@ export class FirstPersonAnimationGraph implements IResettable {
     this.interruptionRecoverBlend = 1.0;
     this.previousReloading = false;
     this.lastReloadStage = 'READY';
+    if (weaponIdAfterSwitch) {
+      // Already accounted for: the system told us the reload ended because the weapon changed.
+      this.previousWeaponId = weaponIdAfterSwitch;
+    }
 
     if (reason === 'player_downed') {
       this.currentState = 'DEATH';
