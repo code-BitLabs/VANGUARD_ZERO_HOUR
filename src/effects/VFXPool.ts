@@ -59,6 +59,12 @@ const _vfxEulerSpin = new THREE.Euler();
 const _vfxMat4 = new THREE.Matrix4();
 const _vfxLookHelper = new THREE.Object3D();
 
+/**
+ * Fallout hazard radius drawn when the caller does not supply one. The explosive manager always
+ * passes its own `FALLOUT_RADIUS_METERS`, so this only covers direct VFX calls (tests, diagnostics).
+ */
+const DEFAULT_NUKE_FALLOUT_RADIUS_METERS = 75;
+
 function createVfxSpriteTexture(kind: 'soft' | 'spark'): THREE.CanvasTexture | null {
   if (typeof document === 'undefined') return null;
   const size = 64;
@@ -567,7 +573,13 @@ export class VFXPool {
     }
   }
 
-  spawnStrategicNukeVfx(x: number, y: number, z: number, reducedMotion = false): void {
+  spawnStrategicNukeVfx(
+    x: number,
+    y: number,
+    z: number,
+    reducedMotion = false,
+    falloutRadiusMeters = DEFAULT_NUKE_FALLOUT_RADIUS_METERS
+  ): void {
     if (this.disposed) return;
     if (this.lightBudgetManager) {
       this.lightBudgetManager.requestTransientLight({
@@ -607,7 +619,7 @@ export class VFXPool {
     seq.capMesh.visible = true;
 
     seq.falloutRing.position.set(x, y + 0.25, z);
-    seq.falloutRing.scale.set(75, 75, 1);
+    seq.falloutRing.scale.set(falloutRadiusMeters, falloutRadiusMeters, 1);
     seq.falloutRing.visible = true;
 
     // Seed bounded pooled fire/smoke particles around epicenter

@@ -885,8 +885,15 @@ export class ExplosiveManager implements IResettable {
       const isStrategic = ev.explosiveId === 'strategic_nuclear_weapon';
 
       if (isStrategic) {
-        this.vfx.spawnStrategicNukeVfx(ev.x, ev.y, ev.z, reducedMotion);
-        this.audio.play2D('nuke_detonation', 10, 0.96);
+        // The detonation's fireball and cue are presentation: the presenter owns them (and no-ops
+        // when headless). Gameplay below still owns the fallout zone, its radius and its lifetime.
+        this.visualPresenter?.spawnStrategicNukeBlast(
+          ev.x,
+          ev.y,
+          ev.z,
+          ExplosiveManager.FALLOUT_RADIUS_METERS,
+          reducedMotion
+        );
         this.activeFalloutZones.push({
           center: new THREE.Vector3(ev.x, ev.y, ev.z),
           radius: ExplosiveManager.FALLOUT_RADIUS_METERS,

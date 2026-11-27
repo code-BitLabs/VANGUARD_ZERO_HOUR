@@ -1,5 +1,7 @@
 import * as THREE from 'three';
+import type { AudioManager } from '@/src/audio/AudioManager';
 import type { ResourceManager, ResourceScope } from '@/src/core/ResourceManager';
+import type { VFXPool } from '@/src/effects/VFXPool';
 import type {
   ExplosiveSurfaceNormal,
   IExplosiveVisualPresenter,
@@ -47,13 +49,13 @@ interface StrikeMarkerVisual {
 }
 
 /**
- * Draws explosive ordnance: the C4 placement wireframe, planted C4 bodies and status LEDs, and the
- * ground rings that mark an incoming airstrike.
+ * Draws explosive ordnance: the C4 placement wireframe, planted C4 bodies and status LEDs, the
+ * ground rings that mark an incoming airstrike, and the strategic-nuke detonation effect.
  *
  * This class owns everything the manager used to own on the render side — geometries, materials,
- * meshes, scene membership and the `ResourceManager` registrations (same keys, same lifecycle
- * scopes). `ExplosiveManager` keeps placement validity, fuses, detonation and damage; it calls these
- * methods with already-computed transforms.
+ * meshes, scene membership, the `ResourceManager` registrations (same keys, same lifecycle scopes)
+ * and the detonation audio cue. `ExplosiveManager` keeps placement validity, fuses, detonation and
+ * damage; it calls these methods with already-computed transforms and blast geometry.
  *
  * Per-tick calls reuse scratch vectors/quaternions and mutate existing meshes, so a steady state
  * allocates nothing here.
@@ -69,7 +71,11 @@ export class ExplosiveVisualPresenter implements IExplosiveVisualPresenter {
 
   constructor(
     private readonly scene: THREE.Scene,
-    private readonly resourceManager: ResourceManager
+    private readonly resourceManager: ResourceManager,
+    /** Effect sink: the nuke fireball/shockwave pool lives here, not in the manager. */
+    private readonly vfx: VFXPool,
+    /** Cue sink: the detonation one-shot the manager used to fire itself. */
+    private readonly audio: AudioManager
   ) {
     // Built eagerly so the scene holds the same (invisible) wireframe the manager used to add at
     // construction, and so the shared geometries/materials are registered at the same point.
@@ -176,6 +182,19 @@ export class ExplosiveVisualPresenter implements IExplosiveVisualPresenter {
     this.scene.remove(visual.mesh);
     if (visual.resourceId) this.resourceManager.release(visual.resourceId);
     this.strikeMarkers.delete(id);
+  }
+
+  public spawnStrategicNukeBlast(
+    x: number,
+    y: number,
+    z: number,
+    falloutRadiusMeters: number,
+    reducedMotion: boolean
+  ): void {
+    // The pooled fireball/shockwave sequence is engine-lifetime VFX, so nothing here is registered
+    // or released by this presenter; `dispose` stays limited to what it registers itself.
+    this.vfx.spawnStrategicNukeVfx(x, y, z, reducedMotion, falloutRadiusMeters);
+    this.audio.play2D('nuke_detonation', 10, 0.96);
   }
 
   public dispose(): void {
