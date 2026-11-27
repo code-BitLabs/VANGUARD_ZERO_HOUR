@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { createOrientedSlopeRegion, type OrientedSlopeRegion } from '@/src/physics/OrientedSlope';
+import * as THREE from 'three';
+import { CollisionWorld, createOrientedSlopeRegion } from '@/src/physics/CollisionWorld';
+import type { OrientedSlopeRegion } from '@/src/physics/OrientedSlope';
 import { COLLISION_LAYER, SpatialHash } from '@/src/physics/SpatialHash';
 import { CollisionSystem } from '@/src/physics/solvers/CollisionSystem';
 
@@ -154,5 +156,44 @@ describe('PHY-03: stand-up clearance considers inclined slope slabs as ceilings'
     );
 
     expect(clearance.clear).toBe(true);
+  });
+});
+
+/**
+ * The player stand-up path is `CollisionWorld.canStandUp` -> `PhysicsWorld.canStandUp`, which owns
+ * the slope registry. These cases exercise that path so the fix cannot silently regress to AABB-only.
+ */
+describe('PHY-03: canStandUp (player path) consults the world slope registry', () => {
+  function createWorld(withSoffit: boolean): CollisionWorld {
+    const world = new CollisionWorld();
+    if (withSoffit) {
+      // Inclined soffit descending 2.6m -> 1.2m over a 4m run (3m wide), centred on the origin:
+      // the underside crosses the 1.8m standing head above a crouched player at (0, 0, 0).
+      world.addSlope(
+        createOrientedSlopeRegion({
+          id: 'soffit',
+          startX: -2,
+          startZ: 0,
+          endX: 2,
+          endZ: 0,
+          width: 3,
+          startY: 2.6,
+          endY: 1.2,
+          thickness: 0.4,
+        })
+      );
+    }
+    return world;
+  }
+
+  it('refuses stand-up under an inclined soffit', () => {
+    const world = createWorld(true);
+    expect(world.canStandUp(new THREE.Vector3(0, 0, 0), 0.45, STANDING_HEIGHT, 'player')).toBe(false);
+  });
+
+  it('allows stand-up with no slope overhead (control)', () => {
+    expect(createWorld(false).canStandUp(new THREE.Vector3(0, 0, 0), 0.45, STANDING_HEIGHT, 'player')).toBe(true);
+    // Same registry, but the player is well clear of the soffit footprint.
+    expect(createWorld(true).canStandUp(new THREE.Vector3(10, 0, 10), 0.45, STANDING_HEIGHT, 'player')).toBe(true);
   });
 });

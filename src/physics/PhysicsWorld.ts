@@ -85,6 +85,12 @@ export class PhysicsWorld implements IColliderRegistry {
    * casts would test the landing point's slopes instead of the vault arc's.
    */
   private readonly _vaultSlopeScratch: OrientedSlopeRegion[] = [];
+  /**
+   * Dedicated slope set for stand-up clearance. `_slopeQueryScratch` is refilled by
+   * `getGroundHeightAt`/`getSupportHeightAt` during an in-place move resolve, so sharing it
+   * here would re-introduce the PHY-01 aliasing class.
+   */
+  private readonly _standUpSlopeScratch: OrientedSlopeRegion[] = [];
   private ladders: LadderVolume[] = [];
   private traversalIntegrityFlags: TraversalIntegrityFlag[] = [];
   private terrainHeightFn: (x: number, z: number) => number = () => 0;
@@ -476,10 +482,11 @@ export class PhysicsWorld implements IColliderRegistry {
 
   /**
    * Checks whether a crouched/sliding character at `pos` has enough vertical overhead clearance
-   * to stand up to `targetHeight` without clipping into a ceiling, overhang, bridge, or door lintel.
+   * to stand up to `targetHeight` without clipping into a ceiling, overhang, bridge, door lintel,
+   * or the underside of an inclined slope slab (ramp soffit, stair flight).
    *
-   * `slopes` is optional: callers that hold the nearby slope set can pass it so inclined slab
-   * undersides block stand-up too. When omitted the query is AABB-only (unchanged behaviour).
+   * `slopes` is optional: omit it to use this world's own slope registry, or pass a caller-held
+   * set (e.g. the set already broadphase-queried for a move) to avoid a second query.
    */
   canStandUp(
     entityId: string,
@@ -487,8 +494,17 @@ export class PhysicsWorld implements IColliderRegistry {
     radius: number,
     targetHeight: number,
     layerMask: number = PHYSICS_MASKS.CHARACTER_SOLID,
-    slopes: readonly OrientedSlopeRegion[] = []
+    slopes?: readonly OrientedSlopeRegion[]
   ): boolean {
+    const nearbySlopes =
+      slopes ??
+      this.querySlopesAABB(
+        pos.x - radius,
+        pos.z - radius,
+        pos.x + radius,
+        pos.z + radius,
+        this._standUpSlopeScratch
+      );
     const res = this.collisionSystem.hasVerticalCapsuleClearance(
       this._spatialHash,
       pos.x,
@@ -497,7 +513,7 @@ export class PhysicsWorld implements IColliderRegistry {
       radius,
       targetHeight,
       layerMask,
-      slopes
+      nearbySlopes
     );
     if (!res.clear && res.blocker) {
       this.debugSystem.recordCeilingStandupBlocked(entityId, pos.x, pos.y + targetHeight, pos.z, res.blocker.id);
