@@ -131,9 +131,11 @@ describe('Authoritative simulation determinism', () => {
     expect(world.computeStateHash()).not.toBe(before);
   });
 
-  it('observes a draw from every simulation stream derived from the world seed', () => {
-    // Child streams are independent of the parent state, so hashing the world RNG alone does not
-    // cover weapon recoil, enemy decisions, or air-combat jitter.
+  it('observes a draw from every independent simulation stream', () => {
+    // These streams are constant-seeded (1337 / 777 / 42) and independent of the parent state, so
+    // hashing the world RNG alone does not cover weapon recoil, enemy decisions, or air-combat
+    // jitter. Constant seeding means they are deterministic across runs but do not vary with the
+    // world seed — a separate pre-existing property, not something this hash can fix.
     const world = makeWorld();
     const streams: SimulationRng[] = [world.weapons.rng, world.enemies.rng, world.airCombat.rng];
     for (const stream of streams) {
