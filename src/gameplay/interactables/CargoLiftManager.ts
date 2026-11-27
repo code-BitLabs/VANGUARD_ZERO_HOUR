@@ -74,7 +74,6 @@ interface LiftRuntime {
   aiOccupantIds: Set<string>;
   playerOnBoard: boolean;
   queue: CargoLiftRequest[];
-  physicallyOperational: boolean;
   gatesOpenFloorIndex: number | null;
   lastReportedWaitCost: number;
 }
@@ -116,7 +115,6 @@ export class CargoLiftManager {
       aiOccupantIds: new Set(),
       playerOnBoard: false,
       queue: [],
-      physicallyOperational: true,
       gatesOpenFloorIndex: initialIdx,
       lastReportedWaitCost: -1,
     };
@@ -175,7 +173,7 @@ export class CargoLiftManager {
 
   canAiBoardLift(liftId: string, unitId: string, floorIndex: number): boolean {
     const r = this.lifts.get(liftId);
-    if (!r || !r.physicallyOperational) return false;
+    if (!r) return false;
     if (r.aiOccupantIds.has(unitId)) return true;
     if (r.aiOccupantIds.size >= r.maxAiOccupants) return false;
     if (r.occupantIds.size >= r.maxOccupants) return false;
@@ -192,7 +190,7 @@ export class CargoLiftManager {
     toFloorIndex: number
   ): boolean {
     const r = this.lifts.get(liftId);
-    if (!r || !r.physicallyOperational) return false;
+    if (!r) return false;
     if (
       fromFloorIndex < 0 ||
       fromFloorIndex >= r.def.stops.length ||
@@ -244,16 +242,6 @@ export class CargoLiftManager {
     }
   }
 
-  setLiftOperational(liftId: string, operational: boolean): void {
-    const r = this.lifts.get(liftId);
-    if (!r) return;
-    r.physicallyOperational = operational;
-    if (!operational) {
-      r.queue.length = 0;
-    }
-    this.emitPortalUpdates(r);
-  }
-
   /**
    * Returns contextual HUD interact prompt and nearest/active lift snapshot for the player.
    */
@@ -266,7 +254,6 @@ export class CargoLiftManager {
     let bestDistSq = Infinity;
 
     for (const r of this.lifts.values()) {
-      if (!r.physicallyOperational) continue;
       const onDeck = this.isPositionOnPlatform(r, playerPos.x, playerPos.y, playerPos.z);
       if (onDeck) {
         const nextIdx = this.pickNextPlayerFloorIndex(r);
@@ -318,7 +305,6 @@ export class CargoLiftManager {
    */
   tryPlayerInteract(playerPos: THREE.Vector3): boolean {
     for (const r of this.lifts.values()) {
-      if (!r.physicallyOperational) continue;
       if (this.isPositionOnPlatform(r, playerPos.x, playerPos.y, playerPos.z)) {
         if (r.state === 'idle' || r.state === 'boarding' || r.state === 'doors_opening' || r.state === 'unloading') {
           const nextIdx = this.pickNextPlayerFloorIndex(r);
@@ -427,7 +413,7 @@ export class CargoLiftManager {
       let stateChanged = false;
       switch (r.state) {
         case 'idle': {
-          if (r.queue.length > 0 && r.physicallyOperational) {
+          if (r.queue.length > 0) {
             const nextReq = r.queue[0];
             if (r.currentFloorIndex !== nextReq.fromFloorIndex) {
               this.beginTravelToFloor(r, nextReq.fromFloorIndex, 'requested');
@@ -647,7 +633,6 @@ export class CargoLiftManager {
       r.aiOccupantIds.clear();
       r.playerOnBoard = false;
       r.queue.length = 0;
-      r.physicallyOperational = true;
       r.lastReportedWaitCost = -1;
       this.syncPlatformAndGates(r, true);
       this.emitPortalUpdates(r);
@@ -772,7 +757,7 @@ export class CargoLiftManager {
       const update: CargoLiftPortalCostUpdate = {
         liftId: r.def.id,
         portalId,
-        enabled: r.physicallyOperational,
+        enabled: true,
         dynamicWaitCostSec: roundedWait,
         activeOccupants: r.occupantIds.size,
       };

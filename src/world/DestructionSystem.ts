@@ -157,6 +157,11 @@ export class DestructionSystem {
     const ent = this.entities.get(id);
     if (!ent || ent.state === 'DESTROYED') return false;
 
+    // PHY-02 hardening: `health -= NaN` poisons the entity permanently (`NaN > 0` and `NaN <= 0`
+    // are both false, so it can never become DAMAGED or DESTROYED). Ignore the hit and keep the
+    // entity destructible; a non-finite amount is an upstream damage-computation bug.
+    if (!Number.isFinite(damage)) return false;
+
     ent.health -= damage;
 
     if (ent.health > 0 && ent.health <= ent.maxHealth * 0.5 && ent.state === 'INTACT') {
