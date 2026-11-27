@@ -18,10 +18,14 @@ import { WorkerBridge } from '@/src/workers/WorkerBridge';
 import { EnemyRigPool } from '@/src/world/rigs/EnemyRigPool';
 import { SimulationRng } from '@/src/gameplay/simulation/SimulationRng';
 import {
+  computeSniperLaserSight,
   stepEnemyDeathAnimation,
   stepEnemyLocomotionAnimation,
-  updateOccludedSniperLaser,
 } from './EnemyAnimationSync';
+import type {
+  IPerceptionLaserPresenter,
+  MutablePerceptionLaserSight,
+} from '@/src/gameplay/contracts/PerceptionLaserContracts';
 import { EnemySeparationGrid, stepEnemyLocomotion } from './EnemyLocomotionSolver';
 import {
   buildEnemyDebugInspectorRows,
@@ -137,8 +141,21 @@ export class EnemyManager implements IResettable {
   private activeWorkerBridge: WorkerBridge | null = null;
   private detailedTelemetryActive = false;
   private onObjectAddedToScene?: (obj: THREE.Object3D) => void;
-  private sniperLaserLine: THREE.Line | null = null;
-  private sniperLaserPositions: Float32Array | null = null;
+  /**
+   * Rendering boundary for the sniper telegraph laser. Injected by the composition root, because
+   * the geometry, material and line belong to the rendering layer. Absent in simulation-only
+   * stacks, where the laser is simply not drawn.
+   */
+  private perceptionLaser: IPerceptionLaserPresenter | null = null;
+  /** Reusable laser endpoint buffer; rewritten in full on every AI step. */
+  private readonly _sniperLaserSight: MutablePerceptionLaserSight = {
+    startX: 0,
+    startY: 0,
+    startZ: 0,
+    endX: 0,
+    endY: 0,
+    endZ: 0,
+  };
   public rng: SimulationRng = new SimulationRng(777);
 
   constructor(
@@ -151,23 +168,6 @@ export class EnemyManager implements IResettable {
     private readonly ballistics?: BallisticSolver,
     private readonly telemetry?: CombatTelemetryRecorder
   ) {
-    const laserPositions = new Float32Array(6);
-    const laserGeo = new THREE.BufferGeometry();
-    laserGeo.setAttribute('position', new THREE.BufferAttribute(laserPositions, 3));
-    const laserMat = new THREE.LineBasicMaterial({
-      color: 0xef4444,
-      transparent: true,
-      opacity: 0.82,
-    });
-    this.resourceManager.registerGeometry(laserGeo, 'shared', 'sniper_laser_geo');
-    this.resourceManager.registerMaterial(laserMat, 'shared', 'sniper_laser_mat');
-    const laserLine = new THREE.Line(laserGeo, laserMat);
-    laserLine.frustumCulled = false;
-    laserLine.visible = false;
-    this.scene.add(laserLine);
-    this.resourceManager.register('object3d', 'shared', () => this.scene.remove(laserLine));
-    this.sniperLaserLine = laserLine;
-    this.sniperLaserPositions = laserPositions;
     this.squadSync = new EnemySquadTacticsSync(this.squadTactics, this.navPaths);
     this.alerting = new EnemyAlertingService({
       projectiles: this.projectiles,
@@ -505,9 +505,26 @@ export class EnemyManager implements IResettable {
     }
 
     // Update 3D sniper laser sight line with authoritative solid-geometry occlusion
-    updateOccludedSniperLaser(
-      this.sniperLaserLine,
-      this.sniperLaserPositions,
+    this.syncPerceptionLaser(collision, player);
+  }
+
+  /**
+   * Injects the rendering-side laser presenter. Single wiring path: the composition root owns the
+   * presenter's lifetime, this manager only drives it.
+   */
+  public setPerceptionLaserPresenter(presenter: IPerceptionLaserPresenter): void {
+    this.perceptionLaser = presenter;
+  }
+
+  /**
+   * Drives the telegraph laser from authoritative perception state. Skipped entirely when no
+   * presenter is wired, so simulation-only stacks pay no raycast cost for an invisible beam.
+   */
+  private syncPerceptionLaser(collision: CollisionWorld, player: PlayerController): void {
+    const presenter = this.perceptionLaser;
+    if (!presenter) return;
+    const visible = computeSniperLaserSight(
+      this._sniperLaserSight,
       this.enemies,
       player.alive,
       player.position,
@@ -515,6 +532,7 @@ export class EnemyManager implements IResettable {
       collision,
       this._coverRayHit
     );
+    presenter.update(visible ? this._sniperLaserSight : null);
   }
 
   private stepEnemyAI(
@@ -865,9 +883,7 @@ export class EnemyManager implements IResettable {
     // Drop the last unit the buffer pointed at; a cleared manager must not keep a dead mission's
     // hostile, cover set, or collision world alive until the next AI step happens to overwrite them.
     this._fsmParams = null;
-    if (this.sniperLaserLine) {
-      this.sniperLaserLine.visible = false;
-    }
+    this.perceptionLaser?.update(null);
   }
 
   public reset(): void {

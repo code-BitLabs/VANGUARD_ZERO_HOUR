@@ -67,6 +67,7 @@ import { GameLoop } from './GameLoop';
 import type { GpuCapabilityReport } from '@/src/rendering/GpuCapabilityDetector';
 import { GraphicsAdaptiveCoordinator } from '@/src/engine/adapters/GraphicsAdaptiveCoordinator';
 import { WorldScenePresenter } from '@/src/rendering/WorldScenePresenter';
+import { PerceptionLaserPresenter } from '@/src/rendering/PerceptionLaserPresenter';
 import { HudSnapshotPublisher } from '@/src/engine/adapters/HudSnapshotPublisher';
 import { InputManager } from '@/src/engine/input/InputManager';
 import { MissionLifecycleLoader } from '@/src/engine/lifecycle/MissionLifecycleLoader';
@@ -292,6 +293,11 @@ export class GameEngine implements GameCommandPort {
     });
     this.worldScenePresenter = new WorldScenePresenter(this.renderer.viewModelScene);
     this.world.weapons.setViewPresenter(this.worldScenePresenter.weaponPresenter);
+    // The sniper perception laser is a render object, so the composition root hands the enemy
+    // manager a presenter; the manager keeps only the visibility and endpoint decision.
+    this.world.enemies.setPerceptionLaserPresenter(
+      new PerceptionLaserPresenter(this.renderer.scene, this.resourceManager)
+    );
     this.ballistics.perfTimer = () => performance.now();
     this.weapons.setProgressionPort({
       getSaveSnapshot: () => ({

@@ -1,3 +1,4 @@
+import type * as THREE from 'three';
 import type { WeaponId } from '@/src/schemas/weapon.schema';
 
 export type HandGripPoseId =
@@ -30,6 +31,12 @@ export type WeaponReloadStage = 'READY' | 'MAG_OUT' | 'MAG_IN' | 'CHAMBER';
 export interface IWeaponViewPresenter {
   init(weaponIds?: readonly WeaponId[]): void;
   setActiveWeapon?(weaponId: WeaponId): void;
+  /**
+   * Root object that groups the view models. The presenter constructs it and decides when it
+   * enters its own scene; gameplay only borrows the reference so it never builds a `THREE.Group`
+   * of its own.
+   */
+  readonly viewModelRoot?: THREE.Object3D;
   readonly rigs?: ReadonlyMap<WeaponId, unknown>;
   getRig?(weaponId: WeaponId): unknown;
   syncWeaponVisuals(

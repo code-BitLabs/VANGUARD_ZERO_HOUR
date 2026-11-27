@@ -12,8 +12,9 @@ import {
   computeGroundedHipY,
   EnemyAnimTarget,
   stepEnemyLocomotionAnimation,
-  updateOccludedSniperLaser,
+  computeSniperLaserSight,
 } from '@/src/gameplay/ai/EnemyAnimationSync';
+import type { MutablePerceptionLaserSight } from '@/src/gameplay/contracts/PerceptionLaserContracts';
 import {
   ENEMY_GRAVITY_MPS2,
   EnemyLocomotionUnit,
@@ -336,15 +337,18 @@ describe('Stage 5C — Physics, AI Locomotion, VFX, Diagnostics & Resource Scope
       maxZ: 8.5,
       layer: COLLISION_LAYER.WORLD,
     });
-    const positions = new Float32Array(6);
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    const laserLine = new THREE.Line(geo, new THREE.LineBasicMaterial());
+    const sight: MutablePerceptionLaserSight = {
+      startX: 0,
+      startY: 0,
+      startZ: 0,
+      endX: 0,
+      endY: 0,
+      endZ: 0,
+    };
     const scratch = makeScratch();
 
-    updateOccludedSniperLaser(
-      laserLine,
-      positions,
+    const visible = computeSniperLaserSight(
+      sight,
       [dummyAnim],
       true,
       new THREE.Vector3(0, 0, 20),
@@ -352,10 +356,10 @@ describe('Stage 5C — Physics, AI Locomotion, VFX, Diagnostics & Resource Scope
       world,
       scratch.ray
     );
-    expect(laserLine.visible).toBe(true);
+    expect(visible).toBe(true);
     // Beam end Z must clamp at front face of cover_wall (~7.5m), NOT pierce through to 20m
-    expect(positions[5]).toBeLessThan(8.0);
-    expect(positions[5]).toBeGreaterThan(7.0);
+    expect(sight.endZ).toBeLessThan(8.0);
+    expect(sight.endZ).toBeGreaterThan(7.0);
   });
 
   it('TRN-24: Full 10-scenario deterministic AI & Physics Locomotion Stress Arena passes all invariants', () => {
