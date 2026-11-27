@@ -36,7 +36,6 @@ import { GameEngineDebriefCoordinator } from '@/src/engine/adapters/GameEngineDe
 import { GameEngineSettingsCoordinator } from '@/src/engine/adapters/GameEngineSettingsCoordinator';
 import { DeploymentMode } from '@/src/schemas/campaign.schema';
 import {
-  FriendlySquadManager,
   SquadHudSummary,
 } from '@/src/gameplay/squad/FriendlySquadManager';
 import {
@@ -54,7 +53,6 @@ import { MissionConfig } from '@/src/schemas/mission.schema';
 import { WeaponId } from '@/src/schemas/weapon.schema';
 import type { MissionResultPayload } from '@/src/schemas/campaign.schema';
 import { EngineStoreBridge } from '@/src/engine/adapters/EngineStoreBridge';
-import { DestructionSystem } from '@/src/world/DestructionSystem';
 import type { SceneLights } from '@/src/world/LightingRig';
 import type { BuiltWorldData, MapPopulator } from '@/src/world/MapBuilderAsync';
 import { WorldChunkManager } from '@/src/world/WorldChunkManager';
@@ -202,13 +200,11 @@ export class GameEngine implements GameCommandPort {
   private get telemetry(): CombatTelemetryRecorder { return this.world.telemetry; }
   private get ballistics(): BallisticSolver { return this.world.ballistics; }
   private get explosives(): ExplosiveManager { return this.world.explosives; }
-  private get destruction(): DestructionSystem { return this.world.destruction; }
   private get player(): PlayerController { return this.world.player; }
   private get weapons(): WeaponSystem { return this.world.weapons; }
   private get enemies(): EnemyManager { return this.world.enemies; }
   private get vehicles(): VehicleManager { return this.world.vehicles; }
   private get sustainment(): SustainmentEconomyManager { return this.world.sustainment; }
-  private get friendlySquad(): FriendlySquadManager { return this.world.friendlySquad; }
   private get combatDamage(): CombatDamageResolver { return this.world.combatDamage; }
   private get cargoLiftManager(): CargoLiftManager { return this.world.cargoLifts; }
   public get simClock(): SimulationClock {
@@ -929,7 +925,9 @@ export class GameEngine implements GameCommandPort {
       this.enemies.setCargoLiftManager(null);
       this.enemies.setWorkerBridge(null);
       this.vehicles.forceExitIfOccupied(this.player, this.collisionWorld);
-      this.friendlySquad.dispose(this.renderer.scene);
+      // The squad is world-owned, so mission unload must not dispose it: `world.reset()` (inside
+      // `session.clearSession`) already removed its runtime and visual group. Disposing it here
+      // disposed an application-lifetime manager that the next deploy reuses.
       this.latestSquadHudSummary = undefined;
       this.chunkManager.clear(this.renderer.scene);
       this.renderer.setSuppressionVignette(0);
@@ -1113,13 +1111,11 @@ export class GameEngine implements GameCommandPort {
     this.surfaceDecals.dispose();
     this.pbrLibrary.dispose();
     this.spatialAcoustics.dispose();
-    this.friendlySquad.dispose(this.renderer.scene);
     this.debugRenderer.setVisible(false);
-    this.weapons.dispose();
-    this.explosives.dispose();
-    this.vehicles.dispose();
-    this.cargoLiftManager.dispose();
-    this.destruction.dispose();
+    // The world owns every simulation system it constructed (squad, weapons, explosives, vehicles,
+    // cargo lifts, destruction) and disposes only those. The scene, resource manager, audio and VFX
+    // it received stay engine-owned and are disposed below, in parent-after-child order.
+    this.world.dispose();
     this.settingsCoordinator.dispose();
     this.audio.dispose();
     this.assetManager.dispose();

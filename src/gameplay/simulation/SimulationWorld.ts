@@ -170,6 +170,15 @@ export class SimulationWorld implements IResettable {
     quaternion: new THREE.Quaternion(),
     fov: 75,
   };
+  /**
+   * Ownership of the injected vs constructed dependencies. A dep supplied through
+   * `SimulationWorldDeps` is borrowed: the caller keeps responsibility for disposing it. Only the
+   * systems this world constructed may be torn down by `dispose()`.
+   */
+  private readonly ownsResourceManager: boolean;
+  private readonly ownsDestruction: boolean;
+  private readonly ownsCollisionWorld: boolean;
+  private disposeCompleted = false;
   private workerBridge: WorkerBridge | null = null;
   private damageNumbersEnabled = false;
   private coverNodes: THREE.Vector3[] = [];
@@ -255,6 +264,9 @@ export class SimulationWorld implements IResettable {
     this.clock = deps.clock ?? new SimulationClock(config.fixedDt ?? 1 / 60, 0);
     this.rng = deps.rng ?? new SimulationRng(config.seed ?? 1337);
     this.cueBuffer = deps.cueBuffer ?? new PresentationCueBuffer();
+    this.ownsCollisionWorld = deps.collisionWorld === undefined;
+    this.ownsResourceManager = deps.resourceManager === undefined;
+    this.ownsDestruction = deps.destruction === undefined;
     this.collisionWorld = deps.collisionWorld ?? new CollisionWorld();
     this.resourceManager = deps.resourceManager ?? new ResourceManager();
     this.scene = deps.scene ?? new THREE.Scene();
@@ -1076,11 +1088,21 @@ export class SimulationWorld implements IResettable {
   }
 
   public reset(): void {
+    // Mission teardown must keep the *live* deployment context: an in-place reset that hard-coded
+    // the solo director off silently disabled solo adaptation and restored mission 1 / 'normal'
+    // for a world still deployed to another mission at another difficulty. Reset derives the
+    // context from configuration and only falls back to the historical defaults when no mission is
+    // configured (the unloaded world case).
+    const configuredMission = this.activeMissionConfig;
+    const soloActive = configuredMission !== null && this.config.deploymentMode === 'solo';
+    const missionId = configuredMission?.id ?? 1;
+    const difficulty = this.config.difficulty ?? 'normal';
+
     for (let i = 0; i < this.resettables.length; i++) {
       this.resettables[i].reset();
     }
     this.encounterDirector.reset(1);
-    this.soloDirector.reset(false, 1, 'normal');
+    this.soloDirector.reset(soloActive, missionId, difficulty);
     this.probeCounters.reset();
     this.missionDirector = null;
     this.activeMissionConfig = null;
@@ -1106,10 +1128,31 @@ export class SimulationWorld implements IResettable {
     this.cueBuffer.clear();
   }
 
+  /**
+   * Terminal teardown of an application-lifetime world. Mission-scoped teardown is `reset()`.
+   *
+   * Only systems this world constructed are destroyed here. Dependencies supplied through
+   * `SimulationWorldDeps` (the engine's scene, `ResourceManager`, audio and VFX) are borrowed: their
+   * owner disposes them, so a world receiving them must not destroy them. Idempotent — a second call
+   * is a no-op, which keeps `dispose` safe on a teardown path that can run twice.
+   */
   public dispose(): void {
+    if (this.disposeCompleted) return;
+    this.disposeCompleted = true;
     this.reset();
-    this.destruction.clear();
-    this.collisionWorld.clear();
-    this.resourceManager.disposeAll();
+    this.friendlySquad.dispose(this.scene);
+    this.weapons.dispose();
+    this.explosives.dispose();
+    this.vehicles.dispose();
+    this.cargoLifts.dispose();
+    if (this.ownsDestruction) {
+      this.destruction.dispose();
+    }
+    if (this.ownsCollisionWorld) {
+      this.collisionWorld.clear();
+    }
+    if (this.ownsResourceManager) {
+      this.resourceManager.disposeAll();
+    }
   }
 }

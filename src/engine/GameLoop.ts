@@ -21,6 +21,8 @@ export class GameLoop {
 
   private running = false;
   private paused = false;
+  /** Set by `stop()`; consumed by the substep loop so a stop mid-frame ends the frame's steps. */
+  private stopRequested = false;
   private rafId = 0;
   private paceTimeoutId = 0;
   private softwareGlPacing = false;
@@ -92,6 +94,7 @@ export class GameLoop {
 
   stop(): void {
     this.running = false;
+    this.stopRequested = true;
     this.clearPendingSync();
     if (this.rafId) {
       cancelAnimationFrame(this.rafId);
@@ -180,6 +183,9 @@ export class GameLoop {
    */
   private executeFrame(rawDtSec: number, simulatedWorkMs?: number): void {
     const rawDt = Math.min(Math.max(rawDtSec, 0), this.maxRawDt);
+    // A stop() from the previous frame must not abort this one. `stepFrameForTest` drives frames
+    // without a live loop, so the flag is the frame-local record of an in-frame stop request.
+    this.stopRequested = false;
     let alpha = 1;
     if (!this.paused) {
       this.accumulator += rawDt;
@@ -193,6 +199,13 @@ export class GameLoop {
         }
         this.accumulator -= this.fixedDt;
         substeps++;
+        // `stop()` can be issued from inside a fixed step (mission end, unload, defeat). The
+        // remaining substeps belong to a world that is being torn down, so they must not run, and
+        // the unspent accumulator must not be carried into the next start.
+        if (this.stopRequested) {
+          this.accumulator = 0;
+          break;
+        }
       }
       if (substeps === this.maxSubsteps) {
         this.accumulator = 0;
