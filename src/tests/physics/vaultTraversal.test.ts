@@ -107,7 +107,7 @@ describe('TRN-05: Player Vaulting, Low-Cover Mantle & Damped Landing Spring', ()
     const vmScene = new THREE.Scene();
     const cam = new THREE.PerspectiveCamera(75, 16 / 9, 0.1, 200);
     const vfx = new VFXPool(scene, harness2.rm);
-    const proj = new ProjectileManager(scene, harness2.rm, vfx, harness2.audio);
+    const proj = new ProjectileManager(vfx, harness2.audio);
     const weapons = new WeaponSystem(vmScene, harness2.audio, vfx, proj);
     weapons.resetLoadout('assault_rifle');
     harness2.input.setVirtualMoveAxes(1.0, 0);

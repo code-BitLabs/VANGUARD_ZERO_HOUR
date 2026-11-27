@@ -352,7 +352,7 @@ describe('PUBG-Style Mobile Multitouch Controls, 360° Movement & Camera Look', 
     const audio = new AudioManager(rm, AudioSettingsSchema.parse({ muted: true }));
     const scene = new THREE.Scene();
     const vfx = new VFXPool(scene, rm);
-    const proj = new ProjectileManager(scene, rm, vfx, audio);
+    const proj = new ProjectileManager(vfx, audio);
     const weapons = new WeaponSystem(scene, audio, vfx, proj);
     const collision = new CollisionWorld();
     const player = new PlayerController(audio);

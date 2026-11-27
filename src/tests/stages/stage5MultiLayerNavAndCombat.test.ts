@@ -338,7 +338,7 @@ describe('Stage 5A TRN-16 / TRN-17: Hierarchical Hybrid Navigation, 3D Cover & M
       const rm = new ResourceManager();
       const vfx = new VFXPool(scene, rm);
       const audio = new AudioManager(rm, SettingsBundleSchema.parse({}).audio);
-      const projectiles = new ProjectileManager(scene, rm, vfx, audio);
+      const projectiles = new ProjectileManager(vfx, audio);
       const telemetry = new CombatTelemetryRecorder();
       const coordinator = new CombatEngagementCoordinator(telemetry);
       const ballistics = new BallisticSolver(vfx, telemetry);
@@ -387,7 +387,7 @@ describe('Stage 5A TRN-16 / TRN-17: Hierarchical Hybrid Navigation, 3D Cover & M
 
         const cw = new CollisionWorld();
         const destruction = new DestructionSystem(cw.physicsWorld, vfx, audio);
-        const projectiles = new ProjectileManager(scene, rm, vfx, audio);
+        const projectiles = new ProjectileManager(vfx, audio);
         const telemetry = new CombatTelemetryRecorder();
         const coordinator = new CombatEngagementCoordinator(telemetry);
         const ballistics = new BallisticSolver(vfx, telemetry);

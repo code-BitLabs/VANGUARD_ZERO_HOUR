@@ -27,7 +27,7 @@ function createWeaponTestHarness() {
   const audio = new AudioManager(resources, SettingsBundleSchema.parse({ audio: { muted: true } }).audio);
   const vfx = new VFXPool(scene, resources);
   const telemetry = new CombatTelemetryRecorder();
-  const projectiles = new ProjectileManager(scene, resources, vfx, audio, telemetry);
+  const projectiles = new ProjectileManager(vfx, audio, telemetry);
   const presenter = new WeaponViewPresenter(vmScene);
   const weapons = new WeaponSystem(vmScene, audio, vfx, projectiles, undefined, presenter);
   const input = new InputManager(resources, SettingsBundleSchema.parse({}).input);
@@ -257,7 +257,7 @@ describe('TRN-06: Weapon ViewModel & Articulated Enemy Animation', () => {
     const telemetry = new CombatTelemetryRecorder();
     const coordinator = new CombatEngagementCoordinator(telemetry);
     const ballistics = new BallisticSolver(vfx, telemetry);
-    const projectiles = new ProjectileManager(scene, rm, vfx, audio, telemetry);
+    const projectiles = new ProjectileManager(vfx, audio, telemetry);
     const collision = new CollisionWorld();
     collision.setTerrainHeightFn(() => 0);
 
@@ -431,7 +431,7 @@ describe('TRN-06: Weapon ViewModel & Articulated Enemy Animation', () => {
       const scene = new THREE.Scene();
       const audio = new AudioManager(rm, SettingsBundleSchema.parse({ audio: { muted: true } }).audio);
       const vfx = new VFXPool(scene, rm);
-      const proj = new ProjectileManager(scene, rm, vfx, audio);
+      const proj = new ProjectileManager(vfx, audio);
       const cw = new CollisionWorld();
       cw.setTerrainHeightFn(() => 0);
       const player = new PlayerController(audio);
@@ -474,7 +474,7 @@ describe('TRN-06: Weapon ViewModel & Articulated Enemy Animation', () => {
     const vmScene = new THREE.Scene();
     const audio = new AudioManager(rm, SettingsBundleSchema.parse({ audio: { muted: true } }).audio);
     const vfx = new VFXPool(scene, rm);
-    const proj = new ProjectileManager(scene, rm, vfx, audio);
+    const proj = new ProjectileManager(vfx, audio);
 
     rm.recordBaseline();
     const weapons = new WeaponSystem(vmScene, audio, vfx, proj);
@@ -523,7 +523,7 @@ describe('TRN-06: Weapon ViewModel & Articulated Enemy Animation', () => {
       const scene = new THREE.Scene();
       const audio = new AudioManager(rm, SettingsBundleSchema.parse({ audio: { muted: true } }).audio);
       const vfx = new VFXPool(scene, rm);
-      const proj = new ProjectileManager(scene, rm, vfx, audio);
+      const proj = new ProjectileManager(vfx, audio);
       const cw = new CollisionWorld();
       cw.setTerrainHeightFn(() => 0);
       const p = new PlayerController(audio);

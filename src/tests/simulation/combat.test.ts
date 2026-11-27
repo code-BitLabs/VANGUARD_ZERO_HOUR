@@ -558,7 +558,7 @@ describe('Tactical Combat AI, Coordinator, Physical Cover Ballistics & Debug Tel
     const localScene = new THREE.Scene();
     const localRes = new ResourceManager();
     const localVfx = new VFXPool(localScene, localRes);
-    const localProj = new ProjectileManager(localScene, localRes, localVfx, audio, telemetry);
+    const localProj = new ProjectileManager(localVfx, audio, telemetry);
     const localEn = new EnemyManager(localScene, localRes, localVfx, audio, localProj, coordinator, ballistics, telemetry);
     const stubWorker = { isHealthy: () => false, requestPaths: async () => null } as unknown as WorkerBridge;
     const rules = new DiagnosticRulesEngine();
@@ -699,7 +699,7 @@ describe('Tactical Combat AI, Coordinator, Physical Cover Ballistics & Debug Tel
     const vmScene = new THREE.Scene();
     const localRes = new ResourceManager();
     const localVfx = new VFXPool(localScene, localRes);
-    const localProj = new ProjectileManager(localScene, localRes, localVfx, audio, telemetry);
+    const localProj = new ProjectileManager(localVfx, audio, telemetry);
     const localEn = new EnemyManager(localScene, localRes, localVfx, audio, localProj, coordinator, ballistics, telemetry);
     const weapons = new WeaponSystem(vmScene, audio, localVfx, localProj);
 
@@ -780,7 +780,7 @@ describe('Tactical Combat AI, Coordinator, Physical Cover Ballistics & Debug Tel
     const vmScene = new THREE.Scene();
     const localRes = new ResourceManager();
     const localVfx = new VFXPool(localScene, localRes);
-    const localProj = new ProjectileManager(localScene, localRes, localVfx, audio, telemetry);
+    const localProj = new ProjectileManager(localVfx, audio, telemetry);
     const presenter = new WeaponViewPresenter(vmScene);
     const weapons = new WeaponSystem(vmScene, audio, localVfx, localProj, undefined, presenter);
     const input = new InputManager(localRes, settingsStore.getState().input);
@@ -856,7 +856,7 @@ describe('Tactical Combat AI, Coordinator, Physical Cover Ballistics & Debug Tel
     const rm = new ResourceManager();
     const vfx = new VFXPool(scene, rm);
     const localAudio = new AudioManager(rm, AudioSettingsSchema.parse({ muted: true }));
-    const projectiles = new ProjectileManager(scene, rm, vfx, localAudio);
+    const projectiles = new ProjectileManager(vfx, localAudio);
     const em = new EnemyManager(scene, rm, vfx, localAudio, projectiles);
     const cw = new CollisionWorld();
     cw.setTerrainHeightFn(() => 0);
@@ -930,7 +930,7 @@ describe('Tactical Combat AI, Coordinator, Physical Cover Ballistics & Debug Tel
     const rm = new ResourceManager();
     const vfx = new VFXPool(scene, rm);
     const localAudio = new AudioManager(rm, AudioSettingsSchema.parse({ muted: true }));
-    const projectiles = new ProjectileManager(scene, rm, vfx, localAudio);
+    const projectiles = new ProjectileManager(vfx, localAudio);
     const em = new EnemyManager(scene, rm, vfx, localAudio, projectiles, coordinator, ballistics, telemetry);
 
     collision.setTerrainHeightFn(() => 0);
@@ -1005,7 +1005,7 @@ describe('Extracted enemy services: damage model and stimulus alerting', () => {
     player = new PlayerController(audio);
     player.spawn(0, 0, 0, 0);
     const vfx = new VFXPool(scene, resources);
-    const projectiles = new ProjectileManager(scene, resources, vfx, audio);
+    const projectiles = new ProjectileManager(vfx, audio);
     enemies = new EnemyManager(scene, resources, vfx, audio, projectiles);
   });
 

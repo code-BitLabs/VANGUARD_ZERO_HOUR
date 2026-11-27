@@ -126,7 +126,7 @@ function makeTestSustainmentHarness() {
   const audio = new AudioManager(res, AudioSettingsSchema.parse({}));
   const scene = new THREE.Scene();
   const vfx = new VFXPool(scene, res);
-  const projectiles = new ProjectileManager(scene, res, vfx, audio);
+  const projectiles = new ProjectileManager(vfx, audio);
   const weapons = new WeaponSystem(new THREE.Scene(), audio, vfx, projectiles);
   const player = new PlayerController(audio);
   player.spawn(0, 1.7, 0, 0);

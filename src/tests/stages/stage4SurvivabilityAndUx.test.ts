@@ -160,7 +160,7 @@ describe('Stage 4A — TRN-12 Survivability, Recovery, TRN-10 Threat Arcs & Debr
     const telemetry = new CombatTelemetryRecorder();
     const coordinator = new CombatEngagementCoordinator(telemetry);
     const ballistics = new BallisticSolver(null, telemetry);
-    const proj = new ProjectileManager(scene, res, vfx, audio, telemetry);
+    const proj = new ProjectileManager(vfx, audio, telemetry);
     const collision = new CollisionWorld();
     const enemyManager = new EnemyManager(scene, res, vfx, audio, proj, coordinator, ballistics, telemetry);
 
@@ -215,7 +215,7 @@ describe('Stage 4A — TRN-12 Survivability, Recovery, TRN-10 Threat Arcs & Debr
     const telemetry = new CombatTelemetryRecorder();
     const coordinator = new CombatEngagementCoordinator(telemetry);
     const ballistics = new BallisticSolver(null, telemetry);
-    const proj = new ProjectileManager(scene, res, vfx, audio, telemetry);
+    const proj = new ProjectileManager(vfx, audio, telemetry);
     const collision = new CollisionWorld();
     const enemyManager = new EnemyManager(scene, res, vfx, audio, proj, coordinator, ballistics, telemetry);
     const player = new PlayerController(audio);

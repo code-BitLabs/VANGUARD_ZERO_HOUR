@@ -70,7 +70,7 @@ function createHarness(): WeaponHarness {
     SettingsBundleSchema.parse({ audio: { muted: true } }).audio
   );
   const vfx = new VFXPool(scene, resources);
-  const projectiles = new ProjectileManager(scene, resources, vfx, audio);
+  const projectiles = new ProjectileManager(vfx, audio);
   const presenter = new RecordingWeaponViewPresenter();
   const weapons = new WeaponSystem(vmScene, audio, vfx, projectiles, undefined, presenter);
   const input = new InputManager(resources, SettingsBundleSchema.parse({}).input);
@@ -169,7 +169,7 @@ describe('WEP-01: weapon state does not leak across death and mode changes', () 
       SettingsBundleSchema.parse({ audio: { muted: true } }).audio
     );
     const vfx = new VFXPool(scene, resources);
-    const projectiles = new ProjectileManager(scene, resources, vfx, audio);
+    const projectiles = new ProjectileManager(vfx, audio);
     const weapons = new WeaponSystem(
       vmScene,
       audio,

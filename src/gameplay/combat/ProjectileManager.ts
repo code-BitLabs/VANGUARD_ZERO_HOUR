@@ -2,8 +2,12 @@ import * as THREE from 'three';
 import { AudioManager } from '@/src/audio/AudioManager';
 import { ObjectPool, Poolable } from '@/src/core/pooling/ObjectPool';
 import type { IResettable } from '@/src/core/contracts/IResettable';
-import { ResourceManager } from '@/src/core/ResourceManager';
 import { VFXPool } from '@/src/effects/VFXPool';
+import { PROJECTILE_POOL_CAPACITY } from '@/src/gameplay/contracts/ProjectileContracts';
+import type {
+  IProjectileVisualPresenter,
+  ProjectileKind,
+} from '@/src/gameplay/contracts/ProjectileContracts';
 import { formatCollisionLayer, PHYSICS_MASKS } from '@/src/physics/contracts/PhysicsLayers';
 import type { PhysicsBodyInspectorRow } from '@/src/physics/contracts/PhysicsTypes';
 import { CollisionWorld, RayHit } from '@/src/physics/CollisionWorld';
@@ -16,19 +20,7 @@ import {
 import { CombatTelemetryRecorder } from './CombatTelemetryRecorder';
 import type { FlightTelemetrySample } from '@/src/core/contracts/telemetry';
 
-export type ProjectileKind =
-  | 'rocket'
-  | 'guided_missile'
-  | 'grenade_shell'
-  | 'hand_grenade'
-  | 'enemy_rocket'
-  | 'enemy_grenade'
-  | 'standard_aerial_bomb'
-  | 'heavy_explosive_bomb'
-  | 'precision_guided_bomb'
-  | 'cluster_munition_bomb'
-  | 'cluster_submunition'
-  | 'strategic_nuclear_weapon';
+export type { ProjectileKind } from '@/src/gameplay/contracts/ProjectileContracts';
 
 export interface HomingTarget {
   id: string;
@@ -40,8 +32,9 @@ export type TrackingState = 'untargeted' | 'tracking' | 'locked' | 'evaded';
 
 interface PooledProjectile extends Poolable {
   id: string;
-  mesh: THREE.Mesh;
   kind: ProjectileKind;
+  /** Last orientation handed to the presenter; mirrors what the mesh quaternion used to hold. */
+  orientation: THREE.Quaternion;
   profile: ExplosiveProfile;
   fromPlayer: boolean;
   sourceUnitId: string;
@@ -85,11 +78,12 @@ export interface ExplosionEvent {
   sourceDomain: 'ground' | 'air' | 'vehicle';
 }
 
-const POOL_CAPACITY = 72;
+/** Aim axis `Object3D.lookAt` uses: for non-camera objects it turns +Z toward the target. */
+const WORLD_UP = new THREE.Vector3(0, 1, 0);
 
 export class ProjectileManager implements IResettable {
   private readonly pool: ObjectPool<PooledProjectile>;
-  private readonly root = new THREE.Group();
+  private presenter: IProjectileVisualPresenter | null = null;
   private seq = 0;
   private readonly rayHit: RayHit = {
     hit: false,
@@ -106,136 +100,94 @@ export class ProjectileManager implements IResettable {
   private readonly _desired = new THREE.Vector3();
   private readonly _rotAxis = new THREE.Vector3();
   private readonly _prevDir = new THREE.Vector3();
+  /** Scratch for the absolute pose handed to the presenter, reused every tick. */
+  private readonly _poseTarget = new THREE.Vector3();
+  private readonly _posePosition = new THREE.Vector3();
+  private readonly _poseMatrix = new THREE.Matrix4();
   private readonly proxHead = new Int32Array(6400); // 80x80 cells at 4m = [-160, 160) m
   private proxNext = new Int32Array(128);
   private readonly proxOverflow: number[] = [];
   private hasArmedProximityActive = false;
 
   constructor(
-    scene: THREE.Scene,
-    resourceManager: ResourceManager,
     private readonly vfx: VFXPool,
     private readonly audio: AudioManager,
     private readonly telemetry?: CombatTelemetryRecorder
   ) {
-    this.root.name = 'projectile_pool_root';
-    scene.add(this.root);
-
-    const rocketGeo = new THREE.CylinderGeometry(0.08, 0.1, 0.72, 8);
-    rocketGeo.rotateX(Math.PI / 2);
-    const grenadeGeo = new THREE.SphereGeometry(0.14, 8, 8);
-    const bombGeo = new THREE.CylinderGeometry(0.24, 0.34, 1.45, 10);
-    bombGeo.rotateX(Math.PI / 2);
-    const nukeGeo = new THREE.CylinderGeometry(0.45, 0.62, 2.6, 12);
-    nukeGeo.rotateX(Math.PI / 2);
-
-    resourceManager.registerGeometry(rocketGeo, 'shared', 'proj_rocket_geo');
-    resourceManager.registerGeometry(grenadeGeo, 'shared', 'proj_grenade_geo');
-    resourceManager.registerGeometry(bombGeo, 'shared', 'proj_bomb_geo');
-    resourceManager.registerGeometry(nukeGeo, 'shared', 'proj_nuke_geo');
-
-    const rocketMat = new THREE.MeshStandardMaterial({
-      color: 0xf59e0b,
-      emissive: 0xd97706,
-      emissiveIntensity: 0.7,
-      metalness: 0.5,
-      roughness: 0.35,
-    });
-    const grenadeMat = new THREE.MeshStandardMaterial({
-      color: 0x365314,
-      emissive: 0xef4444,
-      emissiveIntensity: 0.45,
-      roughness: 0.5,
-    });
-    const bombMat = new THREE.MeshStandardMaterial({
-      color: 0x334155,
-      emissive: 0xf59e0b,
-      emissiveIntensity: 0.35,
-      metalness: 0.75,
-      roughness: 0.3,
-    });
-    const nukeMat = new THREE.MeshStandardMaterial({
-      color: 0xfef08a,
-      emissive: 0xf97316,
-      emissiveIntensity: 0.95,
-      metalness: 0.85,
-      roughness: 0.2,
-    });
-    resourceManager.registerMaterial(rocketMat, 'shared', 'proj_rocket_mat');
-    resourceManager.registerMaterial(grenadeMat, 'shared', 'proj_grenade_mat');
-    resourceManager.registerMaterial(bombMat, 'shared', 'proj_bomb_mat');
-    resourceManager.registerMaterial(nukeMat, 'shared', 'proj_nuke_mat');
-
-    const initialProjMats = [rocketMat, grenadeMat, bombMat, nukeMat];
-    let poolCreateIdx = 0;
     this.pool = new ObjectPool<PooledProjectile>(
-      POOL_CAPACITY,
-      () => {
-        const initMat = initialProjMats[poolCreateIdx++ % initialProjMats.length];
-        const mesh = new THREE.Mesh(rocketGeo, initMat);
-        mesh.visible = false;
-        this.root.add(mesh);
-        return {
-          active: false,
-          id: '',
-          mesh,
-          kind: 'rocket',
-          profile: EXPLOSIVE_BY_ID.rocket,
-          fromPlayer: true,
-          sourceUnitId: 'player',
-          sourceSquadId: 'player',
-          sourceDomain: 'ground',
-          pos: new THREE.Vector3(),
-          vel: new THREE.Vector3(),
-          dir: new THREE.Vector3(0, 0, -1),
-          damage: 150,
-          blastRadius: 7,
-          fuseSec: 0,
-          life: 0,
-          maxLife: 6,
-          boostRemainingSec: 0,
-          homingTarget: null,
-          targetPoint: null,
-          trackingState: 'untargeted',
-          lastTurnRateDegPerSec: 0,
-          lastAccelMag: 0,
-          minTargetDist: Infinity,
-          smokeAccum: 0,
-          detonated: false,
-          hasSplit: false,
-          reset() {
-            this.life = 0;
-            this.fuseSec = 0;
-            this.smokeAccum = 0;
-            this.boostRemainingSec = 0;
-            this.homingTarget = null;
-            this.targetPoint = null;
-            this.trackingState = 'untargeted';
-            this.lastTurnRateDegPerSec = 0;
-            this.lastAccelMag = 0;
-            this.minTargetDist = Infinity;
-            this.detonated = false;
-            this.hasSplit = false;
-            this.mesh.visible = true;
-          },
-        };
-      },
+      PROJECTILE_POOL_CAPACITY,
+      () => ({
+        active: false,
+        id: '',
+        kind: 'rocket',
+        orientation: new THREE.Quaternion(),
+        profile: EXPLOSIVE_BY_ID.rocket,
+        fromPlayer: true,
+        sourceUnitId: 'player',
+        sourceSquadId: 'player',
+        sourceDomain: 'ground',
+        pos: new THREE.Vector3(),
+        vel: new THREE.Vector3(),
+        dir: new THREE.Vector3(0, 0, -1),
+        damage: 150,
+        blastRadius: 7,
+        fuseSec: 0,
+        life: 0,
+        maxLife: 6,
+        boostRemainingSec: 0,
+        homingTarget: null,
+        targetPoint: null,
+        trackingState: 'untargeted',
+        lastTurnRateDegPerSec: 0,
+        lastAccelMag: 0,
+        minTargetDist: Infinity,
+        smokeAccum: 0,
+        detonated: false,
+        hasSplit: false,
+        reset() {
+          this.life = 0;
+          this.fuseSec = 0;
+          this.smokeAccum = 0;
+          this.boostRemainingSec = 0;
+          this.homingTarget = null;
+          this.targetPoint = null;
+          this.trackingState = 'untargeted';
+          this.lastTurnRateDegPerSec = 0;
+          this.lastAccelMag = 0;
+          this.minTargetDist = Infinity;
+          this.detonated = false;
+          this.hasSplit = false;
+        },
+      }),
       (item) => {
-        item.mesh.visible = false;
+        // The single funnel for "this slot stopped flying": detonation, lifetime expiry, cluster
+        // split, resetAll and fixed-capacity eviction all pass through here, so a visual can never
+        // outlive the projectile that owned it.
+        if (item.id !== '') this.presenter?.release(item.id);
         item.homingTarget = null;
         item.targetPoint = null;
       }
     );
-    this.root.userData = {
-      rocketGeo,
-      grenadeGeo,
-      bombGeo,
-      nukeGeo,
-      rocketMat,
-      grenadeMat,
-      bombMat,
-      nukeMat,
-    };
+  }
+
+  /**
+   * Attaches (or detaches) the rendering presenter. The composition root owns the presenter's
+   * lifetime; the manager only pushes state into it. With no presenter attached the simulation still
+   * flies and detonates — that is the headless path.
+   */
+  public setPresenter(presenter: IProjectileVisualPresenter | null): void {
+    if (this.presenter === presenter) return;
+    const previous = this.presenter;
+    this.presenter = presenter;
+    if (previous) {
+      this.pool.forEachActive((p) => previous.release(p.id));
+    }
+    if (!presenter) return;
+    // Projectiles already in the air when a presenter attaches still have to appear.
+    this.pool.forEachActive((p) => {
+      presenter.create(p.id, p.kind);
+      this.pushPose(p, true);
+    });
   }
 
   spawn(opts: {
@@ -254,17 +206,6 @@ export class ProjectileManager implements IResettable {
   }): string {
     const p = this.pool.acquire();
     const profile = EXPLOSIVE_BY_ID[opts.kind];
-    const { rocketGeo, grenadeGeo, bombGeo, nukeGeo, rocketMat, grenadeMat, bombMat, nukeMat } =
-      this.root.userData as {
-        rocketGeo: THREE.BufferGeometry;
-        grenadeGeo: THREE.BufferGeometry;
-        bombGeo: THREE.BufferGeometry;
-        nukeGeo: THREE.BufferGeometry;
-        rocketMat: THREE.Material;
-        grenadeMat: THREE.Material;
-        bombMat: THREE.Material;
-        nukeMat: THREE.Material;
-      };
 
     p.id = `proj_${++this.seq}_${opts.kind}`;
     p.kind = opts.kind;
@@ -294,25 +235,11 @@ export class ProjectileManager implements IResettable {
           ? 'tracking'
           : 'untargeted';
 
-    if (opts.kind === 'hand_grenade' || opts.kind === 'enemy_grenade') {
-      p.mesh.geometry = grenadeGeo;
-      p.mesh.material = grenadeMat;
-    } else if (opts.kind === 'grenade_shell' || opts.kind === 'cluster_submunition') {
-      p.mesh.geometry = grenadeGeo;
-      p.mesh.material = rocketMat;
-    } else if (opts.kind === 'strategic_nuclear_weapon') {
-      p.mesh.geometry = nukeGeo;
-      p.mesh.material = nukeMat;
-    } else if (profile.category === 'conventional_bomb') {
-      p.mesh.geometry = bombGeo;
-      p.mesh.material = bombMat;
-    } else {
-      p.mesh.geometry = rocketGeo;
-      p.mesh.material = rocketMat;
-    }
-
-    p.mesh.position.copy(p.pos);
-    p.mesh.lookAt(p.pos.x + p.vel.x, p.pos.y + p.vel.y, p.pos.z + p.vel.z);
+    // Absolute spawn pose: the old code aimed the mesh at `pos + vel` unconditionally, so a
+    // degenerate launch velocity still produced a defined orientation.
+    this.aimOrientation(p.orientation, p.pos, this._poseTarget.copy(p.pos).add(p.vel));
+    this.presenter?.create(p.id, p.kind);
+    this.pushPose(p, true);
 
     this.telemetry?.recordEvent(
       'PROJECTILE_SPAWN',
@@ -742,12 +669,13 @@ export class ProjectileManager implements IResettable {
     step: number,
     subSteps: number
   ): void {
-    // Sync mesh & smoke exhaust on final substep
+    // Sync pose & smoke exhaust on final substep
     if (step === subSteps - 1) {
-      p.mesh.position.copy(p.pos);
       if (p.vel.lengthSq() > 0.1) {
-        p.mesh.lookAt(p.pos.x + p.vel.x, p.pos.y + p.vel.y, p.pos.z + p.vel.z);
+        // Below the threshold the previous orientation is kept, exactly as the mesh did.
+        this.aimOrientation(p.orientation, p.pos, this._poseTarget.copy(p.pos).add(p.vel));
       }
+      this.pushPose(p, true);
 
       if (
         p.kind === 'rocket' ||
@@ -772,6 +700,36 @@ export class ProjectileManager implements IResettable {
 
   private readonly _clusterOrigin = new THREE.Vector3();
   private readonly _clusterDir = new THREE.Vector3();
+
+  /**
+   * Orientation equivalent to `Object3D.lookAt` on a mesh parented to an identity-transform group:
+   * the object's +Z axis turns toward `target`. Going through `Matrix4.lookAt` reproduces the exact
+   * matrix `lookAt` built, including its degenerate-vector handling, so the pose is unchanged by the
+   * extraction.
+   */
+  private aimOrientation(
+    out: THREE.Quaternion,
+    position: THREE.Vector3,
+    target: THREE.Vector3
+  ): void {
+    this._posePosition.copy(position);
+    this._poseMatrix.lookAt(target, this._posePosition, WORLD_UP);
+    out.setFromRotationMatrix(this._poseMatrix);
+  }
+
+  private pushPose(p: PooledProjectile, visible: boolean): void {
+    this.presenter?.updatePose(
+      p.id,
+      p.pos.x,
+      p.pos.y,
+      p.pos.z,
+      p.orientation.x,
+      p.orientation.y,
+      p.orientation.z,
+      p.orientation.w,
+      visible
+    );
+  }
 
   private spawnClusterBomblets(parent: PooledProjectile): void {
     const count = Math.min(8, Math.max(1, parent.profile.detonation.submunitionCount || 6));
@@ -914,7 +872,7 @@ export class ProjectileManager implements IResettable {
   }
 
   getPoolCapacity(): number {
-    return POOL_CAPACITY;
+    return PROJECTILE_POOL_CAPACITY;
   }
 
   getPhysicsInspectorRows(): PhysicsBodyInspectorRow[] {

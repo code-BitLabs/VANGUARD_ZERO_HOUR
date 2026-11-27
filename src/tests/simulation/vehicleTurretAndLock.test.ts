@@ -53,7 +53,7 @@ describe('Player vehicle turret trigger and guided-missile lock identity', () =>
     const audio = new AudioManager(rm, SettingsBundleSchema.parse({}).audio);
     const vfx = new VFXPool(scene, rm);
     const collision = new CollisionWorld();
-    const projectiles = new ProjectileManager(scene, rm, vfx, audio);
+    const projectiles = new ProjectileManager(vfx, audio);
     const airCombat = new AirCombatManager(scene, rm, vfx, audio);
 
     airCombat.spawnUnit('helicopter', 18, 60, 0, 'mission:1');

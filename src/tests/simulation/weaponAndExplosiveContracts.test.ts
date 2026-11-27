@@ -53,7 +53,7 @@ describe('Weapon and explosive contracts', () => {
     telemetry = new CombatTelemetryRecorder();
     coordinator = new CombatEngagementCoordinator(telemetry);
     collision = new CollisionWorld();
-    projectiles = new ProjectileManager(scene, resources, vfx, audio, telemetry);
+    projectiles = new ProjectileManager(vfx, audio, telemetry);
     player = new PlayerController(audio);
     player.spawn(0, 0, 0, 0);
     enemies = new EnemyManager(

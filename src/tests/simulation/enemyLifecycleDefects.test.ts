@@ -30,7 +30,7 @@ function createHarness(): LifecycleHarness {
   );
   const vfx = new VFXPool(scene, resourceManager);
   const telemetry = new CombatTelemetryRecorder();
-  const projectiles = new ProjectileManager(scene, resourceManager, vfx, audio, telemetry);
+  const projectiles = new ProjectileManager(vfx, audio, telemetry);
   const collision = new CollisionWorld();
   collision.setTerrainHeightFn(() => 0);
   const player = new PlayerController(audio);

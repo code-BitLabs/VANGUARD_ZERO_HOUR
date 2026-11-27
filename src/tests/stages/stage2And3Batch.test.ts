@@ -155,7 +155,7 @@ describe('Stage 2 Completion (TRN-02B) & Full Stage 3 (TRN-07, TRN-08, TRN-09) I
       const coordinator = new CombatEngagementCoordinator(telemetry);
       const ballistics = new BallisticSolver(vfx, telemetry);
       const collisionWorld = new CollisionWorld();
-      const projectiles = new ProjectileManager(scene, resourceManager, vfx, audio, telemetry);
+      const projectiles = new ProjectileManager(vfx, audio, telemetry);
       const explosives = new ExplosiveManager(scene, resourceManager, vfx, audio, projectiles, telemetry);
       const destruction = new DestructionSystem(collisionWorld.physicsWorld, vfx, audio);
       const player = new PlayerController(audio);
@@ -249,7 +249,7 @@ describe('Stage 2 Completion (TRN-02B) & Full Stage 3 (TRN-07, TRN-08, TRN-09) I
       const coordinator = new CombatEngagementCoordinator(telemetry);
       const ballistics = new BallisticSolver(vfx, telemetry);
       const collisionWorld = new CollisionWorld();
-      const projectiles = new ProjectileManager(scene, resourceManager, vfx, audio, telemetry);
+      const projectiles = new ProjectileManager(vfx, audio, telemetry);
       const explosives = new ExplosiveManager(scene, resourceManager, vfx, audio, projectiles, telemetry);
       const destruction = new DestructionSystem(collisionWorld.physicsWorld, vfx, audio);
       const player = new PlayerController(audio);
@@ -440,7 +440,7 @@ describe('Stage 2 Completion (TRN-02B) & Full Stage 3 (TRN-07, TRN-08, TRN-09) I
 
       const vfx = new VFXPool(viewModelScene, resourceManager);
       const telemetry = new CombatTelemetryRecorder();
-      const projectiles = new ProjectileManager(viewModelScene, resourceManager, vfx, audio, telemetry);
+      const projectiles = new ProjectileManager(vfx, audio, telemetry);
       const weapons = new WeaponSystem(viewModelScene, audio, vfx, projectiles);
       const player = new PlayerController(audio);
       const collisionWorld = new CollisionWorld();

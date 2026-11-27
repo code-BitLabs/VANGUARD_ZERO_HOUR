@@ -14,7 +14,7 @@ function makeProjectiles(): { projectiles: ProjectileManager; collision: Collisi
   const vfx = new VFXPool(scene, resources);
   const audio = new AudioManager(resources, AudioSettingsSchema.parse({ muted: true }));
   const telemetry = new CombatTelemetryRecorder();
-  const projectiles = new ProjectileManager(scene, resources, vfx, audio, telemetry);
+  const projectiles = new ProjectileManager(vfx, audio, telemetry);
   return { projectiles, collision: new CollisionWorld() };
 }
 

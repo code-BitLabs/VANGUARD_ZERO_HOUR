@@ -142,7 +142,7 @@ describe('WorldBuildOutput & Physics Raycasting Integrity (Phase R5)', () => {
   it('EnemyManager removes completely faded corpses via O(1) swap-removal', () => {
     const vfx = new VFXPool(scene, res);
     const audio = { playSound: () => {}, playPositionalSound: () => {} } as unknown as AudioManager;
-    const proj = new ProjectileManager(scene, res, vfx, audio);
+    const proj = new ProjectileManager(vfx, audio);
     const enemyMgr = new EnemyManager(scene, res, vfx, audio, proj);
 
     // Spawn an enemy wave

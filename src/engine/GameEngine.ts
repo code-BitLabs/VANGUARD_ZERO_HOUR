@@ -69,6 +69,7 @@ import { GraphicsAdaptiveCoordinator } from '@/src/engine/adapters/GraphicsAdapt
 import { WorldScenePresenter } from '@/src/rendering/WorldScenePresenter';
 import { PerceptionLaserPresenter } from '@/src/rendering/PerceptionLaserPresenter';
 import { HealthPickupPresenter } from '@/src/rendering/HealthPickupPresenter';
+import { ProjectileVisualPresenter } from '@/src/rendering/ProjectileVisualPresenter';
 import { HudSnapshotPublisher } from '@/src/engine/adapters/HudSnapshotPublisher';
 import { InputManager } from '@/src/engine/input/InputManager';
 import { MissionLifecycleLoader } from '@/src/engine/lifecycle/MissionLifecycleLoader';
@@ -196,6 +197,7 @@ export class GameEngine implements GameCommandPort {
   private readonly graphicsCoordinator: GraphicsAdaptiveCoordinator;
   private readonly telemetryPublisher: DebugTelemetryPublisher;
   private readonly worldScenePresenter: WorldScenePresenter;
+  private readonly projectilePresenter: ProjectileVisualPresenter;
   private readonly missionLoader: MissionLifecycleLoader;
   private readonly session = new MissionSession();
   private get collisionWorld(): CollisionWorld { return this.world.collisionWorld; }
@@ -304,6 +306,13 @@ export class GameEngine implements GameCommandPort {
     this.world.healthPickups.setPresenter(
       new HealthPickupPresenter(this.renderer.scene, this.resourceManager)
     );
+    // Projectile meshes, bodies and skins are render objects: the manager keeps flight, homing,
+    // collision and detonation, and pushes pose/kind here. Engine-owned, like the pickup presenter.
+    this.projectilePresenter = new ProjectileVisualPresenter(
+      this.renderer.scene,
+      this.resourceManager
+    );
+    this.world.projectiles.setPresenter(this.projectilePresenter);
     this.ballistics.perfTimer = () => performance.now();
     this.weapons.setProgressionPort({
       getSaveSnapshot: () => ({
@@ -1129,6 +1138,9 @@ export class GameEngine implements GameCommandPort {
     // cargo lifts, destruction) and disposes only those. The scene, resource manager, audio and VFX
     // it received stay engine-owned and are disposed below, in parent-after-child order.
     this.world.dispose();
+    // Engine-owned presentation of the world's projectiles: dropped before the renderer and the
+    // resource manager tear down the scene and the shared GPU resources.
+    this.projectilePresenter.dispose();
     this.settingsCoordinator.dispose();
     this.audio.dispose();
     this.assetManager.dispose();

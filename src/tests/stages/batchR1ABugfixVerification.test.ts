@@ -166,7 +166,7 @@ describe('Phase R1 Batch R1A Bugfix & Defect Repair Verification', () => {
     const scene = new THREE.Scene();
     const audio = new AudioManager(rm, {});
     const vfx = new VFXPool(scene, rm);
-    const projectiles = new ProjectileManager(scene, rm, vfx, audio);
+    const projectiles = new ProjectileManager(vfx, audio);
     const collision = new CollisionWorld();
 
     const ws = new WeaponSystem(
@@ -233,7 +233,7 @@ describe('Phase R1 Batch R1A Bugfix & Defect Repair Verification', () => {
     const scene = new THREE.Scene();
     const audio = new AudioManager(rm, {});
     const vfx = new VFXPool(scene, rm);
-    const projectiles = new ProjectileManager(scene, rm, vfx, audio);
+    const projectiles = new ProjectileManager(vfx, audio);
     const em = new EnemyManager(scene, rm, vfx, audio, projectiles);
 
     em.clear();
