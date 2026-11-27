@@ -18,6 +18,7 @@ import type {
   MissionAttemptContext,
   MissionCheckpointSnapshot,
 } from '@/src/gameplay/missions/MissionCheckpoint';
+import { applyCheckpointRandomState } from '@/src/gameplay/missions/MissionCheckpoint';
 import type { MissionConfig } from '@/src/schemas/mission.schema';
 import type { BuiltWorldData } from '@/src/world/MapBuilderAsync';
 import type { Difficulty } from '@/src/schemas/common.schema';
@@ -192,6 +193,21 @@ export class CheckpointRestorer {
         scope,
         currentWeaponId,
         snapshotToRestore ?? undefined
+      );
+
+      // Deployment has finished: it rewinds the child streams to their construction seeds and draws
+      // from the redeployed world. Apply the checkpoint's random position *after* that and *before*
+      // any tick can run — `restart()` is synchronous and `deps.loop.start()` below is the only way
+      // back into `stepFixedTick`, so the restored position is authoritative for the first tick.
+      applyCheckpointRandomState(
+        {
+          world: deps.rng,
+          ballistics: deps.systems.ballistics.rng,
+          weapons: deps.systems.weapons.rng,
+          enemies: deps.systems.enemies.rng,
+          airCombat: deps.systems.airCombat.rng,
+        },
+        snapshotToRestore
       );
     }
 
