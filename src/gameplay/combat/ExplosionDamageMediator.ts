@@ -127,63 +127,6 @@ export class ExplosionDamageMediator {
     let occludedCount = 0;
     const isStrategic = ev.explosiveId === 'strategic_nuclear_weapon';
 
-    const computeFalloff = (dist: number): number => {
-      if (dist > ev.radius) return 0;
-      if (dist <= ev.innerRadius) return 1;
-      const t = (dist - ev.innerRadius) / Math.max(0.5, ev.radius - ev.innerRadius);
-      return Math.pow(Math.max(0, 1 - t), ev.falloffExponent);
-    };
-
-    const checkOcclusion = (tx: number, ty: number, tz: number): number => {
-      if (isStrategic) return 1.0;
-      let totalFactor = 0;
-      let anyBlocked = false;
-
-      for (let s = 0; s < BLAST_SAMPLE_OFFSETS.length; s++) {
-        const sy = ty + BLAST_SAMPLE_OFFSETS[s];
-        const dx = tx - ev.x;
-        const dy = sy - (ev.y + 0.35);
-        const dz = tz - ev.z;
-        const len = Math.hypot(dx, dy, dz);
-        if (len < 0.6) {
-          totalFactor += 1.0;
-          continue;
-        }
-        const blocked = collision.sweptSegmentTest(
-          ev.x,
-          ev.y + 0.35,
-          ev.z,
-          dx / len,
-          dy / len,
-          dz / len,
-          Math.max(0.1, len - 0.35),
-          COLLISION_LAYER.WORLD | COLLISION_LAYER.COVER | COLLISION_LAYER.WINDOW_SILL,
-          this._occHit
-        );
-        if (blocked) {
-          anyBlocked = true;
-          const hitCollider = this._occHit.collider;
-          // Solid building walls and interior walls completely block blast rays (0.0);
-          // low cover barriers and window sills attenuate blast waves (0.30).
-          const isSolidBuildingWall =
-            hitCollider &&
-            (hitCollider.tag === 'building_wall' ||
-              hitCollider.tag === 'building_interior_wall' ||
-              hitCollider.tag === 'building_ceiling' ||
-              ((hitCollider.layer & COLLISION_LAYER.WORLD) !== 0 &&
-                hitCollider.maxY - hitCollider.minY >= 2.2));
-          totalFactor += isSolidBuildingWall ? 0.0 : 0.3;
-        } else {
-          totalFactor += 1.0;
-        }
-      }
-
-      if (anyBlocked) {
-        occludedCount++;
-      }
-      return totalFactor / BLAST_SAMPLE_OFFSETS.length;
-    };
-
     const shakeRange = isStrategic ? ev.radius * 2.5 : ev.radius * 1.5;
     const distToPlayer = Math.hypot(
       player.position.x - ev.x,
@@ -205,8 +148,16 @@ export class ExplosionDamageMediator {
         telemetry?.recordDuplicateDamageBlocked();
       } else {
         damagedIds.add('player');
-        const falloff = computeFalloff(distToPlayer);
-        const occ = checkOcclusion(player.position.x, player.position.y + 1.0, player.position.z);
+        const falloff = this._computeFalloff(distToPlayer, ev);
+        const occ = this._checkOcclusion(
+          player.position.x,
+          player.position.y + 1.0,
+          player.position.z,
+          ev,
+          collision,
+          isStrategic
+        );
+        if (ExplosionDamageMediator._isBlastOccluded(occ)) occludedCount++;
         if (occ > 0.05 && distToPlayer > 0.1) {
           const pushStrength = Math.min(8.5, (ev.damage / 120) * 5.2 * falloff * occ);
           const pdx = (player.position.x - ev.x) / distToPlayer;
@@ -266,8 +217,16 @@ export class ExplosionDamageMediator {
         continue;
       }
       damagedIds.add(u.id);
-      const falloff = computeFalloff(dist);
-      const occ = checkOcclusion(u.position.x, u.position.y + 1.0, u.position.z);
+      const falloff = this._computeFalloff(dist, ev);
+      const occ = this._checkOcclusion(
+        u.position.x,
+        u.position.y + 1.0,
+        u.position.z,
+        ev,
+        collision,
+        isStrategic
+      );
+      if (ExplosionDamageMediator._isBlastOccluded(occ)) occludedCount++;
       const dmg = ev.damage * falloff * occ;
       if (dmg > 0.5) {
         entitiesHit++;
@@ -289,8 +248,16 @@ export class ExplosionDamageMediator {
         continue;
       }
       damagedIds.add(v.id);
-      const falloff = Math.max(0.2, computeFalloff(Math.max(0, dist - 1.5)));
-      const occ = checkOcclusion(v.position.x, v.position.y + 1.2, v.position.z);
+      const falloff = Math.max(0.2, this._computeFalloff(Math.max(0, dist - 1.5), ev));
+      const occ = this._checkOcclusion(
+        v.position.x,
+        v.position.y + 1.2,
+        v.position.z,
+        ev,
+        collision,
+        isStrategic
+      );
+      if (ExplosionDamageMediator._isBlastOccluded(occ)) occludedCount++;
       const dmg = ev.damage * ev.vehicleDamageMultiplier * falloff * occ;
       if (dmg > 0.5) {
         entitiesHit++;
@@ -379,8 +346,16 @@ export class ExplosionDamageMediator {
           continue;
         }
         damagedIds.add(op.id);
-        const falloff = computeFalloff(dist);
-        const occ = checkOcclusion(op.position.x, op.position.y + 1.0, op.position.z);
+        const falloff = this._computeFalloff(dist, ev);
+        const occ = this._checkOcclusion(
+          op.position.x,
+          op.position.y + 1.0,
+          op.position.z,
+          ev,
+          collision,
+          isStrategic
+        );
+        if (ExplosionDamageMediator._isBlastOccluded(occ)) occludedCount++;
         const dmg = ev.damage * falloff * occ;
         if (dmg <= 0.5) continue;
         entitiesHit++;
@@ -401,7 +376,7 @@ export class ExplosionDamageMediator {
       }
       damagedIds.add(d.id);
       const prevState = d.state;
-      const falloff = computeFalloff(dist);
+      const falloff = this._computeFalloff(dist, ev);
       const dmg = ev.damage * ev.destructionPower * Math.max(0.25, falloff);
       entitiesHit++;
       totalDamageDealt += dmg;
@@ -447,5 +422,89 @@ export class ExplosionDamageMediator {
     }
 
     return { entitiesHit, totalDamageDealt, occludedCount };
+  }
+
+  /**
+   * Bounded radial falloff for one blast: 1.0 inside `innerRadius`, 0 beyond `radius`, and a power
+   * curve between them.
+   *
+   * Takes the explosive definition as an argument instead of closing over it. This used to be an
+   * arrow built per explosion, which allocated a closure on every detonation; the mediator is also
+   * re-entered by nested cascade detonations, so the per-blast values cannot live on the instance.
+   */
+  private _computeFalloff(dist: number, ev: ExplosionEvent): number {
+    if (dist > ev.radius) return 0;
+    if (dist <= ev.innerRadius) return 1;
+    const t = (dist - ev.innerRadius) / Math.max(0.5, ev.radius - ev.innerRadius);
+    return Math.pow(Math.max(0, 1 - t), ev.falloffExponent);
+  }
+
+  /**
+   * Mean transmittance of the three blast rays from the explosion centre to `(tx, ty, tz)`:
+   * 1.0 per clear sample, 0.3 behind low cover or a window sill, 0.0 behind a solid wall.
+   *
+   * Same reasoning as `_computeFalloff` for the explicit `ev` / `collision` / `isStrategic`
+   * parameters. The blocked-sample tally stays in the caller's frame: `_isBlastOccluded` derives it
+   * from the returned factor, so nothing per-blast is written back onto this shared instance.
+   */
+  private _checkOcclusion(
+    tx: number,
+    ty: number,
+    tz: number,
+    ev: ExplosionEvent,
+    collision: CollisionWorld,
+    isStrategic: boolean
+  ): number {
+    if (isStrategic) return 1.0;
+    let totalFactor = 0;
+
+    for (let s = 0; s < BLAST_SAMPLE_OFFSETS.length; s++) {
+      const sy = ty + BLAST_SAMPLE_OFFSETS[s];
+      const dx = tx - ev.x;
+      const dy = sy - (ev.y + 0.35);
+      const dz = tz - ev.z;
+      const len = Math.hypot(dx, dy, dz);
+      if (len < 0.6) {
+        totalFactor += 1.0;
+        continue;
+      }
+      const blocked = collision.sweptSegmentTest(
+        ev.x,
+        ev.y + 0.35,
+        ev.z,
+        dx / len,
+        dy / len,
+        dz / len,
+        Math.max(0.1, len - 0.35),
+        COLLISION_LAYER.WORLD | COLLISION_LAYER.COVER | COLLISION_LAYER.WINDOW_SILL,
+        this._occHit
+      );
+      if (blocked) {
+        const hitCollider = this._occHit.collider;
+        // Solid building walls and interior walls completely block blast rays (0.0);
+        // low cover barriers and window sills attenuate blast waves (0.30).
+        const isSolidBuildingWall =
+          hitCollider &&
+          (hitCollider.tag === 'building_wall' ||
+            hitCollider.tag === 'building_interior_wall' ||
+            hitCollider.tag === 'building_ceiling' ||
+            ((hitCollider.layer & COLLISION_LAYER.WORLD) !== 0 &&
+              hitCollider.maxY - hitCollider.minY >= 2.2));
+        totalFactor += isSolidBuildingWall ? 0.0 : 0.3;
+      } else {
+        totalFactor += 1.0;
+      }
+    }
+
+    return totalFactor / BLAST_SAMPLE_OFFSETS.length;
+  }
+
+  /**
+   * True when at least one of the three blast samples was intercepted. `_checkOcclusion` only
+   * returns 1.0 when all three samples were clear (three exact 1.0s average to exactly 1.0), and any
+   * blocked sample contributes 0.3 or 0.0, so the comparison is exact rather than a tolerance.
+   */
+  private static _isBlastOccluded(occlusionFactor: number): boolean {
+    return occlusionFactor < 1;
   }
 }
