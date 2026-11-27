@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { CollisionWorld, RayHit } from '@/src/physics/CollisionWorld';
 import { SOLID_OBSTRUCTION_MASK } from '@/src/gameplay/combat/BallisticSolver';
+import type { MutablePerceptionLaserSight } from '@/src/gameplay/contracts/PerceptionLaserContracts';
 import type { EnemyAnimationView } from './EnemyTypes';
 
 export type EnemyAnimTarget = EnemyAnimationView;
@@ -313,21 +314,21 @@ export function stepEnemyLocomotionAnimation(
 }
 
 /**
- * Updates the 3D sniper telegraph laser with authoritative solid-geometry occlusion so the beam
- * stops cleanly on walls/cover instead of cutting through buildings.
+ * Resolves the sniper telegraph laser against authoritative solid geometry so the beam stops
+ * cleanly on walls/cover instead of cutting through buildings.
+ *
+ * Writes the endpoints into `out` (reused by the caller, so this never allocates) and returns
+ * whether the beam should be shown at all. Rendering is the presenter's responsibility.
  */
-export function updateOccludedSniperLaser(
-  laserLine: THREE.Line | null,
-  laserPositions: Float32Array | null,
+export function computeSniperLaserSight(
+  out: MutablePerceptionLaserSight,
   enemies: readonly EnemyAnimTarget[],
   playerAlive: boolean,
   playerPos: THREE.Vector3,
   playerCrouching: boolean,
   collision: CollisionWorld,
   rayScratch: RayHit
-): void {
-  if (!laserLine || !laserPositions) return;
-
+): boolean {
   let laserUnit: EnemyAnimTarget | null = null;
   for (let i = 0; i < enemies.length; i++) {
     const u = enemies[i];
@@ -338,8 +339,7 @@ export function updateOccludedSniperLaser(
   }
 
   if (!laserUnit || !playerAlive) {
-    laserLine.visible = false;
-    return;
+    return false;
   }
 
   const crouchYOffset = laserUnit.animCrouchBlend * 0.24;
@@ -376,13 +376,11 @@ export function updateOccludedSniperLaser(
     }
   }
 
-  laserPositions[0] = ox;
-  laserPositions[1] = oy;
-  laserPositions[2] = oz;
-  laserPositions[3] = tx;
-  laserPositions[4] = ty;
-  laserPositions[5] = tz;
-  const posAttr = laserLine.geometry.getAttribute('position');
-  posAttr.needsUpdate = true;
-  laserLine.visible = true;
+  out.startX = ox;
+  out.startY = oy;
+  out.startZ = oz;
+  out.endX = tx;
+  out.endY = ty;
+  out.endZ = tz;
+  return true;
 }

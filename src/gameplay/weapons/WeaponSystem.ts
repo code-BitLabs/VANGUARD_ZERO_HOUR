@@ -126,8 +126,8 @@ export class WeaponSystem implements IResettable {
   /** TRN-38: Carried weapon slots for the active mission (null = full 9-weapon sandbox access) */
   private carriedMissionSlots: WeaponId[] | null = null;
   private viewPresenter?: IWeaponViewPresenter;
-  private viewModelSceneRef?: THREE.Scene;
-  private viewModelContainer = new THREE.Group();
+  /** Scene this system presents into. The presenter owns the root object placed in it. */
+  private viewModelScene?: THREE.Scene;
 
   private burstRemaining = 0;
   private readonly reload = new ReloadCycle();
@@ -231,16 +231,26 @@ export class WeaponSystem implements IResettable {
     this.progressionPort = progressionPort;
     this.viewPresenter = viewPresenter;
     this.viewPresenter?.init(ALL_WEAPON_SLOTS);
-    if (viewModelScene && !viewPresenter) {
-      this.viewModelSceneRef = viewModelScene;
-      this.viewModelSceneRef.add(this.viewModelContainer);
-    }
+    this.viewModelScene = viewModelScene;
+    this.attachViewModelRoot();
     this.resetLoadout();
   }
 
   public setViewPresenter(presenter: IWeaponViewPresenter): void {
     this.viewPresenter = presenter;
     this.viewPresenter.init(ALL_WEAPON_SLOTS);
+    this.attachViewModelRoot();
+  }
+
+  /**
+   * Presents the presenter-owned view-model root. A presenter that already put its root in a scene
+   * keeps that membership untouched (no reparenting, no child reordering); only a root no scene owns
+   * yet is added here, which is the case for presenters created before the scene is known.
+   */
+  private attachViewModelRoot(): void {
+    const root = this.viewPresenter?.viewModelRoot;
+    if (!root || root.parent) return;
+    this.viewModelScene?.add(root);
   }
 
   public get rigs(): ReadonlyMap<WeaponId, unknown> | undefined {
@@ -1132,10 +1142,7 @@ export class WeaponSystem implements IResettable {
 
   dispose(): void {
     this.viewPresenter?.dispose();
-    if (this.viewModelSceneRef) {
-      this.viewModelSceneRef.remove(this.viewModelContainer);
-      this.viewModelSceneRef = undefined;
-    }
+    this.viewModelScene = undefined;
     this.weapons.clear();
     this.guidance.reset();
   }

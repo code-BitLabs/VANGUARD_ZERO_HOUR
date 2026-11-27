@@ -37,6 +37,14 @@ export class WeaponViewPresenter implements IWeaponViewPresenter {
     this.viewModelScene.add(this.viewModelContainer);
   }
 
+  /**
+   * Presenter-owned grouping root. The view models are parented to it, and it is the same object
+   * that `dispose()` detaches, so gameplay never needs to build one.
+   */
+  public get viewModelRoot(): THREE.Object3D {
+    return this.viewModelContainer;
+  }
+
   public init(weaponIds: readonly WeaponId[] = WEAPON_CATALOG.map((w) => w.id)): void {
     if (!this.materialBank) {
       this.materialBank = createViewModelMaterialBank();

@@ -13,6 +13,7 @@ import { VFXPool } from '@/src/effects/VFXPool';
 import { ExplosiveManager } from '@/src/gameplay/combat/ExplosiveManager';
 import { ProjectileManager } from '@/src/gameplay/combat/ProjectileManager';
 import { WeaponSystem } from '@/src/gameplay/weapons/WeaponSystem';
+import { WeaponViewPresenter } from '@/src/rendering/viewmodels/WeaponViewPresenter';
 import { CollisionWorld } from '@/src/physics/CollisionWorld';
 import { COLLISION_LAYER } from '@/src/physics/SpatialHash';
 import { SettingsBundleSchema } from '@/src/schemas/settings.schema';
@@ -181,7 +182,14 @@ describe('Environment-Gated Dev Mode & Memory Leak Prevention', () => {
     const audio = new AudioManager(rm, SettingsBundleSchema.parse({}).audio);
     const proj = new ProjectileManager(scene, rm, vfx, audio);
     const explosives = new ExplosiveManager(scene, rm, vfx, audio, proj);
-    const weapons = new WeaponSystem(vmScene, audio, vfx, proj);
+    const weapons = new WeaponSystem(
+      vmScene,
+      audio,
+      vfx,
+      proj,
+      undefined,
+      new WeaponViewPresenter(vmScene)
+    );
     const assets = new AssetManager(rm);
 
     rm.recordBaseline();
@@ -242,7 +250,7 @@ describe('Environment-Gated Dev Mode & Memory Leak Prevention', () => {
     // Strike marker entry released immediately without waiting for mission unload!
     expect(rm.getSnapshot().missionCount).toBe(0);
 
-    // WeaponSystem.dispose() detaches container from viewModelScene
+    // The presenter owns the view-model root; WeaponSystem.dispose() drops it from viewModelScene.
     expect(vmScene.children.length).toBe(1);
     weapons.dispose();
     expect(vmScene.children.length).toBe(0);
