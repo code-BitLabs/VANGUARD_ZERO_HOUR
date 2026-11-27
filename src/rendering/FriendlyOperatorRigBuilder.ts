@@ -5,39 +5,24 @@ import {
   OPERATOR_HELMET_CATALOG,
 } from '@/src/data/attachments';
 import { SQUAD_ARCHETYPE_FLYWEIGHTS } from '@/src/data/squadRoster';
-import { OperatorCustomization, SquadRoleId } from '@/src/schemas/campaign.schema';
+import type { OperatorCustomization, SquadRoleId } from '@/src/schemas/campaign.schema';
+import type {
+  FriendlyOperatorRig,
+  ISquadVisualFactory,
+  SquadCommandBeacon,
+} from '@/src/gameplay/contracts/SquadVisualContracts';
 
 import { ScopedVisualPalette } from '@/src/world/rigs/ScopedVisualPalette';
-
-export interface FriendlyOperatorRig {
-  root: THREE.Group;
-  bodyGroup: THREE.Group;
-  head: THREE.Object3D;
-  rifle: THREE.Object3D;
-  statusHalo: THREE.Mesh;
-  statusHaloMat: THREE.MeshBasicMaterial;
-  baseHaloColorHex: number;
-  leftArm: THREE.Object3D;
-  rightArm: THREE.Object3D;
-  leftLeg: THREE.Object3D;
-  rightLeg: THREE.Object3D;
-  muzzleFlash: THREE.Mesh;
-}
-
-export interface SquadCommandBeacon {
-  root: THREE.Group;
-  ring: THREE.Mesh;
-  pillar: THREE.Mesh;
-  material: THREE.MeshBasicMaterial;
-  active: boolean;
-  ttlSec: number;
-}
 
 /**
  * Flyweight PBR geometry & material cache registered strictly inside a mission ResourceScope.
  * Guarantees zero geometry/material leaks across repeated mission load/unload cycles.
+ *
+ * This is the rendering side of the squad visual port: `FriendlySquadManager` keeps deployment,
+ * orders and per-tick animation, and builds nothing. Mesh, geometry and material construction, the
+ * camo/helmet colour tables and every `ResourceManager` registration live here.
  */
-export class FriendlySquadVisualPalette extends ScopedVisualPalette {
+export class FriendlySquadVisualPalette extends ScopedVisualPalette implements ISquadVisualFactory {
   constructor(
     resourceManager: ResourceManager,
     scope: ResourceScope

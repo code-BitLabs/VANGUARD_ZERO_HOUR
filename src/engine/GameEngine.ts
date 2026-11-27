@@ -73,6 +73,7 @@ import { HealthPickupPresenter } from '@/src/rendering/HealthPickupPresenter';
 import { ProjectileVisualPresenter } from '@/src/rendering/ProjectileVisualPresenter';
 import { ExplosiveVisualPresenter } from '@/src/rendering/ExplosiveVisualPresenter';
 import { MaterialPrewarmProbe } from '@/src/rendering/MaterialPrewarmProbe';
+import { FriendlySquadVisualPalette } from '@/src/rendering/FriendlyOperatorRigBuilder';
 import { HudSnapshotPublisher } from '@/src/engine/adapters/HudSnapshotPublisher';
 import { InputManager } from '@/src/engine/input/InputManager';
 import { MissionLifecycleLoader } from '@/src/engine/lifecycle/MissionLifecycleLoader';
@@ -397,6 +398,11 @@ export class GameEngine implements GameCommandPort {
     // The charred-wreck material is only drawn once a vehicle dies; this probe compiles its shader
     // program at mission load instead of during combat.
     this.world.vehicles.setPrewarmProbe(new MaterialPrewarmProbe(this.renderer.scene));
+    // Operator rigs, the squad root and command beacons are render objects: the squad manager keeps
+    // deployment, orders and animation, and builds its visuals through this mission-scoped factory.
+    this.world.friendlySquad.setVisualFactoryProvider(
+      (resourceManager, scope) => new FriendlySquadVisualPalette(resourceManager, scope)
+    );
     return projectilePresenter;
   }
 

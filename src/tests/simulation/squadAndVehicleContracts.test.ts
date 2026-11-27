@@ -13,6 +13,7 @@ import { ExplosiveCallbacks, ExplosiveManager } from '@/src/gameplay/combat/Expl
 import { ProjectileManager } from '@/src/gameplay/combat/ProjectileManager';
 import { PlayerController } from '@/src/gameplay/player/PlayerController';
 import { FriendlySquadManager } from '@/src/gameplay/squad/FriendlySquadManager';
+import { wireSquadVisuals } from '@/src/tests/harnesses/wireSquadVisuals';
 import { VehicleManager } from '@/src/gameplay/vehicles/VehicleManager';
 import { CollisionWorld } from '@/src/physics/CollisionWorld';
 import { AudioSettingsSchema } from '@/src/schemas/settings.schema';
@@ -222,6 +223,7 @@ describe('Squad and vehicle contracts', () => {
 
   it('detaches the squad root from the scene when reset runs before dispose', () => {
     const squad = new FriendlySquadManager();
+    wireSquadVisuals(squad);
     squad.initializeForMission({
       scene,
       resourceManager: resources,

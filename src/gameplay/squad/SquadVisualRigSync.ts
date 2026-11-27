@@ -3,7 +3,7 @@ import {
   FriendlyOperatorRuntime,
   SquadEnemyReadView,
 } from './SquadTypes';
-import { SquadCommandBeacon } from './FriendlyOperatorRigBuilder';
+import type { SquadCommandBeacon } from '@/src/gameplay/contracts/SquadVisualContracts';
 
 export class SquadVisualRigSync {
   public syncOperatorRig(
