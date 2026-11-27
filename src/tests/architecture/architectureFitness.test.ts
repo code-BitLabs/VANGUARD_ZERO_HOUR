@@ -612,4 +612,22 @@ describe('Architecture Fitness Gates (Rules A, A2, B, C, E, F)', () => {
 
     expect(swallowed).toBeLessThanOrEqual(BASELINE);
   });
+
+  it('Rule O: only the composition root may construct SimulationWorld', () => {
+    // SimulationWorld still supplies defaults for omitted deps (Scene, camera, audio, VFX, resources).
+    // That is a hidden second composition root: any production caller using it would silently build a
+    // parallel stack whose ownership nobody tracks. Tests may construct it bare on purpose; production
+    // may not.
+    const ALLOWED = 'src/engine/composition/createSimulationStack.ts';
+    const violations: string[] = [];
+
+    for (const file of absFiles) {
+      const rel = toRel(file);
+      if (rel.includes('/tests/') || rel === ALLOWED) continue;
+      const content = fs.readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
+      if (/new\s+SimulationWorld\s*\(/.test(content)) violations.push(rel);
+    }
+
+    expect(violations).toEqual([]);
+  });
 });
