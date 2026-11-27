@@ -619,21 +619,29 @@ export class AssetManager {
     }
     const mat = new THREE.MeshStandardMaterial(matParams);
 
-    if (opts.externalAlbedoUrl && opts.pattern) {
+    const externalAlbedoUrl = opts.externalAlbedoUrl;
+    if (externalAlbedoUrl && opts.pattern) {
       void this.loadTextureWithFallback(
-        opts.externalAlbedoUrl,
+        externalAlbedoUrl,
         opts.pattern,
         opts.repeat ?? [1, 1],
         scope
       ).then((loadedTex) => {
-        if (
-          scope !== 'shared'
-            ? this.missionMaterials.has(`${scope}|${key}`)
-            : this.materials.has(key)
-        ) {
-          mat.map = loadedTex;
-          mat.needsUpdate = true;
+        // RES-01a: compare the cache entry *instance*, not the key. A mission unload/failed load can
+        // replace the entry for this key while the texture is in flight; assigning into the stale
+        // material would touch a disposed object and strand the freshly loaded texture forever.
+        const cacheEntry =
+          scope === 'shared' ? this.materials.get(key) : this.missionMaterials.get(`${scope}|${key}`);
+        if (cacheEntry !== mat) {
+          // Release only what this load owns: a procedural fallback texture belongs to a shared
+          // bundle and already has an owner.
+          if (loadedTex !== bundle?.albedoMap) {
+            loadedTex.dispose();
+          }
+          return;
         }
+        mat.map = loadedTex;
+        mat.needsUpdate = true;
       });
     }
 

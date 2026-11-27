@@ -231,6 +231,25 @@ export class CollisionSystem {
       this.raycastsThisFrame++;
     }
 
+    // PHY-02 hardening: a non-finite origin/direction/budget makes every slab comparison false and
+    // turns the terrain march into an unbounded loop (`t <= Infinity`). Report a defined miss rather
+    // than a phantom contact; the non-finite value is still an upstream bug, not an accepted input.
+    if (
+      !Number.isFinite(ox) ||
+      !Number.isFinite(oy) ||
+      !Number.isFinite(oz) ||
+      !Number.isFinite(dx) ||
+      !Number.isFinite(dy) ||
+      !Number.isFinite(dz) ||
+      !Number.isFinite(maxDist) ||
+      !Number.isFinite(radius)
+    ) {
+      outHit.hit = false;
+      outHit.distance = Number.isFinite(maxDist) ? maxDist : 0;
+      outHit.collider = null;
+      return false;
+    }
+
     outHit.hit = false;
     outHit.distance = maxDist;
     outHit.collider = null;

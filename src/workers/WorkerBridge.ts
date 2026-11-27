@@ -426,10 +426,6 @@ export class WorkerBridge {
       this.portalIdByKey.set(p.portalKey, p.portalId);
     }
 
-    if (!this.synchronousMode && (!this.worker || !this.healthy)) {
-      if (!this.tryRecoverWorker()) return;
-    }
-
     const grid = buildGroundBlockedGrid(
       spatialHash,
       this.cellQueryScratch,
@@ -467,6 +463,13 @@ export class WorkerBridge {
       elevated: syncSurfaces.map((surf) => ({ ...surf, blocked: surf.blocked.slice() })),
       portals: portals.map((portal) => ({ ...portal })),
     };
+
+    // Recovery runs only after the retained snapshot is current: if the restart cannot be started
+    // here, the topology is still stored so the next successful recovery replays surfaces/portals
+    // instead of restarting the worker with a ground grid only.
+    if (!this.synchronousMode && (!this.worker || !this.healthy)) {
+      if (!this.tryRecoverWorker()) return;
+    }
 
     if (this.synchronousMode) {
       if (!this.syncSolver) this.syncSolver = new NavigationSolver();
@@ -933,14 +936,7 @@ export class WorkerBridge {
 
   invalidatePending(): void {
     this.currentVersion++;
-    if (this.worker && this.healthy) {
-      const header = WorkerJobRequestSchema.parse({
-        jobId: this.nextJobId++,
-        jobVersion: this.currentVersion,
-        type: 'cancel_before',
-      });
-      this.postJobMessage(header);
-    }
+    this.postCancelBefore();
     this.flushPendingWithFallback();
   }
 
@@ -968,11 +964,25 @@ export class WorkerBridge {
   /**
    * Fails every queued job when the pending set is full, and bumps the generation so a late
    * response for a flushed job is classified stale instead of being treated as current.
+   * The worker is told to drop superseded work as well, otherwise it keeps chewing through
+   * queries nobody is waiting for and delays the next live job.
    */
   private evictOverflowPathJobs(): void {
     if (this.pendingResolvers.size < WorkerBridge.MAX_PENDING_JOBS) return;
     this.currentVersion++;
+    this.postCancelBefore();
     this.flushPendingWithFallback();
+  }
+
+  /** Tells the live worker to discard queued jobs from every earlier generation. */
+  private postCancelBefore(): void {
+    if (!this.worker || !this.healthy) return;
+    const header = WorkerJobRequestSchema.parse({
+      jobId: this.nextJobId++,
+      jobVersion: this.currentVersion,
+      type: 'cancel_before',
+    });
+    this.postJobMessage(header);
   }
 
   /**

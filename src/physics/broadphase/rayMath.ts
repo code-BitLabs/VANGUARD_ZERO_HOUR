@@ -29,8 +29,36 @@ const slabScratch: RayBoxSlabHit = {
 };
 
 /**
+ * PHY-02 hardening guard. NaN/infinite ray inputs make every slab comparison false, so the
+ * algorithm falls through to "ray started inside" and reports a phantom `distance: 0` contact
+ * (a box bounds input is not checked: those are authored world geometry, not per-shot input).
+ * Callers must treat `false` as a clean miss; the upstream non-finite value is still a bug.
+ */
+function hasFiniteRayInput(
+  ox: number,
+  oy: number,
+  oz: number,
+  dx: number,
+  dy: number,
+  dz: number,
+  maxDist: number
+): boolean {
+  return (
+    Number.isFinite(ox) &&
+    Number.isFinite(oy) &&
+    Number.isFinite(oz) &&
+    Number.isFinite(dx) &&
+    Number.isFinite(dy) &&
+    Number.isFinite(dz) &&
+    // A non-finite budget would let the slab exit test succeed at any distance.
+    Number.isFinite(maxDist)
+  );
+}
+
+/**
  * Axis-aligned 3-slab ray test. Writes exit distance `t` and the true entry-face normal into `out`.
  * Any `|dir| < epsilon` component is treated as parallel.
+ * Returns `false` (a miss, `out` untouched) for non-finite ray inputs or a non-finite `maxDist`.
  */
 export function intersectRayBoxSlabs(
   ox: number,
@@ -49,6 +77,8 @@ export function intersectRayBoxSlabs(
   epsilon: number,
   out: RayBoxSlabHit
 ): boolean {
+  if (!hasFiniteRayInput(ox, oy, oz, dx, dy, dz, maxDist)) return false;
+
   let tmin = 0;
   let tmax = maxDist;
   let nx = 0;
@@ -234,6 +264,8 @@ export function intersectLocalSlabs(
   epsilon: number,
   out: LocalSlabHit = localSlabHitScratch
 ): boolean {
+  if (!hasFiniteRayInput(lox, loy, loz, ldx, ldy, ldz, maxDist)) return false;
+
   let tmin = 0;
   let tmax = maxDist;
   let axis = -1;
