@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { ResourceManager } from '@/src/core/ResourceManager';
 import { CollisionWorld } from '@/src/physics/CollisionWorld';
+import { wireSquadVisuals } from '@/src/tests/harnesses/wireSquadVisuals';
 import { createDefaultCoreRoster } from '@/src/data/squadRoster';
 import { BattlefieldIntelligenceBoard } from '@/src/gameplay/ai/BattlefieldIntelligenceBoard';
 import { HardwareReadinessHarness } from '@/src/gameplay/diagnostics/HardwareReadinessHarness';
@@ -444,6 +445,7 @@ describe('Stage 7 Adversarial Suite B — Squad AI, Navigation, Intelligence, Re
     const rm = new ResourceManager();
     const scene = new THREE.Scene();
     const squad = new FriendlySquadManager();
+    wireSquadVisuals(squad);
     const roster = createDefaultCoreRoster();
 
     for (let cycle = 0; cycle < 10; cycle++) {

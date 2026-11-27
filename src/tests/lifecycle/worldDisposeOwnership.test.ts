@@ -6,6 +6,7 @@ import { VFXPool } from '@/src/effects/VFXPool';
 import { createSimulationStack } from '@/src/engine/composition/createSimulationStack';
 import { createDefaultCoreRoster } from '@/src/data/squadRoster';
 import type { SimulationWorld } from '@/src/gameplay/simulation/SimulationWorld';
+import { wireSquadVisuals } from '@/src/tests/harnesses/wireSquadVisuals';
 import type { Difficulty } from '@/src/schemas/common.schema';
 
 /**
@@ -55,6 +56,7 @@ function deploy(stack: EngineOwnedStack, difficulty: Difficulty = 'normal'): voi
     reinforcementSpawner: null,
     sustainmentContext: null,
   });
+  wireSquadVisuals(stack.world.friendlySquad);
   stack.world.friendlySquad.initializeForMission({
     scene: stack.scene,
     resourceManager: stack.resources,

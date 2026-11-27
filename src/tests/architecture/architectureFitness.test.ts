@@ -480,11 +480,11 @@ describe('Architecture Fitness Gates (Rules A, A2, B, C, E, F)', () => {
   });
 
   it('Rule I: gameplay must not construct render objects (ratchet allowlist)', () => {
-    // These files still build meshes/materials/scenes inside gameplay. The count may only go
-    // down. Removing an entry requires moving that construction into a rendering-side presenter.
-    const RENDER_CONSTRUCTION_ALLOWLIST = new Set<string>([
-      'src/gameplay/squad/FriendlyOperatorRigBuilder.ts', // operator rig meshes + box/cylinder geometries + Groups + squad root Group
-    ]);
+    // Empty by construction and it must stay that way: every render object gameplay needs is built
+    // behind a port in `src/gameplay/contracts/` and constructed by `src/rendering/`, wired from the
+    // composition root (see MaterialPrewarmProbe, HealthPickupPresenter, ISquadVisualFactory). A new
+    // entry here means a presenter was skipped, not that the rule needs an exception.
+    const RENDER_CONSTRUCTION_ALLOWLIST = new Set<string>([]);
     const RENDER_CONSTRUCTION_PATTERN =
       /new\s+THREE\.(Mesh|Scene|PerspectiveCamera|OrthographicCamera|[A-Za-z]*Material|[A-Za-z]*Geometry|Group|Line|Points|Sprite|Texture)\b/;
 

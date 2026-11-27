@@ -16,10 +16,11 @@ import {
   SquadOperatorRecord,
 } from '@/src/schemas/campaign.schema';
 import { Difficulty } from '@/src/schemas/common.schema';
-import {
-  FriendlySquadVisualPalette,
+import type {
+  ISquadVisualFactory,
   SquadCommandBeacon,
-} from './FriendlyOperatorRigBuilder';
+  SquadVisualFactoryProvider,
+} from '@/src/gameplay/contracts/SquadVisualContracts';
 import {
   assignFormationSlotIndicesByRole,
   computeCrossfireClearanceOffset,
@@ -137,7 +138,8 @@ export class FriendlySquadManager implements IResettable {
 
   private operators: FriendlyOperatorRuntime[] = [];
   private beacons: SquadCommandBeacon[] = [];
-  private visualPalette: FriendlySquadVisualPalette | null = null;
+  private squadVisuals: ISquadVisualFactory | null = null;
+  private visualFactoryProvider: SquadVisualFactoryProvider | null = null;
   private difficulty: Difficulty = 'normal';
   private squadMedCharges = 2;
   private plannerAccumSec = 0;
@@ -239,6 +241,18 @@ export class FriendlySquadManager implements IResettable {
     revivedEventsThisTick: [],
   };
 
+  /**
+   * Injects the mission-scoped squad visual factory.
+   *
+   * Meshes, geometries and materials are render objects, so the manager builds none of them: the
+   * composition root supplies the rendering implementation while the manager keeps deployment,
+   * orders, vitals and per-tick animation. With no provider (headless simulation, squad-rule tests)
+   * no rig or beacon is built and gameplay state advances exactly as it does with no scene.
+   */
+  setVisualFactoryProvider(provider: SquadVisualFactoryProvider): void {
+    this.visualFactoryProvider = provider;
+  }
+
   initializeForMission(params: {
     scene: THREE.Scene | null;
     resourceManager: ResourceManager | null;
@@ -270,15 +284,16 @@ export class FriendlySquadManager implements IResettable {
       params.squadSize ?? 3
     );
 
-    if (params.scene && params.resourceManager && params.scope) {
+    if (params.scene && params.resourceManager && params.scope && this.visualFactoryProvider) {
       this.boundScene = params.scene;
-      this.visualPalette = new FriendlySquadVisualPalette(params.resourceManager, params.scope);
-      this.squadGroup = this.visualPalette.buildSquadRoot();
+      const squadVisuals = this.visualFactoryProvider(params.resourceManager, params.scope);
+      this.squadVisuals = squadVisuals;
+      this.squadGroup = squadVisuals.buildSquadRoot();
       params.scene.add(this.squadGroup);
 
       // Small pool of 3 reusable command beacons
       for (let i = 0; i < 3; i++) {
-        const beacon = this.visualPalette.buildCommandBeacon();
+        const beacon = squadVisuals.buildCommandBeacon();
         this.squadGroup.add(beacon.root);
         this.beacons.push(beacon);
       }
@@ -303,8 +318,8 @@ export class FriendlySquadManager implements IResettable {
         y: params.spawnOrigin.y,
         z: params.spawnOrigin.z + 2.5,
       };
-      const rig = this.visualPalette
-        ? this.visualPalette.buildOperatorRig(rec.role, rec.customization)
+      const rig = this.squadVisuals
+        ? this.squadVisuals.buildOperatorRig(rec.role, rec.customization)
         : null;
       if (rig && this.squadGroup) {
         rig.root.position.set(slot.x, slot.y, slot.z);
@@ -398,7 +413,7 @@ export class FriendlySquadManager implements IResettable {
     }
     this.squadGroup = null;
     this.boundScene = null;
-    this.visualPalette = null;
+    this.squadVisuals = null;
     this.operators = [];
     this.beacons = [];
     this.intentRouter.reset();

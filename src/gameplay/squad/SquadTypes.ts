@@ -8,9 +8,7 @@ import type { CollisionWorld } from '@/src/physics/CollisionWorld';
 import {
   BipedLocomotionUnit,
 } from '@/src/gameplay/ai/EnemyLocomotionSolver';
-import {
-  FriendlyOperatorRig,
-} from './FriendlyOperatorRigBuilder';
+import type { FriendlyOperatorRig } from '@/src/gameplay/contracts/SquadVisualContracts';
 import {
   SquadFormationType,
 } from './SquadFormationSolver';

@@ -24,7 +24,7 @@ import {
   evaluateOperatorCommendations,
   SquadDialogueDirector,
 } from '@/src/gameplay/squad/SquadDialogueDirector';
-import { FriendlySquadVisualPalette } from '@/src/gameplay/squad/FriendlyOperatorRigBuilder';
+import { FriendlySquadVisualPalette } from '@/src/rendering/FriendlyOperatorRigBuilder';
 import { FriendlySquadManager } from '@/src/gameplay/squad/FriendlySquadManager';
 import {
   assignFormationSlotIndicesByRole,
