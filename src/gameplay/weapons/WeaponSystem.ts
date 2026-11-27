@@ -554,7 +554,8 @@ export class WeaponSystem implements IResettable {
       this.audio?.cancelReloadFoley();
       this.animator.animGraph.handleInterruption(
         'weapon_switch_cancels_reload',
-        this.reload.interrupt()
+        this.reload.interrupt(),
+        id
       );
     }
     this.reload.reset();
@@ -651,12 +652,24 @@ export class WeaponSystem implements IResettable {
     const state = this.getActiveState();
     const cfg = state.config;
 
-    if (this.handleDeadPlayer(player)) return;
-    if (this.handleWeaponSelection(dt, input, player, inVehicle)) return;
-
-    // Hide viewmodel while driving a vehicle
-    this.viewPresenter?.setVisible(!inVehicle && !this.isScoped);
-    if (this.handleVehicleHold(inVehicle)) return;
+    // Death is terminal for gameplay but not for presentation: the viewmodel must still be
+    // hidden and recoil must still settle, so this path runs the presentation upkeep too.
+    if (!player.alive) {
+      this.handleDeadPlayer();
+      this.updateWeaponTimers(dt, player, cfg);
+      this.presentViewModel(dt, player, inVehicle);
+      return;
+    }
+    if (this.handleWeaponSelection(input, inVehicle)) {
+      this.presentViewModel(dt, player, inVehicle);
+      return;
+    }
+    // A burst belongs to one trigger press; vaulting and sprinting revoke it.
+    this.interruptBurstOnMovementState(player);
+    if (this.handleVehicleHold(inVehicle)) {
+      this.presentViewModel(dt, player, inVehicle);
+      return;
+    }
 
     this.handleFireModeAndGrenade(input, player, camera, state, cfg);
     this.updateWeaponTimers(dt, player, cfg);
@@ -675,7 +688,7 @@ export class WeaponSystem implements IResettable {
     this.tryBeginReload(input, player, state, cfg);
     if (this.tryAutoSwitchOnEmpty(input, player, state, inVehicle)) {
       // The weapon, its state and its config all changed; finish the tick like a slot switch does.
-      this.updateViewModelTransform(dt, player, inVehicle);
+      this.presentViewModel(dt, player, inVehicle);
       return;
     }
     this.tickReloadIfActive(dt, state, cfg);
@@ -691,42 +704,34 @@ export class WeaponSystem implements IResettable {
       hitscanTargets,
       onDestructibleHit
     );
-    this.updateViewModelTransform(dt, player, inVehicle);
+    this.presentViewModel(dt, player, inVehicle);
   }
 
-  /** Dead players cannot cycle, fire, or reload. */
-  private handleDeadPlayer(player: PlayerController): boolean {
-    // Life safety: dead player cannot cycle, fire, or reload weapons
-    if (!player.alive) {
-      if (this.reload.hasActiveReload) {
-        this.reload.reset();
-        this.audio.cancelReloadFoley();
-      }
-      this.burstRemaining = 0;
-      this.isAds = false;
-      this.isScoped = false;
-      this.clearAdsLatch();
-      this.viewPresenter?.triggerMuzzleFlash(this.activeWeaponId, 0);
-      return true;
+  /**
+   * Idempotent death upkeep: drop the reload, burst, ADS intent and muzzle flash.
+   * Presentation (visibility, pose, recoil decay) stays with the caller so a dead player
+   * still settles into the death pose instead of freezing mid-shot.
+   */
+  private handleDeadPlayer(): void {
+    if (this.reload.hasActiveReload) {
+      this.reload.reset();
+      this.audio.cancelReloadFoley();
     }
-
-    return false;
+    this.burstRemaining = 0;
+    this.isAds = false;
+    this.isScoped = false;
+    this.clearAdsLatch();
+    this.viewPresenter?.triggerMuzzleFlash(this.activeWeaponId, 0);
   }
 
   /** Slot hotkeys, queued virtual slot and wheel cycling. Returns true on a switch. */
-  private handleWeaponSelection(
-    dt: number,
-    input: InputQueryPort,
-    player: PlayerController,
-    inVehicle: boolean
-  ): boolean {
+  private handleWeaponSelection(input: InputQueryPort, inVehicle: boolean): boolean {
     // Weapon slot hotkeys 1..9 or queued virtual slot
     const queuedSlot = input.consumeQueuedWeaponSlot();
     if (queuedSlot !== null && !inVehicle) {
       const w = WEAPON_CATALOG.find((x) => x.slot === queuedSlot);
       if (w && this.isWeaponEquippedInMissionKit(w.id) && w.id !== this.activeWeaponId) {
         this.selectWeapon(w.id);
-        this.updateViewModelTransform(dt, player, inVehicle);
         return true;
       }
     }
@@ -736,7 +741,6 @@ export class WeaponSystem implements IResettable {
           const w = WEAPON_CATALOG.find((x) => x.slot === i);
           if (w && this.isWeaponEquippedInMissionKit(w.id) && w.id !== this.activeWeaponId) {
             this.selectWeapon(w.id);
-            this.updateViewModelTransform(dt, player, inVehicle);
             return true;
           }
         }
@@ -751,7 +755,6 @@ export class WeaponSystem implements IResettable {
       const step = wheel > 0 ? 1 : -1;
       const nextIdx = (idx + step + carriedSlots.length) % carriedSlots.length;
       this.selectWeapon(carriedSlots[nextIdx]);
-      this.updateViewModelTransform(dt, player, inVehicle);
       return true;
     }
 
@@ -772,7 +775,17 @@ export class WeaponSystem implements IResettable {
     this.clearAdsLatch();
     this.viewPresenter?.triggerMuzzleFlash(this.activeWeaponId, 0);
     return true;
-    return false;
+  }
+
+  /**
+   * A burst is a commitment for one trigger press. Vaulting or sprinting revokes it, and
+   * zeroing while the state holds is idempotent — the stale round count can never resume
+   * firing once the movement state clears.
+   */
+  private interruptBurstOnMovementState(player: PlayerController): void {
+    if (player.isVaulting || player.isSprinting) {
+      this.burstRemaining = 0;
+    }
   }
 
   /** Fire-mode cycling and the grenade throw. */
@@ -786,6 +799,8 @@ export class WeaponSystem implements IResettable {
     // Fire mode cycle [B]
     if (input.wasActionPressed('fireMode') && cfg.fireModes.length > 1) {
       state.fireModeIndex = (state.fireModeIndex + 1) % cfg.fireModes.length;
+      // The remaining rounds belong to the mode that issued them.
+      this.burstRemaining = 0;
       this.audio.play2D('ui_click', 3, 0.35);
     }
 
@@ -1075,6 +1090,21 @@ export class WeaponSystem implements IResettable {
     this.enemyZoneHits.lower_body += res.hitZoneCounts.lower_body;
   }
 
+  /**
+   * Dead players, mounted players and optical ADS all hide the viewmodel. This is the single
+   * rule behind both `setVisible` and the per-frame visual sync, so the two can never disagree
+   * and a scope transition can never pop for a frame.
+   */
+  private isViewModelVisible(player: PlayerController, inVehicle: boolean): boolean {
+    return player.alive && !inVehicle && !this.isScoped;
+  }
+
+  /** Publishes viewmodel presence and pose; the tail every early-returning tick must run. */
+  private presentViewModel(dt: number, player: PlayerController, inVehicle: boolean): void {
+    this.viewPresenter?.setVisible(this.isViewModelVisible(player, inVehicle));
+    this.updateViewModelTransform(dt, player, inVehicle);
+  }
+
   private updateViewModelTransform(dt: number, player: PlayerController, inVehicle: boolean = false): void {
     const st = this.weapons.get('rocket_launcher');
     this.animator.update({
@@ -1083,6 +1113,7 @@ export class WeaponSystem implements IResettable {
       config: this.getActiveState().config,
       player,
       inVehicle,
+      viewModelVisible: this.isViewModelVisible(player, inVehicle),
       isAds: this.isAds,
       isScoped: this.isScoped,
       isReloading: this.isReloading,

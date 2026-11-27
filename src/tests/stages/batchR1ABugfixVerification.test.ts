@@ -195,6 +195,8 @@ describe('Phase R1 Batch R1A Bugfix & Defect Repair Verification', () => {
     const deadPlayer: any = {
       alive: false,
       position: new THREE.Vector3(),
+      velocity: new THREE.Vector3(),
+      yaw: 0,
       grounded: true,
       currentSpeed: 0,
       isSprinting: false,
